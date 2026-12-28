@@ -33,6 +33,11 @@
 
 <style>
     button {
-        margin-left: 6px;
+        margin-left: 3px;
+    }
+
+    /* Narrower than Steam's buttons, so all four fit in one row */
+    button > span {
+        padding: 0 10px;
     }
 </style>
