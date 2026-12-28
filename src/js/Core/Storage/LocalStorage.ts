@@ -39,6 +39,10 @@ export interface LocalStorageSchema extends StorageSchema {
         sellEvents: number,
         sellTotal: number,
     },
+    market_bids: Record<string, CacheEntry<{
+        amount: number,
+        currency: string
+    }>>,
     popular_refresh: boolean,
     expand_slider: boolean,
     workshop_state: string,

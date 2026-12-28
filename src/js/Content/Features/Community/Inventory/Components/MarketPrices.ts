@@ -11,7 +11,7 @@ interface IPriceResponse {
     highFormatted: string
 }
 
-export interface IOrderBookData {
+interface IOrderBookData {
     amtMaxBuyOrder: number,
     amtMinSellOrder: number,
     eCurrency: number
