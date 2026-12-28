@@ -8,6 +8,7 @@ import FSoldAmountLastDay from "@Content/Features/Community/Market/FSoldAmountLa
 import RequestData from "@Content/Modules/Data/RequestData";
 import FBadgePageLink from "@Content/Features/Community/Market/FBadgePageLink";
 import FBackgroundPreviewLink from "@Content/Features/Community/Market/FBackgroundPreviewLink";
+import FMarketBid from "@Content/Features/Community/Market/FMarketBid";
 
 export const enum MarketPage {
     Home,
@@ -129,6 +130,7 @@ export async function run(): Promise<void> {
         FHighlightMarketItems,
         FSoldAmountLastDay,
         FBadgePageLink,
-        FBackgroundPreviewLink
+        FBackgroundPreviewLink,
+        FMarketBid
     ]);
 }
