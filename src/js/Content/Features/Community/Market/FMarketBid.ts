@@ -6,7 +6,9 @@ import dynamicNode from "@Content/Modules/DOM/DynamicNode";
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
-import {parseOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
+import {type IOrderBookData, parseOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
+import SteamFacade from "@Content/Facades/SteamFacade";
+import type {TReactQueryData} from "@Content/Features/_types";
 import CMarket, {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import Settings from "@Core/Storage/Settings.svelte";
 
@@ -90,22 +92,46 @@ export default class FMarketBid extends Feature<CMarket> {
         }
     }
 
-    async #fetchBid(): Promise<Price> {
-        const params = JSON.stringify([this.context.appid, decodeURIComponent(this.context.marketHash)]);
+    // The page comes with the order book of the item it was opened on
+    async #getPageOrderBook(marketHash: string): Promise<IOrderBookData|null> {
+        try {
+            const queryData: TReactQueryData = JSON.parse(await SteamFacade.global("SSR.renderContext.queryData"));
+            const query = queryData.queries.find(({queryKey}) =>
+                queryKey[0] === "market"
+                && queryKey[1] === "orderbook"
+                && queryKey[2] === this.context.appid
+                && queryKey[3] === marketHash
+            );
+            const data = query?.state.data;
+            return Number.isFinite(data?.amtMaxBuyOrder) && data.eCurrency ? data : null;
+        } catch (e) {
+            console.error(e);
+            return null;
+        }
+    }
+
+    async #fetchOrderBook(marketHash: string): Promise<IOrderBookData> {
         const url = new URL("https://steamcommunity.com/market/orderbook");
         url.searchParams.set("q", "Load");
-        url.searchParams.set("qp", params);
+        url.searchParams.set("qp", JSON.stringify([this.context.appid, marketHash]));
 
         const orderbook = parseOrderBookResponse(await RequestData.getJson(url));
         if (!orderbook) {
             throw new Error("Unsuccessful order book response");
         }
+        return orderbook.data;
+    }
 
-        const currency = CurrencyManager.currencyIdToCode(orderbook.data.eCurrency);
+    async #getBid(): Promise<Price> {
+        const marketHash = decodeURIComponent(this.context.marketHash);
+        // Moving to another item doesn't reload the page, only then the order book has to be requested
+        const orderbook = await this.#getPageOrderBook(marketHash) ?? await this.#fetchOrderBook(marketHash);
+
+        const currency = CurrencyManager.currencyIdToCode(orderbook.eCurrency);
         // Amounts are in hundredths, even for currencies that don't use decimals
         const step = CurrencyManager.getCurrencyInfo(currency).format.places === 0 ? 100 : 1;
         // Steam doesn't accept orders under $0.03, relevant when there are no other bids
-        const bid = Math.max(Number(orderbook.data.amtMaxBuyOrder) + step, 3 * step);
+        const bid = Math.max(Number(orderbook.amtMaxBuyOrder) + step, 3 * step);
         return new Price(bid / 100, currency);
     }
 
@@ -113,7 +139,7 @@ export default class FMarketBid extends Feature<CMarket> {
         const marketHash = this.context.marketHash;
         let price: string;
         try {
-            price = (await this.#fetchBid()).toString();
+            price = (await this.#getBid()).toString();
         } catch (e) {
             console.error(e);
             throw new Error("Couldn't load the current bids. Try again in a minute.");
