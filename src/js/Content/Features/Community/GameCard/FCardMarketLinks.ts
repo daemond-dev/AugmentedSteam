@@ -52,13 +52,21 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             }
         }
 
-        const boosterTarget = document.querySelector(".badge_detail_tasks > .gamecards_inventorylink")
-            ?? document.querySelector(".badge_detail_tasks");
-        if (boosterTarget) {
+        const boosterTargets = [
+            document.querySelector(".badge_detail_tasks > .gamecards_inventorylink")
+                ?? document.querySelector(".badge_detail_tasks"),
+            // "Buy remaining cards on the Market", below the owned cards
+            document.querySelector(".badge_cards_to_collect > .gamecards_inventorylink")
+        ];
+        for (const target of boosterTargets) {
+            if (!target) {
+                continue;
+            }
+
             // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
-            const nativeButton = boosterTarget.querySelector(":scope > a:last-of-type");
+            const nativeButton = target.querySelector(":scope > a:last-of-type");
             mount(BoosterPackPrice, {
-                target: boosterTarget,
+                target,
                 anchor: nativeButton?.nextSibling ?? undefined,
                 props: {assets}
             });
