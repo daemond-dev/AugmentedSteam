@@ -10,7 +10,7 @@
 
 
 <div>
-    <a href="https://www.steamcardexchange.net/index.php?gamepage-appid-{appid}/" target="_blank" title="Steam Card Exchange">
+    <a href="https://www.steamcardexchange.net/index.php?inventorygame-appid-{appid}" target="_blank" title="Steam Card Exchange">
         <img src={ExtensionResources.getURL("img/links/steamcardexchange.png")} alt="Steam Card Exchange">
     </a>
 </div>
