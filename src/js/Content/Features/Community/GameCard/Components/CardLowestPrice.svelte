@@ -4,12 +4,17 @@
     import {onMount} from "svelte";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Features/Community/GameCard/FCardMarketLinks";
+    import CardHighestBid from "@Content/Features/Community/GameCard/Components/CardHighestBid.svelte";
+    import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 
     interface Props {
         appid: number,
         cardName: string,
         foil: boolean,
-        assets: Promise<TMarketSearchAsset[]|null>
+        assets: Promise<TMarketSearchAsset[]|null>,
+        bids: CardBids,
+        isMissing: boolean,
         onprice: (price: Price) => void
     }
 
@@ -18,6 +23,8 @@
         cardName,
         foil,
         assets,
+        bids,
+        isMissing,
         onprice
     }: Props = $props();
 
@@ -25,11 +32,13 @@
 
     let price: Price|null = $state(null);
     let uriPath: string|null = $state(null);
+    let card: CardBid|null = $state(null);
 
     onMount(() => {
         promise = (async () => {
             const assetList = await assets;
             if (assetList) {
+                let marketHash: string|null = null;
                 for (const asset of assetList) {
                     if (foil != asset.strHash.includes("Foil")) {
                         continue;
@@ -39,6 +48,7 @@
                         asset.asset_description.market_name,
                         asset.asset_description.market_name.replace(/\s+\(.+\)/, "") // remove suffixes like (Trading Card) or (Foil)
                     ].includes(cardName)) {
+                        marketHash = asset.strHash;
                         uriPath = encodeURIComponent(asset.strHash);
                         const parsed = Price.parseFromString(asset.strMinSellSubtotal);
                         if (parsed) {
@@ -46,6 +56,9 @@
                             onprice(price);
                         }
                     }
+                }
+                if (marketHash) {
+                    card = bids.add(marketHash, isMissing);
                 }
             }
         })();
@@ -68,6 +81,9 @@
         {/if}
     {/await}
 </span>
+{#if card}
+    <CardHighestBid {bids} {card} />
+{/if}
 
 
 <style>

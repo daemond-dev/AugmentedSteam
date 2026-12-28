@@ -5,6 +5,8 @@ import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
 import CardLowestPrice from "@Content/Features/Community/GameCard/Components/CardLowestPrice.svelte";
 import BadgeCompletion from "@Content/Features/Community/GameCard/Components/BadgeCompletion.svelte";
 import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
+import MissingCardBids from "@Content/Features/Community/GameCard/Components/MissingCardBids.svelte";
+import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -43,6 +45,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
 
         // TODO fetch automatically or on demand?
         const assets = this.fetchPricesMap();
+        const bids = new CardBids();
 
         let badgeCompletion: BadgeCompletion|null = null;
         if (CommunityUtils.userIsOwner(this.context.user)) {
@@ -58,18 +61,18 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             // "Buy remaining cards on the Market", below the owned cards
             document.querySelector(".badge_cards_to_collect > .gamecards_inventorylink")
         ];
-        for (const target of boosterTargets) {
+        for (const [index, target] of boosterTargets.entries()) {
             if (!target) {
                 continue;
             }
 
             // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
             const nativeButton = target.querySelector(":scope > a:last-of-type");
-            mount(BoosterPackPrice, {
-                target,
-                anchor: nativeButton?.nextSibling ?? undefined,
-                props: {assets}
-            });
+            const anchor = nativeButton?.nextSibling ?? undefined;
+            mount(BoosterPackPrice, {target, anchor, props: {assets}});
+            if (index === 0) {
+                mount(MissingCardBids, {target, anchor, props: {bids}});
+            }
         }
 
         const costMap = new Map<string, Price|null>();
@@ -94,6 +97,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     cardName,
                     foil: this.context.isFoil,
                     assets,
+                    bids,
+                    isMissing: isUnowned,
                     onprice: (price: Price) => {
                         if (isUnowned && badgeCompletion) {
                             costMap.set(cardName, price);
