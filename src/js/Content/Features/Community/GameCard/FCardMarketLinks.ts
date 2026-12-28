@@ -4,6 +4,7 @@ import Price from "@Content/Modules/Currency/Price";
 import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
 import CardLowestPrice from "@Content/Features/Community/GameCard/Components/CardLowestPrice.svelte";
 import BadgeCompletion from "@Content/Features/Community/GameCard/Components/BadgeCompletion.svelte";
+import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
 import {mount} from "svelte";
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -24,6 +25,7 @@ export interface TMarketSearchAsset {
 export interface TMarketSearchPriceMap {
     data: {
         eResult: number,
+        total_count: number,
         results: TMarketSearchAsset[]
     }
 }
@@ -48,6 +50,18 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             if (target) {
                 badgeCompletion = mount(BadgeCompletion, {target}) as BadgeCompletion;
             }
+        }
+
+        const boosterTarget = document.querySelector(".badge_detail_tasks > .gamecards_inventorylink")
+            ?? document.querySelector(".badge_detail_tasks");
+        if (boosterTarget) {
+            // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
+            const nativeButton = boosterTarget.querySelector(":scope > a:last-of-type");
+            mount(BoosterPackPrice, {
+                target: boosterTarget,
+                anchor: nativeButton?.nextSibling ?? undefined,
+                props: {assets}
+            });
         }
 
         const costMap = new Map<string, Price|null>();
@@ -83,7 +97,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
     }
 
-    async fetchPricesMap(): Promise<TMarketSearchAsset[]|null> {
+    private getSearchUrl(start: number): URL {
         const currency = CurrencyManager.storeCurrency;
         const currencyInfo = CurrencyManager.getCurrencyInfo(currency);
         const lang = this.context.language?.name;
@@ -97,7 +111,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 accessoryFilters: {},
                 sort: 4,
                 direction: 2,
-                start: 0
+                start
         }];
 
         const url = new URL("https://steamcommunity.com/market/actions");
@@ -106,6 +120,11 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         if (lang) {
             url.searchParams.set("l", lang);
         }
+        return url;
+    }
+
+    async fetchPricesMap(): Promise<TMarketSearchAsset[]|null> {
+        const url = this.getSearchUrl(0);
 
         const cachePrefix = "cards";
         const cacheKey = url.toString();
@@ -118,9 +137,25 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         try {
             const response = await RequestData.getJson<TMarketSearchPriceMap>(url);
             if (response.data.eResult === 1) {
+                const results = response.data.results;
+
+                // One page holds 30 results, a game with 15 cards has 31 (cards, foils and a booster pack)
+                if (results.length > 0 && results.length < response.data.total_count) {
+                    try {
+                        const next = await RequestData.getJson<TMarketSearchPriceMap>(this.getSearchUrl(results.length));
+                        if (next.data.eResult !== 1) {
+                            return results;
+                        }
+                        results.push(...next.data.results);
+                    } catch (e) {
+                        console.error(e);
+                        return results; // usable, but don't cache an incomplete list
+                    }
+                }
+
                 this.message("Prices fetched from market");
-                SessionCacheApiFacade.set(cachePrefix, cacheKey, response.data.results);
-                return response.data.results;
+                SessionCacheApiFacade.set(cachePrefix, cacheKey, results);
+                return results;
             }
         } catch (e) {
             console.error(e);
