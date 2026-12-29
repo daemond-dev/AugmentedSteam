@@ -5,6 +5,8 @@ import dynamicNode from "@Content/Modules/DOM/DynamicNode";
 import SelectorMap from "@Content/SelectorMap";
 import GemCosts, {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
 import CMarket, {EItemClass, MarketPage} from "@Content/Features/Community/Market/CMarket";
+import MarketBids from "@Content/Modules/Market/MarketBids";
+import {formatProfit, getPackProfit} from "@Content/Modules/Market/profit";
 import Settings from "@Core/Storage/Settings.svelte";
 
 export default class FGemCost extends Feature<CMarket> {
@@ -84,8 +86,23 @@ export default class FGemCost extends Feature<CMarket> {
         const price = GemCosts.getPrice(isBooster ? booster.gems : booster.gems / CardsPerBooster);
         price.catch(e => console.error(e)); // the gems are still useful without it
 
-        this.#props = {booster, isBooster, price};
+        const profit = isBooster
+            ? price.then(() => this.#getProfit(marketHash, booster.gems)).catch(() => null)
+            : Promise.resolve(null);
+
+        this.#props = {booster, isBooster, price, profit};
         this.#mount();
+    }
+
+    /** The bid comes with the page, it's left out for items that were opened from another one */
+    async #getProfit(marketHash: string, gems: number): Promise<string|null> {
+        const hash = decodeURIComponent(marketHash);
+        const bid = await MarketBids.getFromPage(753, hash) ?? await MarketBids.getSaved(753, hash);
+        if (!bid) {
+            return null;
+        }
+        const profit = getPackProfit(gems, bid, await GemCosts.getSack());
+        return profit === null ? null : formatProfit(profit, bid.currency);
     }
 
     /** The item is known before its description, which onPageNav waits for. React can also replace the column later. */
