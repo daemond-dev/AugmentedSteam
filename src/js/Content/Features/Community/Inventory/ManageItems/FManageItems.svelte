@@ -23,9 +23,9 @@
             target: document.body,
             props: {
                 user,
-                onclose: () => {
+                onclose: async () => {
                     isOpen = false;
-                    unmount(panel);
+                    await unmount(panel);
                     button.focus();
                 }
             }

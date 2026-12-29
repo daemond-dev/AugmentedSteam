@@ -1,6 +1,8 @@
 import CardSets from "@Content/Modules/Market/CardSets";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
+export type BadgeLevelMap = Record<string, {level: number, changedAt: number}>;
+
 export function getBadgeKey(appid: number, isFoil: boolean): string {
     return isFoil ? `${appid}-foil` : String(appid);
 }
@@ -8,7 +10,7 @@ export function getBadgeKey(appid: number, isFoil: boolean): string {
 /** Levels of the user's own game badges, saved from the pages they open */
 export default class BadgeLevels {
 
-    static async getSaved(steamId: string): Promise<Record<string, number>> {
+    static async getSaved(steamId: string): Promise<BadgeLevelMap> {
         const saved = await LocalStorage.get("badge_levels");
         return saved?.steamId === steamId ? saved.levels : {};
     }
@@ -19,10 +21,14 @@ export default class BadgeLevels {
         }
         // Several badge pages can be opened at once
         await navigator.locks.request("as_badge_levels", async () => {
-            await LocalStorage.set("badge_levels", {
-                steamId,
-                levels: {...await this.getSaved(steamId), ...levels}
-            });
+            const saved = {...await this.getSaved(steamId)};
+            for (const [key, level] of Object.entries(levels)) {
+                const previous = saved[key];
+                if (previous?.level !== level) {
+                    saved[key] = {level, changedAt: previous ? Date.now() : 0};
+                }
+            }
+            await LocalStorage.set("badge_levels", {steamId, levels: saved});
         });
     }
 

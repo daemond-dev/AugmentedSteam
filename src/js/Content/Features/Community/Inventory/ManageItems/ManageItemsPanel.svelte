@@ -1,14 +1,14 @@
 <script lang="ts">
     import {type InventorySummary, ItemType} from "@Background/Modules/Inventory/_types";
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
-    import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
+    import BadgeLevels, {type BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
     import CardSets from "@Content/Modules/Market/CardSets";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import DuplicateRows from "@Content/Features/Community/Inventory/ManageItems/DuplicateRows.svelte";
     import GroupHeader from "@Content/Features/Community/Inventory/ManageItems/GroupHeader.svelte";
     import ItemTile from "@Content/Features/Community/Inventory/ManageItems/ItemTile.svelte";
     import {
-        filterItems, findDuplicates, getOwnedCards, groupItems, limitGroups, type ItemFilter, type SortBy
+        countForTotal, filterItems, findDuplicates, getOwnedCards, groupItems, limitGroups, type ItemFilter, type SortBy
     } from "@Content/Features/Community/Inventory/ManageItems/itemList";
     import Modal from "@Core/Modals/Contained/Modal.svelte";
     import ErrorParser from "@Core/Errors/ErrorParser";
@@ -24,8 +24,9 @@
     let { user, onclose }: Props = $props();
 
     let summary = $state.raw<InventorySummary|null>(null);
-    let levels: Record<string, number> = $state.raw({});
+    let levels: BadgeLevelMap = $state.raw({});
     let setSizes: Map<number, number> = $state.raw(new Map());
+    let panel = $state() as HTMLElement;
     let isLoading: boolean = $state(false);
     let error: string|null = $state(null);
 
@@ -49,14 +50,14 @@
     const listed = $derived(filterItems(items, filter));
     const groups = $derived(groupItems(listed, sortBy));
 
-    const duplicates = $derived(findDuplicates(items, levels));
+    const duplicates = $derived(findDuplicates(items, summary?.loadedAt ?? 0, levels));
     const duplicateGroups = $derived(groupItems(duplicates, "game"));
     const gamesWithoutLevel = $derived(
         new Set(duplicates.filter(d => d.extraAfterBadge === "unknown").map(d => d.item.appid)).size
     );
 
     const total = $derived(tab === "items" ? listed.length : duplicates.length);
-    const totalCopies = $derived(listed.reduce((sum, {copies}) => sum + copies, 0));
+    const totalCopies = $derived(listed.reduce((sum, entry) => sum + countForTotal(entry), 0));
 
     $effect(() => {
         // Start from the top whenever something else is listed
@@ -102,7 +103,40 @@
             : date.toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
     }
 
+    /** Steam's page stays below the panel, keep the keyboard and its shortcuts out of it */
+    function takeKeyboard(): () => void {
+        const covered = [...document.body.children]
+            .filter((node): node is HTMLElement => node instanceof HTMLElement && !node.inert && !node.contains(panel));
+        for (const node of covered) {
+            node.inert = true;
+        }
+        panel.focus();
+
+        // Escape clears the search field or closes a list first, it shouldn't close the panel as well
+        let isEscapeUsed = false;
+        panel.addEventListener("keydown", e => {
+            const {target} = e;
+            isEscapeUsed = e.key === "Escape"
+                && ((target instanceof HTMLInputElement && target.type === "search" && target.value !== "")
+                    || target instanceof HTMLSelectElement);
+            e.stopPropagation();
+        });
+        panel.addEventListener("keyup", e => {
+            if (e.key !== "Escape" || isEscapeUsed) {
+                e.stopPropagation();
+            }
+            isEscapeUsed = false;
+        });
+
+        return () => {
+            for (const node of covered) {
+                node.inert = false;
+            }
+        };
+    }
+
     onMount(() => {
+        const returnKeyboard = takeKeyboard();
         load(false);
 
         // Badge pages are opened in another tab
@@ -112,13 +146,16 @@
             }
         };
         document.addEventListener("visibilitychange", handler);
-        return () => document.removeEventListener("visibilitychange", handler);
+        return () => {
+            document.removeEventListener("visibilitychange", handler);
+            returnKeyboard();
+        };
     });
 </script>
 
 
 <Modal title="Manage items" showClose oncancel={onclose}>
-    <div class="panel">
+    <div class="panel" tabindex="-1" bind:this={panel}>
         <div class="bar">
             <div class="tabs" role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "items"} onclick={() => tab = "items"}>Items</button>
@@ -222,6 +259,7 @@
         width: min(1100px, calc(100vw - 160px));
         min-height: calc(100vh - 230px); /* the same for both tabs */
         font-size: 14px;
+        outline: none;
     }
 
     .bar, .filters, .status {

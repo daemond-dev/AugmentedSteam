@@ -20,6 +20,25 @@ export class RateLimitError extends Error {
 export default class SteamQueue {
 
     /**
+     * The background worker has a lock of its own, so it and the pages only know about each other from what's saved.
+     * That's read again after each wait, either one could have been limited in the meantime.
+     */
+    private static async waitForTurn(delay: number): Promise<void> {
+        for (;;) {
+            const cooldownUntil = await LocalStorage.get("steam_cooldown") ?? 0;
+            if (cooldownUntil > Date.now()) {
+                throw new RateLimitError(cooldownUntil);
+            }
+
+            const elapsed = Date.now() - (await LocalStorage.get("steam_last_request") ?? 0);
+            if (elapsed >= delay || elapsed < 0) { // negative when the clock was changed
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, delay - elapsed));
+        }
+    }
+
+    /**
      * @param getSaved Checked once it's this request's turn, another tab could have loaded the same data by then
      */
     static run<T>(
@@ -32,37 +51,22 @@ export default class SteamQueue {
                 return savedData;
             }
 
-            const {lastRequest, cooldownUntil} = await LocalStorage.get("steam_queue")
-                ?? {lastRequest: 0, cooldownUntil: 0};
-
-            if (cooldownUntil > Date.now()) {
-                throw new RateLimitError(cooldownUntil);
-            }
-
-            // Never wait longer than the delay, the clock could have been changed
-            const wait = Math.min(lastRequest + delay - Date.now(), delay);
-            if (wait > 0) {
-                await new Promise(resolve => setTimeout(resolve, wait));
-            }
+            await this.waitForTurn(delay);
 
             // The page could be closed before the request is done
-            await LocalStorage.set("steam_queue", {lastRequest: Date.now(), cooldownUntil: 0});
+            await LocalStorage.set("steam_last_request", Date.now());
 
             try {
                 return await request();
             } catch (e) {
                 if (e instanceof HTTPError && e.code === 429) {
                     const until = Date.now() + Cooldown;
-                    await LocalStorage.set("steam_queue", {lastRequest: Date.now(), cooldownUntil: until});
+                    await LocalStorage.set("steam_cooldown", until);
                     throw new RateLimitError(until);
                 }
                 throw e;
             } finally {
-                const saved = await LocalStorage.get("steam_queue");
-                await LocalStorage.set("steam_queue", {
-                    lastRequest: Date.now(),
-                    cooldownUntil: saved?.cooldownUntil ?? 0
-                });
+                await LocalStorage.set("steam_last_request", Date.now());
             }
         }) as Promise<T>;
     }

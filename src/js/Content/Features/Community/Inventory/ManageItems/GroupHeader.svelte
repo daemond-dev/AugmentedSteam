@@ -1,5 +1,6 @@
 <script lang="ts">
-    import MissingCards from "@Content/Modules/Community/MissingCards";
+    import type {BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
+    import MissingCards, {type TMissingCards} from "@Content/Modules/Community/MissingCards";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import type UserInterface from "@Content/Modules/User/UserInterface";
 
@@ -8,18 +9,18 @@
         title: string,
         appid: number|null, // null when it's not a game
         owned: string[], // different normal cards the user has
-        levels: Record<string, number>,
+        levels: BadgeLevelMap,
         setSizes: Map<number, number>,
         onload: () => void
     }
 
     let { user, title, appid, owned, levels, setSizes, onload }: Props = $props();
 
-    let missing: string[]|null = $state(null);
+    let missing: TMissingCards|null = $state(null);
     let isLoading: boolean = $state(false);
     let error: string|null = $state(null);
 
-    const level = $derived(appid === null ? undefined : levels[appid]);
+    const level = $derived(appid === null ? undefined : levels[appid]?.level);
     const setSize = $derived(appid === null ? undefined : setSizes.get(appid));
     const ownedKey = $derived(owned.join("|"));
 
@@ -34,7 +35,7 @@
         isLoading = true;
         error = null;
         try {
-            missing = await MissingCards.get(user, appid!, ownedKey);
+            missing = await MissingCards.get(user, appid!, owned);
             onload();
         } catch (e) {
             console.error(e);
@@ -54,7 +55,10 @@
             You have {owned.length}{setSize ? ` of ${setSize}` : ""} {(setSize ?? owned.length) === 1 ? "card" : "cards"}{level === undefined ? "" : `, badge level ${level}`}
         </span>
         {#if missing}
-            <span>{missing.length > 0 ? `Missing: ${missing.join(", ")}` : "No cards missing"}</span>
+            <span>{missing.names.length > 0 ? `Missing: ${missing.names.join(", ")}` : "No cards missing"}</span>
+            {#if missing.isOutdated}
+                <span>Your cards have changed. Refresh to update your items.</span>
+            {/if}
         {:else if !setSize || owned.length < setSize}
             <button type="button" class="btn_grey_grey btn_small" class:btn_disabled={isLoading} disabled={isLoading}
                     title="Sends Steam one request." onclick={showMissing}>

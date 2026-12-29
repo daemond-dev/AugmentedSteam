@@ -51,7 +51,7 @@
 
 <div class="container">
     <div class="bg" in:fade={{duration: 200}}></div>
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-label={title}>
         <div class="top-bar"></div>
         <div>
             <div class="header">

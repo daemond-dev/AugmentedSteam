@@ -3,6 +3,7 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
+const LockName = "as_card_sets";
 const Minute = 60 * 1000;
 const Day = 24 * 60 * Minute;
 const MinSize = 5;
@@ -21,7 +22,7 @@ export const SaleAppids: readonly number[] = [
 ];
 
 export interface TCardSet {
-    size: number|null, // null when it couldn't be determined, or for a sale event when it never expires
+    size: number|null, // null when it couldn't be determined
     isCertain: boolean,
     expiry: number|null // null for sizes from a badge page, those are always right
 }
@@ -43,28 +44,31 @@ export default class CardSets {
     }
 
     private static async save(appid: number, set: TCardSet): Promise<void> {
-        await LocalStorage.set("card_sets", {...await LocalStorage.get("card_sets"), [appid]: set});
+        await navigator.locks.request(LockName, async () => {
+            await LocalStorage.set("card_sets", {...await LocalStorage.get("card_sets"), [appid]: set});
+        });
     }
 
     /** Badge pages show how many cards are in the whole set */
     static async saveFromBadges(sizes: Map<number, number>): Promise<void> {
-        const sets = await LocalStorage.get("card_sets") ?? {};
-        let hasChanged = false;
+        await navigator.locks.request(LockName, async () => {
+            const sets = await LocalStorage.get("card_sets") ?? {};
+            let hasChanged = false;
 
-        for (const [appid, size] of sizes) {
-            const saved = sets[appid];
-            const isSaleEvent = saved?.size === null && saved.expiry === null;
-            const isSaved = saved?.size === size && saved.expiry === null;
+            for (const [appid, size] of sizes) {
+                const saved = sets[appid];
+                const isSaved = saved?.size === size && saved.expiry === null;
 
-            if (size >= MinSize && size <= MaxSize && !isSaleEvent && !isSaved) {
-                sets[appid] = {size, isCertain: true, expiry: null};
-                hasChanged = true;
+                if (size >= MinSize && size <= MaxSize && !isSaved) {
+                    sets[appid] = {size, isCertain: true, expiry: null};
+                    hasChanged = true;
+                }
             }
-        }
 
-        if (hasChanged) {
-            await LocalStorage.set("card_sets", sets);
-        }
+            if (hasChanged) {
+                await LocalStorage.set("card_sets", sets);
+            }
+        });
     }
 
     static async getSavedSizes(): Promise<Map<number, number>> {
@@ -79,7 +83,8 @@ export default class CardSets {
 
     /** @param marketHash An item of that game, counted even if it isn't for sale */
     static async get(appid: number, marketHash: string): Promise<TCardSet|null> {
-        if (SaleAppids.includes(appid)) {
+        // The list only has events that are over, newer ones are saved from the user's inventory
+        if (SaleAppids.includes(appid) || (await LocalStorage.get("sale_events"))?.includes(appid)) {
             return null;
         }
         return await this.getSaved(appid)

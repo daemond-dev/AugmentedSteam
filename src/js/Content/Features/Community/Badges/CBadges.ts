@@ -12,7 +12,7 @@ import BlockingWaitDialog from "@Core/Modals/BlockingWaitDialog";
 import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
 import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
 export default class CBadges extends Context {
@@ -43,6 +43,7 @@ export default class CBadges extends Context {
         this.pageUpdateEvent.dispatch();
     }
 
+    /** @throws RateLimitError */
     async *eachBadgePage(): AsyncGenerator<DocumentFragment> {
 
         let loaded: number = 1;
@@ -69,23 +70,29 @@ export default class CBadges extends Context {
         pages = Number(lastPageNode.textContent);
         dialog.update();
 
-        for (let p = 1; p <= pages; p++) {
-            if (p === skip) { continue; }
+        try {
+            for (let p = 1; p <= pages; p++) {
+                if (p === skip) { continue; }
 
-            url.searchParams.set("p", String(p));
+                url.searchParams.set("p", String(p));
 
-            try {
-                const response = await SteamQueue.run(() => RequestData.getText(url));
-                const dom = HTML.toDom(response);
-                this.saveLevels(dom);
-                yield dom;
-            } catch (err) {
-                console.error(`Failed to request ${url.toString()}: ${err}`);
+                try {
+                    const response = await SteamQueue.run(() => RequestData.getText(url));
+                    const dom = HTML.toDom(response);
+                    this.saveLevels(dom);
+                    yield dom;
+                } catch (err) {
+                    if (err instanceof RateLimitError) {
+                        throw err; // none of the other pages would load either
+                    }
+                    console.error(`Failed to request ${url.toString()}: ${err}`);
+                }
+                loaded++;
+                dialog.update();
             }
-            loaded++;
-            dialog.update();
+        } finally {
+            dialog.dismiss();
         }
-        dialog.dismiss();
     }
 }
 

@@ -27,6 +27,8 @@
                 <td class="number">
                     {#if extraAfterBadge === "unknown"}
                         <span>Unknown</span>
+                    {:else if extraAfterBadge === "outdated"}
+                        <span>Refresh to see</span>
                     {:else}
                         {extraAfterBadge ?? ""}
                     {/if}

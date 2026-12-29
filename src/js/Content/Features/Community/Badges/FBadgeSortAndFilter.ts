@@ -6,6 +6,7 @@ import BadgeSort from "@Content/Features/Community/Badges/Components/BadgeSort.s
 import BadgeFilter from "@Content/Features/Community/Badges/Components/BadgeFilter.svelte";
 import BadgeViewOptions from "@Content/Features/Community/Badges/Components/BadgeViewOptions.svelte";
 import "./FBadgeSortAndFilter.css";
+import AlertDialog from "@Core/Modals/AlertDialog";
 import Settings from "@Core/Storage/Settings.svelte";
 
 export default class FBadgeSortAndFilter extends Feature<CBadges> {
@@ -154,14 +155,25 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         if (!this.context.hasUnloadedPages) {
             return;
         }
-        this.context.hasUnloadedPages = false;
 
         const sheetNode = document.querySelector(".badges_sheet");
         if (!sheetNode) {
             return;
         }
 
-        for await (const dom of this.context.eachBadgePage()) {
+        const pages: DocumentFragment[] = [];
+        try {
+            for await (const dom of this.context.eachBadgePage()) {
+                pages.push(dom);
+            }
+        } catch (e) {
+            // Keep the page links, the other badges can't be reached without them
+            console.error(e);
+            await new AlertDialog("Couldn't load all badges", (e as Error).message).show();
+            return;
+        }
+
+        for (const dom of pages) {
             sheetNode.append(...(dom.querySelector(".badges_sheet")?.children ?? []));
             this.context.triggerPageUpdatedEvent();
         }

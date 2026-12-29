@@ -54,7 +54,10 @@ export interface LocalStorageSchema extends StorageSchema {
     inventory: InventorySummary,
     badge_levels: {
         steamId: string,
-        levels: Record<string, number> // by appid, with "-foil" for foil badges
+        levels: Record<string, { // by appid, with "-foil" for foil badges
+            level: number,
+            changedAt: number // 0 until it's seen to change
+        }>
     },
     missing_cards: Record<number, {
         steamId: string,
@@ -62,9 +65,12 @@ export interface LocalStorageSchema extends StorageSchema {
         names: string[],
         expiry: number
     }>,
-    steam_queue: {
-        lastRequest: number,
-        cooldownUntil: number
+    steam_last_request: number,
+    steam_cooldown: number, // no requests until then
+    sale_events: number[], // appids of the ones the user has cards of
+    inventory_counts: {
+        steamId: string, // whose items are counted in the database
+        retryAfter: number
     },
     popular_refresh: boolean,
     expand_slider: boolean,

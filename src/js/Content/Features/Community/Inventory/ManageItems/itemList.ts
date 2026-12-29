@@ -1,5 +1,5 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
-import {getBadgeKey} from "@Content/Modules/Community/BadgeLevels";
+import {type BadgeLevelMap, getBadgeKey} from "@Content/Modules/Community/BadgeLevels";
 
 const MaxLevel = 5;
 const MaxFoilLevel = 1;
@@ -22,7 +22,7 @@ export interface ListedItem {
 export interface Duplicate extends ListedItem {
     extra: number,
     /** Copies left after crafting the badge to its highest level, null when that doesn't apply to the item */
-    extraAfterBadge: number|"unknown"|null
+    extraAfterBadge: number|"unknown"|"outdated"|null
 }
 
 export interface ItemGroup<T extends ListedItem> {
@@ -36,6 +36,11 @@ export function countCopies(item: InventoryItem, {tradableOnly, marketableOnly}:
     return item.assets.reduce((sum, asset) => (tradableOnly && !asset.isTradable) || (marketableOnly && !asset.isMarketable)
         ? sum
         : sum + asset.amount, 0);
+}
+
+/** Loose gems are one stack, however many there are */
+export function countForTotal({item, copies}: ListedItem): number {
+    return item.type === ItemType.Gems ? 1 : copies;
 }
 
 export function filterItems(items: InventoryItem[], filter: ItemFilter): ListedItem[] {
@@ -58,7 +63,7 @@ export function filterItems(items: InventoryItem[], filter: ItemFilter): ListedI
 }
 
 /** Duplicates always count every copy, one that can't be sold still counts towards the badge */
-export function findDuplicates(items: InventoryItem[], levels: Record<string, number>): Duplicate[] {
+export function findDuplicates(items: InventoryItem[], loadedAt: number, levels: BadgeLevelMap): Duplicate[] {
     const result: Duplicate[] = [];
     for (const item of items) {
         if (item.type === ItemType.Gems || item.type === ItemType.BoosterPack || item.type === ItemType.Consumable) {
@@ -70,10 +75,14 @@ export function findDuplicates(items: InventoryItem[], levels: Record<string, nu
 
         let extraAfterBadge: Duplicate["extraAfterBadge"] = null;
         if (item.type === ItemType.TradingCard && !item.isEvent) {
-            const level = levels[getBadgeKey(item.appid, item.isFoil)];
-            extraAfterBadge = level === undefined
-                ? "unknown"
-                : Math.max(0, copies - Math.max(0, (item.isFoil ? MaxFoilLevel : MaxLevel) - level));
+            const badge = levels[getBadgeKey(item.appid, item.isFoil)];
+            if (!badge) {
+                extraAfterBadge = "unknown";
+            } else if (badge.changedAt > loadedAt) {
+                extraAfterBadge = "outdated"; // some of these copies were used to craft it
+            } else {
+                extraAfterBadge = Math.max(0, copies - Math.max(0, (item.isFoil ? MaxFoilLevel : MaxLevel) - badge.level));
+            }
         }
 
         // A single card is extra too once its badge is at the highest level
@@ -92,7 +101,7 @@ export function groupItems<T extends ListedItem>(items: T[], sortBy: SortBy): Ar
             key: "all",
             title: "",
             appid: null,
-            items: [...items].sort((a, b) => b.copies - a.copies || byName(a, b))
+            items: [...items].sort((a, b) => countForTotal(b) - countForTotal(a) || byName(a, b))
         }];
     }
 

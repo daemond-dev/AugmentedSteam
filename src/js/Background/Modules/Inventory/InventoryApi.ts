@@ -17,6 +17,7 @@ import summarizeInventory from "@Background/Modules/Inventory/summarizeInventory
 import {Unrecognized} from "@Background/background";
 
 const PageDelay = 4000;
+const RetryDelay = 30 * 60 * 1000;
 
 export default class InventoryApi extends Api implements MessageHandlerInterface {
 
@@ -90,23 +91,27 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         return summary;
     }
 
-    private async saveCounts({items}: InventorySummary): Promise<void> {
+    private async saveCounts({steamId, items}: InventorySummary): Promise<void> {
         await IndexedDB.replaceAll("inv", items.map(item => [
             item.hash,
             item.assets.reduce((sum, asset) => sum + asset.amount, 0)
         ]));
         await IndexedDB.setStoreExpiry("inv", 60*60);
+        await LocalStorage.set("inventory_counts", {steamId, retryAfter: 0});
     }
 
     /** Keeps market pages from showing a gem cost for sale cards that aren't in SaleAppids yet */
     private async saveSaleEvents({items}: InventorySummary): Promise<void> {
-        const sets = await LocalStorage.get("card_sets") ?? {};
+        const saved = await LocalStorage.get("sale_events") ?? [];
+        const appids = new Set(saved);
         for (const {appid, type, isEvent} of items) {
             if (isEvent && type === ItemType.TradingCard) {
-                sets[appid] = {size: null, isCertain: true, expiry: null};
+                appids.add(appid);
             }
         }
-        await LocalStorage.set("card_sets", sets);
+        if (appids.size !== saved.length) {
+            await LocalStorage.set("sale_events", Array.from(appids));
+        }
     }
 
     /** Loads the inventory once, even when several pages ask for it at the same time */
@@ -125,7 +130,10 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         return this.loading!.summary;
     }
 
-    /** @param refresh Without it, saved items are returned no matter how old they are */
+    /**
+     * @param refresh Without it, saved items are returned no matter how old they are,
+     * unless they're being loaded right now
+     */
     private async getItems(refresh: boolean): Promise<InventorySummary> {
         const login = await LocalStorage.get("login");
         if (!login?.steamId) {
@@ -135,21 +143,39 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         if (!refresh) {
             const saved = await LocalStorage.get("inventory");
             if (saved?.steamId === login.steamId) {
-                return saved;
+                return this.loading?.steamId === login.steamId
+                    ? this.loading.summary.catch(() => saved)
+                    : saved;
             }
         }
         return this.loadOnce(login.steamId);
     }
 
     private async getItemCounts(hashes: string[]): Promise<ItemCountsResponse> {
-        const isExpired = await IndexedDB.isStoreExpired("inv");
-        if (isExpired) {
-            const login = await LocalStorage.get("login");
-            if (login?.steamId) {
+        const login = await LocalStorage.get("login");
+        const saved = await LocalStorage.get("inventory_counts");
+
+        if (!login?.steamId) {
+            console.warn("Must be signed in to access Inventory");
+            await IndexedDB.clear("inv");
+            return {};
+        }
+
+        const isOwn = saved?.steamId === login.steamId;
+        const canRetry = !isOwn || saved.retryAfter <= Date.now();
+        if (canRetry && (!isOwn || await IndexedDB.isStoreExpired("inv"))) {
+            try {
                 await this.loadOnce(login.steamId);
-            } else {
-                console.warn("Must be signed in to access Inventory");
-                await IndexedDB.clear("inv");
+            } catch (e) {
+                // Market pages ask again whenever their results change
+                console.error(e);
+                if (!isOwn) {
+                    await IndexedDB.clear("inv");
+                }
+                await LocalStorage.set("inventory_counts", {
+                    steamId: login.steamId,
+                    retryAfter: Date.now() + RetryDelay
+                });
             }
         }
 

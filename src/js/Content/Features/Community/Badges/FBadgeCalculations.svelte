@@ -53,6 +53,8 @@
             {#if boosterCount !== null}
                 <div>{@html L(__gamesWithBooster, {"boostergames": `<span class="as-cnt">${boosterCount}</span>`})}</div>
             {/if}
+        {:catch e}
+            {e.message}
         {/await}
     {/if}
 </div>
