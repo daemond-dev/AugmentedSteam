@@ -4,7 +4,7 @@
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import getGameValues, {type GameValue} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
-    import {onDestroy} from "svelte";
+    import {onDestroy, tick} from "svelte";
     import {SvelteSet} from "svelte/reactivity";
 
     const PageSize = 200;
@@ -27,7 +27,8 @@
 
     const games = $derived(getGameValues(items, prices));
     const shown = $derived(games.filter(({game}) => game.toLowerCase().includes(search.trim().toLowerCase())));
-    const priced = $derived(games.filter(game => game.unloaded.length === 0));
+    const priced = $derived(games.filter(game => game.unloaded.length < game.items.length));
+    const partial = $derived(priced.filter(game => game.unloaded.length > 0).length);
 
     const toLoad = $derived(games.filter(({appid}) => ticked.has(appid)).flatMap(({unloaded}) => unloaded));
     const requests = $derived(ItemPrices.estimateRequests(toLoad, setSizes));
@@ -48,17 +49,37 @@
         try {
             await ItemPrices.load(toLoad, setSizes, controller.signal, (request, of, loaded) => {
                 progress = `Loading prices, request ${request} of ${Math.max(request, of)}`;
-                onprices({...loaded});
+                onprices({...prices, ...loaded});
             });
         } catch (e) {
-            console.error(e);
-            error = e instanceof RateLimitError
-                ? e.message
-                : "Couldn't load all prices. Wait a minute, then try again.";
+            if (!controller.signal.aborted) {
+                console.error(e);
+                error = e instanceof RateLimitError
+                    ? e.message
+                    : "Couldn't load all prices. Wait a minute, then try again.";
+            }
         }
-        onprices(await ItemPrices.getSaved());
-        progress = null;
-        abort = null;
+
+        try {
+            onprices(await ItemPrices.getSaved());
+            await tick();
+            // Otherwise they'd be loaded again with the next ones when their prices expire
+            games.filter(({unloaded}) => unloaded.length === 0).forEach(({appid}) => ticked.delete(appid));
+        } catch (e) {
+            console.error(e);
+        } finally {
+            progress = null;
+            abort = null;
+        }
+    }
+
+    function onclick(): void {
+        if (abort) {
+            abort.abort();
+            progress = "Stopping";
+        } else if (toLoad.length > 0) {
+            load();
+        }
     }
 
     onDestroy(() => abort?.abort());
@@ -67,18 +88,18 @@
 
 <div class="bar">
     <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
-    {#if abort}
-        <span role="status">{abort.signal.aborted ? "Stopping" : progress}</span>
-        <button type="button" class="btn_grey_grey btn_medium" onclick={() => abort?.abort()}><span>Stop</span></button>
-    {:else}
-        <button type="button" class="btn_darkblue_white_innerfade btn_medium" class:btn_disabled={toLoad.length === 0}
-                disabled={toLoad.length === 0} onclick={load}>
-            <span>Load prices{requests > 0 ? ` (about ${requests} ${requests === 1 ? "request" : "requests"})` : ""}</span>
-        </button>
-        {#if toLoad.length === 0}
-            <span>Tick the games you want prices for.</span>
-        {/if}
-    {/if}
+    <!-- One button for both, the keyboard focus would leave the panel if it was replaced -->
+    <button type="button" class="btn_medium {abort ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"
+            class:btn_disabled={!abort && toLoad.length === 0} aria-disabled={!abort && toLoad.length === 0} {onclick}>
+        <span>
+            {#if abort}
+                Stop
+            {:else}
+                Load prices{requests > 0 ? ` (about ${requests} ${requests === 1 ? "request" : "requests"})` : ""}
+            {/if}
+        </span>
+    </button>
+    <span role="status">{progress ?? (toLoad.length === 0 ? "Tick the games you want prices for." : "")}</span>
 </div>
 
 {#if error}
@@ -89,6 +110,9 @@
     <p>
         <strong>{new Price(total).toString()}</strong>
         for {priced.length} {priced.length === 1 ? "game" : "games"}, at the lowest prices on the market and before Steam's fees.
+        {#if partial > 0}
+            {partial} of them {partial === 1 ? "has" : "have"} items without a price yet.
+        {/if}
         {#if unlisted > 0}
             {unlisted} {unlisted === 1 ? "item has" : "items have"} no price because nobody is selling one.
         {/if}

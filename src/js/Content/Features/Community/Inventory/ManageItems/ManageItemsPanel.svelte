@@ -88,6 +88,13 @@
         ]);
     }
 
+    async function dropExpiredPrices(): Promise<void> {
+        const saved = await ItemPrices.getSaved();
+        if (Object.keys(prices).some(hash => !(hash in saved))) {
+            prices = saved;
+        }
+    }
+
     async function load(refresh: boolean): Promise<void> {
         isLoading = true;
         error = null;
@@ -151,7 +158,9 @@
             }
         };
         document.addEventListener("visibilitychange", handler);
+        const timer = setInterval(() => dropExpiredPrices().catch(e => console.error(e)), 60 * 1000);
         return () => {
+            clearInterval(timer);
             document.removeEventListener("visibilitychange", handler);
             returnKeyboard();
         };
@@ -252,7 +261,7 @@
 
             <!-- Stays in the page, prices keep loading while another tab is open -->
             <div hidden={tab !== "value"}>
-                <ValueTab {items} {setSizes} {prices} onprices={loaded => prices = {...prices, ...loaded}} />
+                <ValueTab {items} {setSizes} {prices} onprices={loaded => prices = loaded} />
             </div>
 
             {#if tab !== "value" && total > limit}

@@ -27,6 +27,11 @@ export interface TMarketSearch {
     language?: string
 }
 
+export interface TMarketSearchPage {
+    total: number,
+    results: TMarketSearchAsset[]
+}
+
 /** Community items for sale, with their lowest price */
 export default class MarketSearch {
 
@@ -52,13 +57,17 @@ export default class MarketSearch {
     }
 
     /** One request, up to 30 results */
-    static async loadPage(search: TMarketSearch, start: number): Promise<{total: number, results: TMarketSearchAsset[]}> {
-        const {data} = await SteamQueue.run(
-            () => RequestData.getJson<TMarketSearchResponse>(this.getUrl(search, start))
-        );
-        if (data?.eResult !== 1) {
-            throw new Error("Unsuccessful market search");
-        }
-        return {total: data.total_count, results: data.results};
+    static loadPage(
+        search: TMarketSearch,
+        start: number,
+        options?: {signal?: AbortSignal, getSaved?: () => Promise<TMarketSearchPage|null>}
+    ): Promise<TMarketSearchPage> {
+        return SteamQueue.run(async () => {
+            const {data} = await RequestData.getJson<TMarketSearchResponse>(this.getUrl(search, start));
+            if (data?.eResult !== 1) {
+                throw new Error("Unsuccessful market search");
+            }
+            return {total: data.total_count, results: data.results};
+        }, options);
     }
 }

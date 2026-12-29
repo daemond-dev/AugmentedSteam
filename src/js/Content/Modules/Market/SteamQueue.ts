@@ -40,18 +40,20 @@ export default class SteamQueue {
 
     /**
      * @param getSaved Checked once it's this request's turn, another tab could have loaded the same data by then
+     * @param signal Cancels the request while it's waiting for its turn
      */
     static run<T>(
         request: () => Promise<T>,
-        {delay = DefaultDelay, getSaved}: {delay?: number, getSaved?: () => Promise<T|null>} = {}
+        {delay = DefaultDelay, getSaved, signal}: {delay?: number, getSaved?: () => Promise<T|null>, signal?: AbortSignal} = {}
     ): Promise<T> {
-        return navigator.locks.request(LockName, async () => {
+        return navigator.locks.request(LockName, {signal}, async () => {
             const savedData = await getSaved?.();
             if (savedData) {
                 return savedData;
             }
 
             await this.waitForTurn(delay);
+            signal?.throwIfAborted();
 
             // The page could be closed before the request is done
             await LocalStorage.set("steam_last_request", Date.now());

@@ -35,7 +35,7 @@ export default class GemCosts {
             : null;
     }
 
-    private static async getSack(): Promise<TMarketBid> {
+    static async getSack(): Promise<TMarketBid> {
         const saved = await MarketBids.getSaved(753, SackHash);
         if (saved) {
             return saved;

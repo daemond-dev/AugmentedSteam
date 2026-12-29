@@ -1,8 +1,7 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
-import {SackHash} from "@Content/Modules/Market/GemCosts";
-import MarketBids from "@Content/Modules/Market/MarketBids";
+import GemCosts, {SackHash} from "@Content/Modules/Market/GemCosts";
 import MarketSearch, {ResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
@@ -127,7 +126,7 @@ export default class ItemPrices {
         setSizes: Map<number, number>,
         signal: AbortSignal,
         onprogress: (request: number, total: number, prices: ItemPriceMap) => void
-    ): Promise<ItemPriceMap> {
+    ): Promise<void> {
         const batches = this.getBatches(items);
         const requests = batches.map(batch => this.estimateBatch(batch, setSizes));
         const sack = items.find(item => item.hash === SackHash);
@@ -139,24 +138,33 @@ export default class ItemPrices {
             onprogress(request, requests.reduce((sum, n) => sum + n, sack ? 1 : 0), prices);
         };
 
-        if (sack && !signal.aborted) {
-            nextRequest();
-            const {lowestListing} = await MarketBids.getSavedOrFetch(753, SackHash);
-            prices[SackHash] = lowestListing > 0 ? lowestListing / 100 : null;
-            await this.save({[SackHash]: prices[SackHash]});
-        }
-
         for (const [index, batch] of batches.entries()) {
             const found: Set<string> = new Set();
+            let isSaved = false;
             let start = 0;
             let total = 0;
+            let hasMore = false;
             do {
                 if (signal.aborted) {
-                    return prices;
+                    return;
                 }
                 nextRequest();
 
-                const page = await MarketSearch.loadPage(batch, start);
+                const page = await MarketSearch.loadPage(batch, start, {
+                    signal,
+                    getSaved: async () => {
+                        const saved = await this.getSaved();
+                        isSaved = batch.items.every(({hash}) => hash in saved);
+                        return isSaved ? {total: 0, results: []} : null;
+                    }
+                });
+                if (isSaved) {
+                    break; // another tab loaded them
+                }
+
+                // Listings can sell between two pages, which moves the next ones up and past the page that's loaded.
+                // With the highest total the skipped ones count as not found.
+                total = Math.max(total, page.total);
                 if (page.results.length === 0) {
                     break;
                 }
@@ -167,12 +175,11 @@ export default class ItemPrices {
 
                 page.results.forEach(({strHash}) => found.add(strHash));
                 start += page.results.length;
-                total = page.total;
+                hasMore = start < page.total;
                 requests[index] = Math.max(1, Math.ceil(total / ResultsPerPage));
-            } while (start < total);
+            } while (hasMore);
 
-            // Listings can move to another page between two requests. Without all of them, an item could be for sale after all.
-            if (found.size >= total) {
+            if (!isSaved && found.size >= total) {
                 const missing = Object.fromEntries(batch.items
                     .filter(({hash}) => !(hash in prices))
                     .map(({hash}) => [hash, null]));
@@ -180,6 +187,15 @@ export default class ItemPrices {
                 Object.assign(prices, missing);
             }
         }
-        return prices;
+
+        // Last, so that a failure doesn't hold up the games
+        if (sack && !signal.aborted) {
+            nextRequest();
+            const {lowestListing, currency} = await GemCosts.getSack();
+            if (currency !== CurrencyManager.storeCurrency) {
+                throw new Error(`The gem price isn't in ${CurrencyManager.storeCurrency}`);
+            }
+            await this.save({[SackHash]: lowestListing > 0 ? lowestListing / 100 : null});
+        }
     }
 }
