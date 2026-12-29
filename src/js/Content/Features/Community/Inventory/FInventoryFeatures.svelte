@@ -89,7 +89,7 @@
     {#if marketInfo && (showQuickSell || show1ClickGoo || showEquip)}
         <div class="container" use:place>
             {#if showQuickSell}
-                <FQuickSellOptions {marketInfo} />
+                <FQuickSellOptions {marketInfo} user={context.user} />
             {/if}
 
             {#if show1ClickGoo}

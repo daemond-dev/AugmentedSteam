@@ -23,12 +23,15 @@
     import Settings from "@Core/Storage/Settings.svelte";
     import LoadingElement from "@Content/Features/Common/LoadingElement.svelte";
     import RequestData from "@Content/Modules/Data/RequestData";
+    import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+    import type UserInterface from "@Content/Modules/User/UserInterface";
 
     interface Props {
         marketInfo: MarketInfo;
+        user: UserInterface;
     }
 
-    let { marketInfo }: Props = $props();
+    let { marketInfo, user }: Props = $props();
 
     const diff = Settings.quickinv_diff;
 
@@ -41,9 +44,12 @@
     async function clickHandler(e: MouseEvent, price: number): Promise<void> {
         e.preventDefault();
 
+        const item = marketInfo; // another one can be selected while this one is being sold
         selling = true;
         const sellPrice = await SteamFacade.getItemPriceFromTotal(price);
         if (!Number.isFinite(sellPrice) || sellPrice === 0) {
+            selling = false;
+            status = L(__error);
             throw new Error("Invalid sell price");
         }
 
@@ -51,10 +57,10 @@
         try {
             // https://github.com/SteamDatabase/SteamTracking/blob/13e4e0c8f8772ef316f73881af8c546218cf7117/steamcommunity.com/public/javascript/economy_v2.js#L4268
             response = await RequestData.post("https://steamcommunity.com/market/sellitem/", {
-                sessionid: marketInfo.sessionId,
-                appid: String(marketInfo.globalId),
-                contextid: String(marketInfo.contextId),
-                assetid: marketInfo.assetId,
+                sessionid: item.sessionId,
+                appid: String(item.globalId),
+                contextid: String(item.contextId),
+                assetid: item.assetId,
                 amount: "1", // TODO support stacked items, e.g. sack of gems
                 price: String(Math.floor(sellPrice))
             });
@@ -69,6 +75,12 @@
             return;
         }
 
+        const {globalId, contextId, assetId} = item;
+        if (globalId === 753) {
+            // The saved list of items still has it
+            InventoryApiFacade.removeAsset(user.steamId, assetId).catch(e => console.error(e));
+        }
+
         // https://github.com/SteamDatabase/SteamTracking/blob/13e4e0c8f8772ef316f73881af8c546218cf7117/steamcommunity.com/public/javascript/economy_v2.js#L4368
         if (result.requires_confirmation) {
             selling = false;
@@ -77,14 +89,10 @@
         }
 
         selling = false;
-        status = null;
+        status = "This item is up for sale."; // the buttons would sell it again
 
-        marketPrices.delete(`${marketInfo.appid}_${marketInfo.hashName}`);
-
-        const {globalId, contextId, assetId} = marketInfo;
-        const thisItem = document.getElementById(`${globalId}_${contextId}_${assetId}`)!;
-        thisItem.classList.add("btn_disabled", "activeInfo");
-        thisItem.querySelector("a")?.click(); // reload item?
+        marketPrices.delete(`${item.appid}_${item.hashName}`);
+        document.getElementById(`${globalId}_${contextId}_${assetId}`)?.classList.add("btn_disabled");
     }
 
     function prices(marketInfo: MarketInfo): MarketPrices {

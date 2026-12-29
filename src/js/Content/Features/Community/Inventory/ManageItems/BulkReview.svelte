@@ -40,6 +40,9 @@
         user, action, items, selection, setSizes, prices, isBusy = $bindable(), isLoading, onprices, oncopies, ongone, onback
     }: Props = $props();
 
+    // The computer can sleep and a phone can pause a page halfway, prices are too old when it wakes up
+    const MaxPause = 5 * 60 * 1000;
+
     // Same setting as the Quick Sell button
     const difference = Math.round(Number(Settings.quickinv_diff) * 100) || 0;
 
@@ -281,8 +284,17 @@
                 await checkPrices(jobs);
             }
 
+            let lastActive = Date.now();
+            const checkPause = () => {
+                if (action === "sell" && Date.now() - lastActive > MaxPause) {
+                    throw new OutdatedError("This was paused for more than 5 minutes, so prices may have changed. Check the list, then try again.");
+                }
+                lastActive = Date.now();
+            };
+
             for (const [i, job] of jobs.entries()) {
                 signal.throwIfAborted();
+                checkPause();
                 currentName = job.item.name;
                 progress = action === "gems"
                     ? `Turning ${i + 1} of ${jobs.length} into gems, ${job.item.name}`
@@ -291,7 +303,7 @@
                 try {
                     if (action === "gems") {
                         await ItemActions.turnIntoGems(user, job.item, job.assetId, job.value, signal);
-                    } else if (await ItemActions.sell(user, job.assetId, job.value, signal)) {
+                    } else if (await ItemActions.sell(user, job.assetId, job.value, signal, checkPause)) {
                         unconfirmed++;
                     }
                 } catch (e) {
@@ -299,7 +311,7 @@
                         refused = new Set([...refused, job.assetId]);
                         oncopies(job.item.hash, (selection.get(job.item.hash) ?? 1) - 1);
                         gemValues = await ItemActions.getSavedGemValues(); // without the one that was refused
-                    } else if (!(e instanceof RateLimitError) && !(e instanceof DOMException && e.name === "AbortError")) {
+                    } else if (!(e instanceof RateLimitError) && !(e instanceof OutdatedError) && !(e instanceof DOMException && e.name === "AbortError")) {
                         // Counts as gone, trying again could cost one copy too many
                         await remove(job);
                     }

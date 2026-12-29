@@ -15,8 +15,9 @@ export const GemDelay = 1000;
 /** Selling and turning into gems, one copy per request. Nothing is ever sent twice, a lost reply doesn't mean it didn't work. */
 export default class ItemActions {
 
-    private static async post<T>(url: string, data: Record<string, string>, delay: number, signal: AbortSignal): Promise<T> {
+    private static async post<T>(url: string, data: Record<string, string>, delay: number, signal: AbortSignal, beforeSending?: () => void): Promise<T> {
         return SteamQueue.run(async () => {
+            beforeSending?.();
             const response = await RequestData.post(url, data);
             if (!response.ok) {
                 const refused = response.status === 429 ? null : await RefusedError.fromResponse(response);
@@ -35,9 +36,12 @@ export default class ItemActions {
 
     /**
      * @param price What the user receives, in hundredths
+     * @param beforeSending Runs after waiting for its turn, nothing is sent when it throws
      * @returns Whether the listing has to be confirmed first
      */
-    static async sell(user: UserInterface, assetId: string, price: number, signal: AbortSignal): Promise<boolean> {
+    static async sell(
+        user: UserInterface, assetId: string, price: number, signal: AbortSignal, beforeSending?: () => void
+    ): Promise<boolean> {
         if (!Number.isInteger(price) || price <= 0) {
             throw new Error(`Invalid price ${price}`);
         }
@@ -53,7 +57,8 @@ export default class ItemActions {
                 price: String(price)
             },
             SellDelay,
-            signal
+            signal,
+            beforeSending
         );
         if (!result?.success) {
             throw new RefusedError(result?.message ?? "Steam didn't give a reason.");
