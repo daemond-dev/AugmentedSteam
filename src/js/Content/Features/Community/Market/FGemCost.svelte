@@ -5,10 +5,11 @@
     interface Props {
         booster: TBoosterCost,
         isBooster: boolean,
-        price: Promise<Price|null>
+        price: Promise<Price|null>,
+        profit: Promise<string|null> // for booster packs
     }
 
-    let { booster, isBooster, price }: Props = $props();
+    let { booster, isBooster, price, profit }: Props = $props();
 
     let node = $state() as HTMLElement;
 
@@ -20,20 +21,27 @@
 </script>
 
 
-<div bind:this={node} title={isBooster
-    ? `6,000 gems divided by the ${booster.setSize} cards ${booster.isCertain ? "in the set" : "found on the market"}.`
-    : `A booster pack costs ${booster.gems.toLocaleString("en-US")} gems and holds ${CardsPerBooster} random cards. This is the average for one card.`}>
-    {isBooster && booster.isCertain ? "Gem cost" : "Estimated gem cost"}: {gems.toLocaleString("en-US")} gems
-    {#await price then value}{#if value}({value.toString()}){/if}{:catch}{/await}
+<div class="lines" bind:this={node}>
+    <div title={isBooster
+        ? `6,000 gems divided by the ${booster.setSize} cards ${booster.isCertain ? "in the set" : "found on the market"}.`
+        : `A booster pack costs ${booster.gems.toLocaleString("en-US")} gems and holds ${CardsPerBooster} random cards. This is the average for one card.`}>
+        {isBooster && booster.isCertain ? "Gem cost" : "Estimated gem cost"}: {gems.toLocaleString("en-US")} gems
+        {#await price then value}{#if value}({value.toString()}){/if}{:catch}{/await}
+    </div>
+    {#await profit then value}
+        {#if value}
+            <div title="What you receive after fees, minus what the gems cost.">Craft and sell to the highest bid: {value}</div>
+        {/if}
+    {/await}
 </div>
 
 
 <style>
-    div {
+    .lines {
         font-size: var(--text-size-4);
         flex-grow: 1;
         display: flex;
-        align-items: flex-end;
-        gap: 0.3em;
+        flex-direction: column;
+        justify-content: flex-end;
     }
 </style>

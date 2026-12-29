@@ -1,0 +1,38 @@
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import Price from "@Content/Modules/Currency/Price";
+import getReceivedAmount from "@Content/Modules/Market/getReceivedAmount";
+import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+
+// All amounts are in hundredths
+
+const GemsPerSack = 1000;
+const LowestPrice = 3; // the market doesn't allow less
+
+/** Steam's fees aren't known for currencies without decimals */
+export function hasKnownFees(currency: string): boolean {
+    return CurrencyManager.getCurrencyInfo(currency).format.places > 0;
+}
+
+/** What the gems cost when they're bought in sacks. Rounded, so that the numbers on the page add up. */
+export function getGemsCost(gems: number, sackPrice: number): number {
+    return Math.round(gems * sackPrice / GemsPerSack);
+}
+
+/** What's left after the fees, nothing for bids that are too low to sell to */
+export function getReceived(paid: number): number {
+    return paid < LowestPrice ? 0 : getReceivedAmount(paid);
+}
+
+/** Making a booster pack from bought gems and selling it to the highest bid, null when that can't be said */
+export function getPackProfit(gems: number, bid: TMarketBid, sack: TMarketBid): number|null {
+    if (bid.amount < LowestPrice || sack.lowestListing <= 0 || bid.currency !== sack.currency || !hasKnownFees(bid.currency)) {
+        return null;
+    }
+    return getReceived(bid.amount) - getGemsCost(gems, sack.lowestListing);
+}
+
+/** "+$0.05" or "-$0.12" */
+export function formatProfit(profit: number, currency: string): string {
+    const sign = profit > 0 ? "+" : profit < 0 ? "-" : "";
+    return sign + new Price(Math.abs(profit) / 100, currency).toString();
+}
