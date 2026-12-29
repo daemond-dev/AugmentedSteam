@@ -4,6 +4,7 @@ import Price from "@Content/Modules/Currency/Price";
 import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
 import CardLowestPrice from "@Content/Features/Community/GameCard/Components/CardLowestPrice.svelte";
 import BadgeCompletion from "@Content/Features/Community/GameCard/Components/BadgeCompletion.svelte";
+import BoosterPackBid from "@Content/Features/Community/GameCard/Components/BoosterPackBid.svelte";
 import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
 import MissingCardBids from "@Content/Features/Community/GameCard/Components/MissingCardBids.svelte";
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
@@ -36,6 +37,10 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         // TODO fetch automatically or on demand?
         const assets = this.fetchPricesMap();
         const bids = new CardBids();
+        const pack = assets.then(list => {
+            const hash = list?.find(asset => asset.strHash.endsWith(" Booster Pack"))?.strHash;
+            return hash ? bids.add(hash, false) : null;
+        });
 
         let badgeCompletion: BadgeCompletion|null = null;
         if (CommunityUtils.userIsOwner(this.context.user)) {
@@ -63,6 +68,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             if (index === 0) {
                 mount(MissingCardBids, {target, anchor, props: {bids}});
             }
+            mount(BoosterPackBid, {target, props: {bids, pack}}); // on its own line, both show the same bid
         }
 
         const costMap = new Map<string, Price|null>();
