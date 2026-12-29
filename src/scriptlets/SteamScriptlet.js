@@ -152,6 +152,28 @@
             }
         }
 
+        // Prices the way Steam's own sell dialog works them out, in hundredths
+        static getListingPrices(totals) {
+            const rgWallet = window.g_rgWalletInfo;
+            if (!rgWallet?.wallet_currency) {
+                return null;
+            }
+
+            return {
+                currency: Number(rgWallet.wallet_currency),
+                prices: totals.map(total => {
+                    const received = ToValidMarketPrice(GetItemPriceFromTotal(total, rgWallet), rgWallet);
+                    const paid = GetTotalWithFees(
+                        received,
+                        parseFloat(rgWallet.wallet_publisher_fee_percent_default ?? 0.10),
+                        parseFloat(rgWallet.wallet_fee_percent ?? 0.05),
+                        rgWallet
+                    );
+                    return {received: Math.floor(received), paid: Math.floor(paid)};
+                })
+            };
+        }
+
         static vCurrencyFormat(amount, currencyCode) {
             return v_currencyformat(amount, currencyCode);
         }

@@ -52,6 +52,7 @@ export interface LocalStorageSchema extends StorageSchema {
         expiry: number|null
     }>,
     gem_price_retry: number,
+    gem_values: Record<string, number>, // gems an item can be turned into
     item_prices: Record<string, {
         value: number|null, // null when none were for sale
         currency: string,

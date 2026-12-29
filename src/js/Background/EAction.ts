@@ -31,6 +31,7 @@ export const enum EAction {
 
     Inventory_GetItemCounts = "inventory.getItemCounts",
     Inventory_GetItems = "inventory.getItems",
+    Inventory_RemoveAsset = "inventory.removeAsset",
 
     Wishlist_Add = "wishlist.add",
     Wishlist_Remove = "wishlist.remove",

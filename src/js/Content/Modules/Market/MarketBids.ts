@@ -27,6 +27,17 @@ export default class MarketBids {
         return saved && saved.expiry > Date.now() && saved.data.lowestListing !== undefined ? saved.data : null;
     }
 
+    static async getAllSaved(appid: number): Promise<Record<string, TMarketBid>> {
+        const now = Date.now();
+        const result: Record<string, TMarketBid> = {};
+        for (const [key, {data, expiry}] of Object.entries(await LocalStorage.get("market_bids") ?? {})) {
+            if (key.startsWith(`${appid}/`) && expiry > now) {
+                result[key.slice(`${appid}/`.length)] = data;
+            }
+        }
+        return result;
+    }
+
     private static async save(appid: number, marketHash: string, data: TMarketBid, loadedAt: number = Date.now()): Promise<void> {
         const now = Date.now();
         const bids = Object.fromEntries(

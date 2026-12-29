@@ -5,6 +5,12 @@
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import CardSets from "@Content/Modules/Market/CardSets";
     import type UserInterface from "@Content/Modules/User/UserInterface";
+    import BulkReview from "@Content/Features/Community/Inventory/ManageItems/BulkReview.svelte";
+    import SelectionBar from "@Content/Features/Community/Inventory/ManageItems/SelectionBar.svelte";
+    import {
+        canSelect, countSelected, withCopies, withoutMissing, type BulkAction, type Selection
+    } from "@Content/Features/Community/Inventory/ManageItems/bulk";
+    import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
     import DuplicateRows from "@Content/Features/Community/Inventory/ManageItems/DuplicateRows.svelte";
     import GroupHeader from "@Content/Features/Community/Inventory/ManageItems/GroupHeader.svelte";
     import ValueTab from "@Content/Features/Community/Inventory/ManageItems/ValueTab.svelte";
@@ -14,7 +20,7 @@
     } from "@Content/Features/Community/Inventory/ManageItems/itemList";
     import Modal from "@Core/Modals/Contained/Modal.svelte";
     import ErrorParser from "@Core/Errors/ErrorParser";
-    import {onMount} from "svelte";
+    import {onMount, tick} from "svelte";
 
     const PageSize = 200;
 
@@ -35,6 +41,11 @@
     let prices: ItemPriceMap = $state.raw({});
 
     let tab: "items"|"duplicates"|"value" = $state("items");
+    let selection: Selection = $state.raw(new Map());
+    let action: BulkAction|null = $state(null);
+    let isBusy: boolean = $state(false);
+    let review: BulkReview|undefined = $state();
+
     let sortBy: SortBy = $state("game");
     let filter: ItemFilter = $state({
         search: "",
@@ -61,6 +72,14 @@
     );
 
     const total = $derived(tab === "items" ? listed.length : duplicates.length);
+    const selectedCopies = $derived(countSelected(items, selection));
+    const extraAfterOne = $derived(duplicates
+        .filter(({item}) => canSelect(item))
+        .map(({item, extra}): [string, number] => [item.hash, extra]));
+    const extraAfterBadge = $derived(duplicates
+        .filter(({item}) => canSelect(item))
+        .map(({item, extraAfterBadge: extra}): [string, number] => [item.hash, typeof extra === "number" ? extra : 0]));
+
     const totalCopies = $derived(listed.reduce((sum, entry) => sum + countForTotal(entry), 0));
 
     $effect(() => {
@@ -88,6 +107,33 @@
         ]);
     }
 
+    // The keyboard would end up in Steam's page when the button that was just used is gone
+    $effect(() => {
+        void [action, selection, isBusy, tab, isLoading, limit];
+        tick().then(() => {
+            if (document.activeElement === document.body) {
+                panel?.focus();
+            }
+        });
+    });
+
+    /** Closing while something is being sold stops it first, so that the result can be seen */
+    function close(): void {
+        if (isBusy && review) {
+            review.stop();
+        } else {
+            onclose();
+        }
+    }
+
+    function select(changes: Array<[string, number]>): void {
+        selection = withCopies(selection, changes);
+    }
+
+    function sumCopies(entries: Array<[string, number]>): string {
+        return entries.reduce((sum, [, copies]) => sum + copies, 0).toLocaleString("en-US");
+    }
+
     async function dropExpiredPrices(): Promise<void> {
         const saved = await ItemPrices.getSaved();
         if (Object.keys(prices).some(hash => !(hash in saved))) {
@@ -99,7 +145,9 @@
         isLoading = true;
         error = null;
         try {
+            const old = items;
             summary = await InventoryApiFacade.getItems(refresh);
+            selection = withoutMissing(selection, old, summary.items);
             await loadSaved();
         } catch (e) {
             console.error(e);
@@ -168,10 +216,10 @@
 </script>
 
 
-<Modal title="Manage items" showClose oncancel={onclose}>
+<Modal title="Manage items" showClose oncancel={close}>
     <div class="panel" tabindex="-1" bind:this={panel}>
         <div class="bar">
-            <div class="tabs" role="tablist">
+            <div class="tabs" class:covered={action !== null} role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "items"} onclick={() => tab = "items"}>Items</button>
                 <button type="button" role="tab" aria-selected={tab === "duplicates"} onclick={() => tab = "duplicates"}>Duplicates</button>
                 <button type="button" role="tab" aria-selected={tab === "value"} onclick={() => tab = "value"}>Value</button>
@@ -181,7 +229,8 @@
                     <span role="status">Loading your items. This takes about 5 seconds for every 2,000.</span>
                 {:else}
                     {#if summary}<span>Loaded {formatTime(summary.loadedAt)}</span>{/if}
-                    <button type="button" class="btn_grey_grey btn_small" onclick={() => load(summary !== null)}
+                    <button type="button" class="btn_grey_grey btn_small" class:btn_disabled={isBusy} disabled={isBusy}
+                            onclick={() => load(summary !== null)}
                             title="Sends Steam one request for every 2,000 items.">
                         <span>{summary ? "Refresh" : "Load items"}</span>
                     </button>
@@ -194,7 +243,16 @@
         {/if}
 
         {#if summary}
-            {#if tab === "items"}
+            {#if action}
+                <BulkReview {user} {action} {items} {selection} {setSizes} {prices} {isLoading} bind:isBusy bind:this={review}
+                            onprices={loaded => prices = loaded}
+                            oncopies={(hash, copies) => select([[hash, copies]])}
+                            ongone={({item, assetId}) => {
+                                select([[item.hash, (selection.get(item.hash) ?? 1) - 1]]);
+                                summary = summary && {...summary, items: withoutAsset(summary.items, assetId)};
+                            }}
+                            onback={() => action = null} />
+            {:else if tab === "items"}
                 <div class="filters">
                     <input type="search" placeholder="Search by item or game" aria-label="Search by item or game" bind:value={filter.search}>
                     <label>Sort by
@@ -230,7 +288,8 @@
                         {/if}
                         <div class="tiles">
                             {#each group.items as {item, copies} (item.hash)}
-                                <ItemTile {item} {copies} price={prices[item.hash]} showGame={sortBy !== "game"} />
+                                <ItemTile {item} {copies} price={prices[item.hash]} showGame={sortBy !== "game"}
+                                          isSelected={selection.has(item.hash)} onselect={n => select([[item.hash, n]])} />
                             {/each}
                         </div>
                     </section>
@@ -248,11 +307,22 @@
                     </div>
                 {/if}
 
+                {#if duplicates.length > 0}
+                    <div class="filters extras">
+                        <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterOne)}>
+                            <span>Select extra after 1 ({sumCopies(extraAfterOne)})</span>
+                        </button>
+                        <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterBadge)}>
+                            <span>Select extra after badge ({sumCopies(extraAfterBadge)})</span>
+                        </button>
+                    </div>
+                {/if}
+
                 {#each limitGroups(duplicateGroups, limit) as group (group.key)}
                     <section>
                         <GroupHeader {user} title={group.title} appid={group.appid} {levels} {setSizes}
                                      owned={getOwnedCards(items, group.appid!)} onload={loadSaved} />
-                        <DuplicateRows items={group.items} />
+                        <DuplicateRows items={group.items} {selection} onselect={(hash, copies) => select([[hash, copies]])} />
                     </section>
                 {:else}
                     <p>You don't have any duplicates.</p>
@@ -260,14 +330,18 @@
             {/if}
 
             <!-- Stays in the page, prices keep loading while another tab is open -->
-            <div hidden={tab !== "value"}>
+            <div hidden={tab !== "value" || action !== null}>
                 <ValueTab {items} {setSizes} {prices} onprices={loaded => prices = loaded} />
             </div>
 
-            {#if tab !== "value" && total > limit}
+            {#if action === null && tab !== "value" && total > limit}
                 <button type="button" class="btn_grey_grey btn_medium more" onclick={() => limit += PageSize}>
                     <span>Show {Math.min(PageSize, total - limit)} more</span>
                 </button>
+            {/if}
+
+            {#if action === null && selectedCopies > 0}
+                <SelectionBar count={selectedCopies} onreview={kind => action = kind} onclear={() => selection = new Map()} />
             {/if}
         {/if}
     </div>
@@ -297,6 +371,14 @@
     .tabs {
         display: flex;
         gap: 4px;
+    }
+
+    .tabs.covered {
+        visibility: hidden; /* a review takes the place of the tabs */
+    }
+
+    .extras {
+        margin-bottom: 20px;
     }
 
     .tabs button {
