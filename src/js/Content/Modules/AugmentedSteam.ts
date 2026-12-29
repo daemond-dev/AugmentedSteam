@@ -33,8 +33,8 @@ export default class AugmentedSteam {
         });
     }
 
-    async build(): Promise<void> {
-
+    /** Has to be done before anything is saved for the new user */
+    async clearCacheOfOtherUser(): Promise<void> {
         const userId = this.#user.steamId ?? "0";
         const cachedUser = await LocalStorage.get("cachedUser");
 
@@ -43,7 +43,9 @@ export default class AugmentedSteam {
             await CacheApiFacade.clearCache();
             await LocalStorage.set("cachedUser", userId);
         }
+    }
 
+    build(): void {
         this.#addMenu();
 
         if (this.#user.isSignedIn) {
