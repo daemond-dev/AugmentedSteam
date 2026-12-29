@@ -110,16 +110,19 @@
         return "Couldn't load your items. Wait a minute, then try again.";
     }
 
+    async function loadSackPrice(): Promise<void> {
+        const sack = await MarketBids.getSaved(753, SackHash);
+        sackPrice = sack && sack.lowestListing > 0 && sack.currency === CurrencyManager.storeCurrency ? sack.lowestListing : null;
+    }
+
     async function loadSaved(): Promise<void> {
-        let sack;
-        [levels, setSizes, prices, gemValues, sack] = await Promise.all([
+        await loadSackPrice();
+        [levels, setSizes, prices, gemValues] = await Promise.all([
             BadgeLevels.getSaved(user.steamId),
             CardSets.getSavedSizes(),
             ItemPrices.getSaved(),
-            ItemActions.getSavedGemValues(),
-            MarketBids.getSaved(753, SackHash)
+            ItemActions.getSavedGemValues()
         ]);
-        sackPrice = sack && sack.lowestListing > 0 && sack.currency === CurrencyManager.storeCurrency ? sack.lowestListing : null;
     }
 
     // The keyboard would end up in Steam's page when the button that was just used is gone
@@ -150,6 +153,7 @@
     }
 
     async function dropExpiredPrices(): Promise<void> {
+        await loadSackPrice(); // expires on its own
         const saved = await ItemPrices.getSaved();
         if (Object.keys(prices).some(hash => !(hash in saved))) {
             await loadSaved();
@@ -364,7 +368,10 @@
 
             <!-- Stays in the page, prices keep loading while another tab is open -->
             <div hidden={tab !== "value" || action !== null}>
-                <ValueTab {items} {setSizes} {prices} onprices={loaded => prices = loaded} />
+                <ValueTab {items} {setSizes} {prices} onprices={loaded => {
+                    prices = loaded;
+                    loadSackPrice().catch(e => console.error(e)); // can be one of them
+                }} />
             </div>
 
             {#if action === null && tab !== "value" && total > limit}

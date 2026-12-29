@@ -65,7 +65,7 @@
         // First, the prices are no use without it
         if (!sack) {
             progress = `Loading prices, request ${++request} of ${total}`;
-            const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, SackHash, undefined, {delay: RequestDelay, signal});
+            const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, SackHash, undefined, {currency, delay: RequestDelay, signal});
             if (loaded.currency !== currency) {
                 throw new Error(`The gem price isn't in ${currency}`);
             }
@@ -89,7 +89,10 @@
         for (const [i, {hash}] of missing.entries()) {
             signal.throwIfAborted();
             progress = `Loading bids, request ${i + 1} of ${missing.length}`;
-            const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {delay: RequestDelay, signal});
+            const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, delay: RequestDelay, signal});
+            if (bid.currency !== currency) {
+                throw new Error(`The bid isn't in ${currency}`);
+            }
             bids = {...bids, [hash]: bid};
         }
     }
@@ -231,7 +234,7 @@
                     <tr>
                         <td colspan="5">
                             {#if search.trim()}
-                                No games match. Clear the search to see more.
+                                No games match. Clear the search{profitableOnly ? " or untick Profitable only" : ""} to see more.
                             {:else if step}
                                 No profit found yet. Load {step} to check more packs.
                             {:else}

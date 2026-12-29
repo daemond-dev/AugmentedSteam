@@ -47,11 +47,22 @@ export default class MarketBids {
         await LocalStorage.set("market_bids", bids);
     }
 
-    /** A market page comes with the order book of the item it was opened on */
+    /**
+     * A market page comes with the order book of the item it was opened on.
+     * Moving between items doesn't reload the page, so it can be older than what's saved, or too old to use.
+     */
     static async getFromPage(appid: number, marketHash: string): Promise<TMarketBid|null> {
         const page = await MarketPageData.get<{amtMaxBuyOrder: number, amtMinSellOrder: number, eCurrency: number}>("orderbook", appid, marketHash);
-        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency) {
+        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency || performance.now() > MaxAge) {
             return null;
+        }
+
+        const expiry = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)]?.expiry ?? 0;
+        if (expiry > page.loadedAt + MaxAge) {
+            const saved = await this.getSaved(appid, marketHash);
+            if (saved) {
+                return saved;
+            }
         }
 
         const bid = {
@@ -71,19 +82,23 @@ export default class MarketBids {
     /**
      * Up to an hour old
      * @param beforeRequest Can throw to prevent the request
+     * @param options.currency Ignores what was saved in a different one
      */
     static getSavedOrFetch(
         appid: number,
         marketHash: string,
         beforeRequest?: () => Promise<void>,
-        options: {delay?: number, signal?: AbortSignal} = {}
+        {currency, ...options}: {currency?: string, delay?: number, signal?: AbortSignal} = {}
     ): Promise<TMarketBid> {
         return SteamQueue.run(
             () => this.request(appid, marketHash),
             {
                 ...options,
                 getSaved: async () => {
-                    const saved = await this.getSaved(appid, marketHash);
+                    let saved = await this.getSaved(appid, marketHash);
+                    if (saved && currency && saved.currency !== currency) {
+                        saved = null;
+                    }
                     if (!saved) {
                         await beforeRequest?.();
                     }
