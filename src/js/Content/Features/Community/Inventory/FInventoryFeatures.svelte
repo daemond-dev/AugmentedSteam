@@ -18,6 +18,37 @@
     let showEquip: boolean = $state(false);
     let show1ClickGoo: boolean = $state(false);
 
+    const home = document.querySelector(".inventory_page_right");
+    let container: HTMLElement|null = null;
+
+    /** On a small screen Steam shows the item in a window of its own, and hides the column this is in */
+    function followItem(): void {
+        const target = document.querySelector(".economy_item_popup_scroll:has(#iteminfo0, #iteminfo1)") ?? home;
+        if (container && target && !target.contains(container)) {
+            target.append(container);
+        }
+    }
+
+    // Outer blocks are removed from where they were added, which isn't where the container is after it moved
+    function place(node: HTMLElement): {destroy: () => void} {
+        container = node;
+        followItem();
+        return {
+            destroy: () => {
+                node.remove();
+                if (container === node) {
+                    container = null;
+                }
+            }
+        };
+    }
+
+    onMount(() => {
+        const observer = new MutationObserver(followItem);
+        observer.observe(document.body, {childList: true});
+        return () => observer.disconnect();
+    });
+
     onMount(() => {
         context.onMarketInfo.subscribe(e => {
             marketInfo = e.data;
@@ -56,7 +87,7 @@
 
 {#key marketInfo}
     {#if marketInfo && (showQuickSell || show1ClickGoo || showEquip)}
-        <div class="container">
+        <div class="container" use:place>
             {#if showQuickSell}
                 <FQuickSellOptions {marketInfo} />
             {/if}
