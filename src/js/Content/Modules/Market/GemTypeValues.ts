@@ -1,0 +1,58 @@
+import {HTTPError} from "@Core/Errors/Errors";
+import RequestData from "@Content/Modules/Data/RequestData";
+import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import LocalStorage from "@Core/Storage/LocalStorage";
+
+const RetryDelay = 30 * 60 * 1000;
+
+export interface TGemType {
+    appid: number, // the game
+    itemType: number,
+    border: number // 1 for foil cards
+}
+
+/** Gems an item turns into, for items the user doesn't have. All cards of a game with the same border give the same. */
+export default class GemTypeValues {
+
+    private static async getSaved(key: string): Promise<{value: number|null}|null> {
+        const saved = (await LocalStorage.get("gem_type_values"))?.[key];
+        return saved && (saved.expiry === null || saved.expiry > Date.now()) ? saved : null;
+    }
+
+    /** null when Steam didn't say, it's asked again after a while */
+    static async get(type: TGemType): Promise<number|null> {
+        const key = `${type.appid}/${type.itemType}/${type.border}`;
+        const saved = await this.getSaved(key)
+            ?? await SteamQueue.run(() => this.load(type, key), {getSaved: () => this.getSaved(key)});
+        return saved.value;
+    }
+
+    private static async load({appid, itemType, border}: TGemType, key: string): Promise<{value: number|null}> {
+        const url = new URL("https://steamcommunity.com/auction/ajaxgetgoovalueforitemtype/");
+        url.searchParams.set("appid", String(appid));
+        url.searchParams.set("item_type", String(itemType));
+        url.searchParams.set("border_color", String(border));
+
+        let value: number|null = null;
+        try {
+            const result = await RequestData.getJson<{success?: number, goo_value?: string|number}>(url);
+            const gems = Number(result?.goo_value ?? NaN);
+            if (result?.success !== 1 || !Number.isInteger(gems) || gems < 0) {
+                throw new Error("Unsuccessful gem value response");
+            }
+            value = gems;
+        } catch (e) {
+            if (e instanceof HTTPError && e.code === 429) {
+                throw e; // the queue takes care of it
+            }
+            console.error(e);
+        }
+
+        // Runs in the queue, no other tab saves one at the same time
+        await LocalStorage.set("gem_type_values", {
+            ...await LocalStorage.get("gem_type_values"),
+            [key]: {value, expiry: value === null ? Date.now() + RetryDelay : null}
+        });
+        return {value};
+    }
+}
