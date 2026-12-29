@@ -1,4 +1,4 @@
-import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import Currencies from "@Core/Currencies";
 import Price from "@Content/Modules/Currency/Price";
 import getReceivedAmount from "@Content/Modules/Market/getReceivedAmount";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -8,9 +8,9 @@ import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 const GemsPerSack = 1000;
 const LowestPrice = 3; // the market doesn't allow less
 
-/** Steam's fees aren't known for currencies without decimals */
-export function hasKnownFees(currency: string): boolean {
-    return CurrencyManager.getCurrencyInfo(currency).format.places > 0;
+/** Steam's fees aren't known for currencies without decimals. The currency itself is missing when it couldn't be loaded. */
+export function hasKnownFees(currency: string|undefined): boolean {
+    return (Currencies.find(({abbr}) => abbr === currency)?.format.places ?? 0) > 0;
 }
 
 /** What the gems cost when they're bought in sacks. Rounded, so that the numbers on the page add up. */
