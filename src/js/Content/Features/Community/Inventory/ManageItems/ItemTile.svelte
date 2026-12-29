@@ -7,12 +7,13 @@
         item: InventoryItem,
         copies: number,
         price: number|null|undefined, // null when none are for sale, undefined when it isn't loaded
+        isWorthMoreAsGems: boolean,
         showGame: boolean,
         isSelected: boolean,
         onselect: (copies: number) => void
     }
 
-    let { item, copies, price, showGame, isSelected, onselect }: Props = $props();
+    let { item, copies, price, isWorthMoreAsGems, showGame, isSelected, onselect }: Props = $props();
 
     const isMarketable = $derived(item.assets.some(asset => asset.isMarketable));
 </script>
@@ -29,6 +30,9 @@
     <span class="details">{showGame ? item.game : item.typeName}</span>
     {#if price}
         <span class="details">{new Price(price).toString()}</span>
+    {/if}
+    {#if isWorthMoreAsGems}
+        <span class="gems">Worth more as gems</span>
     {/if}
 {/snippet}
 
@@ -110,5 +114,9 @@
 
     .details {
         color: #acb2b8;
+    }
+
+    .gems {
+        color: #a4d007;
     }
 </style>

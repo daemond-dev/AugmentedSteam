@@ -11,7 +11,8 @@ export interface ItemFilter {
     type: string, // empty for all types
     foilOnly: boolean,
     tradableOnly: boolean,
-    marketableOnly: boolean
+    marketableOnly: boolean,
+    moreAsGemsOnly?: boolean
 }
 
 export interface ListedItem {
@@ -43,12 +44,14 @@ export function countForTotal({item, copies}: ListedItem): number {
     return item.type === ItemType.Gems ? 1 : copies;
 }
 
-export function filterItems(items: InventoryItem[], filter: ItemFilter): ListedItem[] {
+/** @param worthMoreAsGems Market hashes, needed for that filter */
+export function filterItems(items: InventoryItem[], filter: ItemFilter, worthMoreAsGems?: ReadonlySet<string>): ListedItem[] {
     const search = filter.search.trim().toLowerCase();
     const result: ListedItem[] = [];
     for (const item of items) {
         if ((filter.type && item.type !== filter.type)
             || (filter.foilOnly && !item.isFoil)
+            || (filter.moreAsGemsOnly && !worthMoreAsGems?.has(item.hash))
             || (search && !item.name.toLowerCase().includes(search) && !item.game.toLowerCase().includes(search))
         ) {
             continue;

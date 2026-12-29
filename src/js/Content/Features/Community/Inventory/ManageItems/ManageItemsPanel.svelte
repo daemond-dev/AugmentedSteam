@@ -4,6 +4,11 @@
     import BadgeLevels, {type BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import CardSets from "@Content/Modules/Market/CardSets";
+    import {SackHash} from "@Content/Modules/Market/GemCosts";
+    import ItemActions from "@Content/Modules/Market/ItemActions";
+    import MarketBids from "@Content/Modules/Market/MarketBids";
+    import {hasKnownFees} from "@Content/Modules/Market/profit";
+    import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import BulkReview from "@Content/Features/Community/Inventory/ManageItems/BulkReview.svelte";
     import SelectionBar from "@Content/Features/Community/Inventory/ManageItems/SelectionBar.svelte";
@@ -18,6 +23,7 @@
     import {
         countForTotal, filterItems, findDuplicates, getOwnedCards, groupItems, limitGroups, type ItemFilter, type SortBy
     } from "@Content/Features/Community/Inventory/ManageItems/itemList";
+    import compareWithGems from "@Content/Features/Community/Inventory/ManageItems/worthMoreAsGems";
     import Modal from "@Core/Modals/Contained/Modal.svelte";
     import ErrorParser from "@Core/Errors/ErrorParser";
     import {onMount, tick} from "svelte";
@@ -39,6 +45,9 @@
     let error: string|null = $state(null);
 
     let prices: ItemPriceMap = $state.raw({});
+    let gemValues: Record<string, number> = $state.raw({});
+    let sackPrice: number|null = $state(null);
+    const canCompare = hasKnownFees(CurrencyManager.storeCurrency);
 
     let tab: "items"|"duplicates"|"value" = $state("items");
     let selection: Selection = $state.raw(new Map());
@@ -52,7 +61,8 @@
         type: "",
         foilOnly: false,
         tradableOnly: false,
-        marketableOnly: false
+        marketableOnly: false,
+        moreAsGemsOnly: false
     });
     let limit: number = $state(PageSize);
 
@@ -62,7 +72,8 @@
             .sort((a, b) => a[1].localeCompare(b[1]))
     );
 
-    const listed = $derived(filterItems(items, filter));
+    const comparison = $derived(compareWithGems(canCompare ? items : [], prices, gemValues, sackPrice));
+    const listed = $derived(filterItems(items, filter, comparison.worthMore));
     const groups = $derived(groupItems(listed, sortBy));
 
     const duplicates = $derived(findDuplicates(items, summary?.loadedAt ?? 0, levels));
@@ -84,7 +95,7 @@
 
     $effect(() => {
         // Start from the top whenever something else is listed
-        void [tab, sortBy, filter.search, filter.type, filter.foilOnly, filter.tradableOnly, filter.marketableOnly];
+        void [tab, sortBy, filter.search, filter.type, filter.foilOnly, filter.tradableOnly, filter.marketableOnly, filter.moreAsGemsOnly];
         limit = PageSize;
     });
 
@@ -99,11 +110,18 @@
         return "Couldn't load your items. Wait a minute, then try again.";
     }
 
+    async function loadSackPrice(): Promise<void> {
+        const sack = await MarketBids.getSaved(753, SackHash);
+        sackPrice = sack && sack.lowestListing > 0 && sack.currency === CurrencyManager.storeCurrency ? sack.lowestListing : null;
+    }
+
     async function loadSaved(): Promise<void> {
-        [levels, setSizes, prices] = await Promise.all([
+        await loadSackPrice();
+        [levels, setSizes, prices, gemValues] = await Promise.all([
             BadgeLevels.getSaved(user.steamId),
             CardSets.getSavedSizes(),
-            ItemPrices.getSaved()
+            ItemPrices.getSaved(),
+            ItemActions.getSavedGemValues()
         ]);
     }
 
@@ -135,9 +153,10 @@
     }
 
     async function dropExpiredPrices(): Promise<void> {
+        await loadSackPrice(); // expires on its own
         const saved = await ItemPrices.getSaved();
         if (Object.keys(prices).some(hash => !(hash in saved))) {
-            prices = saved;
+            await loadSaved();
         }
     }
 
@@ -251,7 +270,10 @@
                                 select([[item.hash, (selection.get(item.hash) ?? 1) - 1]]);
                                 summary = summary && {...summary, items: withoutAsset(summary.items, assetId)};
                             }}
-                            onback={() => action = null} />
+                            onback={() => {
+                                action = null;
+                                loadSaved().catch(e => console.error(e)); // gem values could have been loaded
+                            }} />
             {:else if tab === "items"}
                 <div class="filters">
                     <input type="search" placeholder="Search by item or game" aria-label="Search by item or game" bind:value={filter.search}>
@@ -273,7 +295,22 @@
                     <label><input type="checkbox" bind:checked={filter.foilOnly}> Foil only</label>
                     <label><input type="checkbox" bind:checked={filter.tradableOnly}> Tradable only</label>
                     <label><input type="checkbox" bind:checked={filter.marketableOnly}> Marketable only</label>
+                    {#if canCompare}
+                        <label title="Selling the gems in sacks would bring in more than selling the item, after fees.">
+                            <input type="checkbox" bind:checked={filter.moreAsGemsOnly}> Worth more as gems
+                        </label>
+                    {/if}
                 </div>
+
+                {#if filter.moreAsGemsOnly && comparison.notCompared > 0}
+                    <div class="summary">
+                        {comparison.notCompared.toLocaleString("en-US")} {comparison.notCompared === 1 ? "item isn't" : "items aren't"} compared yet.
+                        {#if sackPrice === null}
+                            Open the <a href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(SackHash)}" target="_blank">Sack of Gems page</a> to save its price for an hour.
+                        {/if}
+                        Load prices on the Value tab. To load gem values, select items and press Review gems.
+                    </div>
+                {/if}
 
                 <div class="summary">
                     {listed.length.toLocaleString("en-US")} different items, {totalCopies.toLocaleString("en-US")} counting copies
@@ -288,7 +325,7 @@
                         {/if}
                         <div class="tiles">
                             {#each group.items as {item, copies} (item.hash)}
-                                <ItemTile {item} {copies} price={prices[item.hash]} showGame={sortBy !== "game"}
+                                <ItemTile {item} {copies} price={prices[item.hash]} isWorthMoreAsGems={comparison.worthMore.has(item.hash)} showGame={sortBy !== "game"}
                                           isSelected={selection.has(item.hash)} onselect={n => select([[item.hash, n]])} />
                             {/each}
                         </div>
@@ -331,7 +368,10 @@
 
             <!-- Stays in the page, prices keep loading while another tab is open -->
             <div hidden={tab !== "value" || action !== null}>
-                <ValueTab {items} {setSizes} {prices} onprices={loaded => prices = loaded} />
+                <ValueTab {items} {setSizes} {prices} onprices={loaded => {
+                    prices = loaded;
+                    loadSackPrice().catch(e => console.error(e)); // can be one of them
+                }} />
             </div>
 
             {#if action === null && tab !== "value" && total > limit}
