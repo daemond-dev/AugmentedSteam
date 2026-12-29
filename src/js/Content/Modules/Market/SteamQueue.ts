@@ -19,15 +19,21 @@ export class RateLimitError extends Error {
  */
 export default class SteamQueue {
 
+    /** When the pause after too many requests ends, null when there is none. Sends nothing. */
+    static async getLimitedUntil(): Promise<number|null> {
+        const until = await LocalStorage.get("steam_cooldown") ?? 0;
+        return until > Date.now() ? until : null;
+    }
+
     /**
      * The background worker has a lock of its own, so it and the pages only know about each other from what's saved.
      * That's read again after each wait, either one could have been limited in the meantime.
      */
     private static async waitForTurn(delay: number): Promise<void> {
         for (;;) {
-            const cooldownUntil = await LocalStorage.get("steam_cooldown") ?? 0;
-            if (cooldownUntil > Date.now()) {
-                throw new RateLimitError(cooldownUntil);
+            const limitedUntil = await this.getLimitedUntil();
+            if (limitedUntil !== null) {
+                throw new RateLimitError(limitedUntil);
             }
 
             const elapsed = Date.now() - (await LocalStorage.get("steam_last_request") ?? 0);

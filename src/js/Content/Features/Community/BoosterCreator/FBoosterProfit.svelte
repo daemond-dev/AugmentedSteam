@@ -1,4 +1,5 @@
 <script lang="ts">
+    import browser from "webextension-polyfill";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
@@ -7,8 +8,8 @@
     import {formatProfit} from "@Content/Modules/Market/profit";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import getPackRows, {getPackHash, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import getPackRows, {getMarketUrl, getPackHash, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -51,6 +52,7 @@
     let limit: number = $state(PageSize);
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
+    let limitedUntil: number|null = $state(null); // saved, so it's still known after a reload
     let abort: AbortController|null = $state.raw(null);
 
     const rows = $derived(getPackRows(packs, {prices, bids, sold, notFound, isOpen, sack}));
@@ -69,18 +71,20 @@
         : step === "bids" ? unchecked.length : withoutSales.length);
 
     async function loadSaved(): Promise<void> {
-        const [savedPrices, savedBids, savedSold, savedMissing, savedStatus] = await Promise.all([
+        const [savedPrices, savedBids, savedSold, savedMissing, savedStatus, savedLimit] = await Promise.all([
             ItemPrices.getSavedPacks(),
             MarketBids.getAllSaved(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid),
             MarketBids.getAllMissing(CommunityAppid),
-            MarketStatus.getAllSaved(CommunityAppid)
+            MarketStatus.getAllSaved(CommunityAppid),
+            SteamQueue.getLimitedUntil()
         ]);
         prices = savedPrices;
         bids = savedBids;
         sold = savedSold;
         notFound = savedMissing;
         isOpen = savedStatus;
+        limitedUntil = savedLimit;
         const savedSack = savedBids[SackHash];
         sack = savedSack?.currency === currency ? savedSack : null;
     }
@@ -178,11 +182,11 @@
         try {
             await (loading === "prices" ? loadPrices : loading === "bids" ? loadBids : loadSales)(controller.signal);
         } catch (e) {
-            if (!controller.signal.aborted) {
+            if (!browser.runtime?.id) { // this page can't reach the extension anymore
+                error = "The extension was reloaded or updated. Reload this page to go on.";
+            } else if (!controller.signal.aborted && !(e instanceof RateLimitError)) { // that has its own message
                 console.error(e);
-                error = e instanceof RateLimitError
-                    ? e.message
-                    : `Couldn't load all ${loading}. Wait a minute, then try again.`;
+                error = `Couldn't load all ${loading}. Wait a minute, then try again.`;
             }
         }
         await loadSaved().catch(e => console.error(e));
@@ -260,10 +264,18 @@
                 {/if}
             </span>
         </button>
-        <span role="status">{progress ?? ""}</span>
+        <span role="status">
+            {#if progress}
+                {progress}.{abort?.signal.aborted ? "" : " Keep this page open, a reload stops it."}
+            {:else if step === "prices" && unchecked.length > 0}
+                Bids can be loaded once all prices are.
+            {/if}
+        </span>
     </div>
 
-    {#if error}
+    {#if limitedUntil !== null}
+        <div class="error" role="alert">{new RateLimitError(limitedUntil).message}</div>
+    {:else if error}
         <div class="error" role="alert">{error}</div>
     {/if}
 
@@ -290,10 +302,16 @@
                 {#each shown.slice(0, limit) as row (row.appid)}
                     <tr>
                         <td>
-                            <button type="button" class="game" title="Select this game in the form above" onclick={() => pick(row)}>{row.name}</button>
-                            {#if row.availableAt !== null}
-                                <span class="note">Crafted already.{row.availableAt ? ` Available again ${row.availableAt}.` : ""}</span>
-                            {/if}
+                            <div class="name">
+                                <a class="market btn_grey_grey btn_small_thin" href={getMarketUrl(row.appid, row.hash, row.status === "not-found")}
+                                   target="_blank" rel="noopener" aria-label="Market page of {row.name}'s booster pack"><span>Market</span></a>
+                                <div>
+                                    <button type="button" class="game" title="Select this game in the form above" onclick={() => pick(row)}>{row.name}</button>
+                                    {#if row.availableAt !== null}
+                                        <span class="note">Crafted already.{row.availableAt ? ` Available again ${row.availableAt}.` : ""}</span>
+                                    {/if}
+                                </div>
+                            </div>
                         </td>
                         <td class="number">{row.gems.toLocaleString("en-US")}</td>
                         <td class="number">{row.cost === null ? "" : new Price(row.cost / 100, currency).toString()}</td>
@@ -449,6 +467,16 @@
     .number {
         text-align: right;
         white-space: nowrap;
+    }
+
+    .name {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .market {
+        flex: none;
     }
 
     .game {
