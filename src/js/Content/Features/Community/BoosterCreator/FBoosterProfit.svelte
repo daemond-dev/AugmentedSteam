@@ -2,27 +2,33 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
-    import ItemPrices, {getPackPrices, PacksPerSearch} from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
+    import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatProfit} from "@Content/Modules/Market/profit";
+    import SoldCounts from "@Content/Modules/Market/SoldCounts";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import getPackRows, {type Pack, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
+    import getPackRows, {getPackHash, PacksChanged, type Pack, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
     const PageSize = 100;
     const RequestDelay = 2000; // there can be many, Steam blocks more than about 50 a minute
+    const SalesDelay = 3500; // Steam is said to allow fewer of these, about 20 a minute
+    const MaxMisses = 5; // in a row, by then something else is wrong
 
     interface Props {
-        packs: Pack[]
+        packs: Pack[],
+        country: string
     }
 
-    let { packs }: Props = $props();
+    let { packs, country }: Props = $props();
 
     const currency = CurrencyManager.storeCurrency;
 
-    let prices: ReturnType<typeof getPackPrices> = $state.raw(new Map());
+    let prices: Map<number, PackPrice> = $state.raw(new Map());
     let bids: Record<string, TMarketBid> = $state.raw({});
+    let sold: Record<string, number> = $state.raw({});
+    let notFound: ReadonlySet<string> = $state.raw(new Set());
     let sack: TMarketBid|null = $state.raw(null);
 
     let search: string = $state("");
@@ -32,27 +38,29 @@
     let error: string|null = $state(null);
     let abort: AbortController|null = $state.raw(null);
 
-    const rows = $derived(getPackRows(packs, prices, bids, sack));
+    const rows = $derived(getPackRows(packs, {prices, bids, sold, notFound, sack}));
     const shown = $derived(rows.filter(({name, profit}) =>
         name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || (profit ?? 0) > 0)
     ));
 
     const unpriced = $derived(packs.filter(({appid}) => !prices.has(appid)));
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
-    const unlisted = $derived(rows.filter(({status}) => status === "no-listings").length);
+    const withoutSales = $derived(rows.filter(({profit, sold}) => (profit ?? 0) > 0 && sold === null));
 
-    const step = $derived(unpriced.length > 0 || !sack ? "prices" : unchecked.length > 0 ? "bids" : null);
+    const step = $derived(unpriced.length > 0 || !sack ? "prices" : unchecked.length > 0 ? "bids" : withoutSales.length > 0 ? "sales" : null);
     const requests = $derived(step === "prices"
         ? Math.ceil(unpriced.length / PacksPerSearch) + (sack ? 0 : 1)
-        : unchecked.length);
+        : step === "bids" ? unchecked.length : withoutSales.length);
 
     async function loadSaved(): Promise<void> {
-        const [savedPrices, savedBids] = await Promise.all([
-            ItemPrices.getSaved(),
-            MarketBids.getAllSaved(CommunityAppid)
+        const [savedPrices, savedBids, savedSold] = await Promise.all([
+            ItemPrices.getSavedPacks(),
+            MarketBids.getAllSaved(CommunityAppid),
+            SoldCounts.getAllSaved(CommunityAppid)
         ]);
-        prices = getPackPrices(savedPrices);
+        prices = savedPrices;
         bids = savedBids;
+        sold = savedSold;
         const savedSack = savedBids[SackHash];
         sack = savedSack?.currency === currency ? savedSack : null;
     }
@@ -77,7 +85,7 @@
             progress = `Loading prices, request ${++request} of ${total}`;
             const batch = missing
                 .slice(i, i + PacksPerSearch)
-                .map(({appid, name}) => ({appid, hash: `${appid}-${name} Booster Pack`}));
+                .map(pack => ({appid: pack.appid, hash: getPackHash(pack)}));
             await ItemPrices.loadPacks(batch, RequestDelay, signal);
             await loadSaved();
         }
@@ -86,10 +94,22 @@
     /** The ones that could make the most come first */
     async function loadBids(signal: AbortSignal): Promise<void> {
         const missing = unchecked;
+        let misses = 0;
         for (const [i, {hash}] of missing.entries()) {
             signal.throwIfAborted();
             progress = `Loading bids, request ${i + 1} of ${missing.length}`;
-            const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, delay: RequestDelay, signal});
+            let bid: TMarketBid;
+            try {
+                bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, delay: RequestDelay, signal});
+            } catch (e) {
+                // A renamed game's pack has a different name, that's only known when one is for sale
+                if (!(e instanceof ItemNotFoundError) || ++misses === MaxMisses) {
+                    throw e;
+                }
+                notFound = new Set([...notFound, hash]);
+                continue;
+            }
+            misses = 0;
             if (bid.currency !== currency) {
                 throw new Error(`The bid isn't in ${currency}`);
             }
@@ -97,19 +117,30 @@
         }
     }
 
+    /** Only for packs with a profit, it's another request for each */
+    async function loadSales(signal: AbortSignal): Promise<void> {
+        const missing = withoutSales;
+        for (const [i, {hash}] of missing.entries()) {
+            signal.throwIfAborted();
+            progress = `Loading sales, request ${i + 1} of ${missing.length}`;
+            const count = await SoldCounts.getSavedOrFetch(CommunityAppid, hash, country, {delay: SalesDelay, signal});
+            sold = {...sold, [hash]: count};
+        }
+    }
+
     async function load(): Promise<void> {
         const controller = new AbortController();
-        const isPrices = step === "prices";
+        const loading = step;
         abort = controller;
         error = null;
         try {
-            await (isPrices ? loadPrices(controller.signal) : loadBids(controller.signal));
+            await (loading === "prices" ? loadPrices : loading === "bids" ? loadBids : loadSales)(controller.signal);
         } catch (e) {
             if (!controller.signal.aborted) {
                 console.error(e);
                 error = e instanceof RateLimitError
                     ? e.message
-                    : `Couldn't load all ${isPrices ? "prices" : "bids"}. Wait a minute, then try again.`;
+                    : `Couldn't load all ${loading}. Wait a minute, then try again.`;
             }
         }
         await loadSaved().catch(e => console.error(e));
@@ -127,7 +158,7 @@
     }
 
     function formatDuration(requests: number): string {
-        const minutes = Math.round(requests * RequestDelay / 60_000);
+        const minutes = Math.round(requests * (step === "sales" ? SalesDelay : RequestDelay) / 60_000);
         return minutes < 2 ? "" : `, about ${minutes} minutes`;
     }
 
@@ -151,10 +182,12 @@
         };
         refresh();
         document.addEventListener("visibilitychange", refresh);
+        window.addEventListener(PacksChanged, refresh);
         const timer = setInterval(refresh, 60 * 1000); // prices expire
         return () => {
             clearInterval(timer);
             document.removeEventListener("visibilitychange", refresh);
+            window.removeEventListener(PacksChanged, refresh);
         };
     });
 </script>
@@ -162,7 +195,7 @@
 
 <section aria-labelledby="as-pack-profit">
     <h3 id="as-pack-profit">Profit by booster pack</h3>
-    <p>Profit is the highest bid after fees, minus the price of the gems. Prices are saved for an hour.</p>
+    <p>Profit is the highest bid after fees, minus the price of the gems. Prices are saved for an hour. Sales are only loaded for packs with a profit.</p>
 
     <div class="bar">
         <!-- One button for all steps, the keyboard focus would be lost if it was replaced -->
@@ -188,9 +221,6 @@
     <div class="bar">
         <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
-        {#if unlisted > 0}
-            <span>{unlisted.toLocaleString("en-US")} {unlisted === 1 ? "pack isn't" : "packs aren't"} for sale, so {unlisted === 1 ? "its bids aren't" : "their bids aren't"} checked.</span>
-        {/if}
     </div>
 
     <div class="scroll">
@@ -200,6 +230,9 @@
                     <th>Game</th>
                     <th class="number">Gems</th>
                     <th class="number">Cost</th>
+                    <th class="number">For sale</th>
+                    <th class="number" title="How many copies people want to buy, at any price">Wanted</th>
+                    <th class="number">Sold in 24 hours</th>
                     <th class="number">You receive</th>
                     <th class="number">Profit</th>
                 </tr>
@@ -215,6 +248,9 @@
                         </td>
                         <td class="number">{row.gems.toLocaleString("en-US")}</td>
                         <td class="number">{row.cost === null ? "" : new Price(row.cost / 100, currency).toString()}</td>
+                        <td class="number">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
+                        <td class="number">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
+                        <td class="number">{row.sold?.toLocaleString("en-US") ?? ""}</td>
                         <td class="number">{row.received === null ? "" : new Price(row.received / 100, currency).toString()}</td>
                         <td class="number" class:profit={(row.profit ?? 0) > 0}>
                             {#if row.profit !== null}
@@ -225,14 +261,14 @@
                                 <span class="note">No profit</span>
                             {:else if row.status === "no-bids"}
                                 <span class="note">No bids</span>
-                            {:else if row.status === "no-listings"}
-                                <span class="note">Not for sale</span>
+                            {:else if row.status === "not-found"}
+                                <span class="note" title="Steam has no market page with this name. The game may have been renamed.">Not found</span>
                             {/if}
                         </td>
                     </tr>
                 {:else}
                     <tr>
-                        <td colspan="5">
+                        <td colspan="8">
                             {#if search.trim()}
                                 No games match. Clear the search{profitableOnly ? " or untick Profitable only" : ""} to see more.
                             {:else if step}
