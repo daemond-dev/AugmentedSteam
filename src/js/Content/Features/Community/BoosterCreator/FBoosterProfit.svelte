@@ -134,6 +134,11 @@
                 bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
                     currency, rememberMissing: true, delay: RequestDelay, signal
                 });
+                if (bid.lowestListing <= 0 && !isOpen[hash]) {
+                    progress = `Loading bids, request ${++request} of ${++total}`;
+                    const canBeSold = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {delay: RequestDelay, signal});
+                    isOpen = {...isOpen, [hash]: canBeSold};
+                }
             } catch (e) {
                 // A renamed game's pack has a different name, that's only known when one is for sale
                 if (!(e instanceof ItemNotFoundError)) {
@@ -141,7 +146,7 @@
                 }
                 notFound = new Set([...notFound, hash]);
                 if (++misses === MaxMisses) {
-                    await MarketBids.fetch(CommunityAppid, SackHash); // fails too when it isn't about the names
+                    await MarketBids.fetch(CommunityAppid, SackHash, {delay: RequestDelay, signal}); // fails too when it isn't about the names
                     misses = 0;
                 }
                 continue;

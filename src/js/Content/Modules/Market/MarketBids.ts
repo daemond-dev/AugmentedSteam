@@ -117,8 +117,8 @@ export default class MarketBids {
     }
 
     /** Always current, use this for placing orders */
-    static fetch(appid: number, marketHash: string): Promise<TMarketBid> {
-        return SteamQueue.run(() => this.request(appid, marketHash));
+    static fetch(appid: number, marketHash: string, options?: {delay?: number, signal?: AbortSignal}): Promise<TMarketBid> {
+        return SteamQueue.run(() => this.request(appid, marketHash), options);
     }
 
     /**

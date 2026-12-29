@@ -78,12 +78,17 @@ function getRow(pack: Pack, {prices, bids, sold, notFound, isOpen, sack}: PackDa
         needsStatus: false
     };
 
-    const isListed = typeof price?.value === "number" || (bid?.lowestListing ?? 0) > 0;
+    // The bid is newer, the last one could have been sold since the prices were loaded
+    const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
     const isUnlisted = !isListed && (bid !== undefined || price?.value === null);
     if (!isListed && isOpen[hash] === false) {
         row.wanted = null; // Steam keeps the old bids
         row.status = "closed";
         return row;
+    }
+    const isUnsure = isUnlisted && !isOpen[hash];
+    if (isUnsure) {
+        row.wanted = null;
     }
     if (!sack || sack.lowestListing <= 0) {
         return row;
@@ -92,8 +97,7 @@ function getRow(pack: Pack, {prices, bids, sold, notFound, isOpen, sack}: PackDa
 
     if (isUnlisted && notFound.has(hash)) {
         row.status = "not-found";
-    } else if (isUnlisted && !isOpen[hash]) {
-        row.wanted = null;
+    } else if (isUnsure) {
         row.needsStatus = true;
         row.status = "unchecked";
     } else if (bid) {

@@ -42,8 +42,9 @@
     function getSavedFor(selected: Pack, defaultHash: string) {
         return Promise.all([
             ItemPrices.getSavedPacks(), MarketBids.getAllSaved(CommunityAppid),
-            SoldCounts.getAllSaved(CommunityAppid), MarketStatus.getAllSaved(CommunityAppid)
-        ]).then(([prices, bids, sold, isOpen]) => {
+            SoldCounts.getAllSaved(CommunityAppid), MarketStatus.getAllSaved(CommunityAppid),
+            MarketBids.getAllMissing(CommunityAppid)
+        ]).then(([prices, bids, sold, isOpen, missing]) => {
             const price = prices.get(selected.appid);
             const hash = price?.hash ?? defaultHash;
             const bid = bids[hash]?.currency === currency ? bids[hash] : null;
@@ -54,6 +55,7 @@
                 bid,
                 sold: sold[hash] ?? null,
                 isClosed: !isListed && isOpen[hash] === false,
+                isMissing: missing.has(hash),
                 needsStatus: isUnlisted && isOpen[hash] === undefined
             };
         });
@@ -164,7 +166,7 @@
             return;
         }
         const saved = await getSavedFor(selected, hash);
-        if (pack !== selected || isLoading || (isMissing && !saved.bid && !saved.isClosed)) {
+        if (pack !== selected || isLoading || (isMissing && saved.isMissing && !saved.bid && !saved.isClosed)) {
             return;
         }
         isMissing = false;
