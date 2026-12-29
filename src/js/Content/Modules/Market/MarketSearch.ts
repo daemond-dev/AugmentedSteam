@@ -60,7 +60,7 @@ export default class MarketSearch {
     static loadPage(
         search: TMarketSearch,
         start: number,
-        options?: {signal?: AbortSignal, getSaved?: () => Promise<TMarketSearchPage|null>}
+        options?: {delay?: number, signal?: AbortSignal, getSaved?: () => Promise<TMarketSearchPage|null>}
     ): Promise<TMarketSearchPage> {
         return SteamQueue.run(async () => {
             const {data} = await RequestData.getJson<TMarketSearchResponse>(this.getUrl(search, start));
