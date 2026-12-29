@@ -9,6 +9,7 @@ import MissingCardBids from "@Content/Features/Community/GameCard/Components/Mis
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import RequestData from "@Content/Modules/Data/RequestData";
+import CardSets from "@Content/Modules/Market/CardSets";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SessionCacheApiFacade from "@Content/Facades/SessionCacheApiFacade";
@@ -43,6 +44,10 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         if (this.context.saleAppids.includes(this.context.appid)) {
             return;
         }
+
+        // Lets market pages show the gem cost without a request
+        CardSets.saveFromBadgePage(this.context.appid, document.querySelectorAll(".badge_card_set_card").length)
+            .catch(e => console.error(e));
 
         // TODO fetch automatically or on demand?
         const assets = this.fetchPricesMap();
