@@ -10,6 +10,7 @@ import FBadgePageLink from "@Content/Features/Community/Market/FBadgePageLink";
 import FBackgroundPreviewLink from "@Content/Features/Community/Market/FBackgroundPreviewLink";
 import FMarketBid from "@Content/Features/Community/Market/FMarketBid";
 import FGemCost from "@Content/Features/Community/Market/FGemCost";
+import FReceivedPrices from "@Content/Features/Community/Market/FReceivedPrices";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 
@@ -160,7 +161,8 @@ export async function run(): Promise<void> {
         FBadgePageLink,
         FBackgroundPreviewLink,
         FMarketBid,
-        FGemCost
+        FGemCost,
+        FReceivedPrices
     ]);
     context.setReady();
 }
