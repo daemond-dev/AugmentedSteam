@@ -6,13 +6,15 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 import {parseOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
 
 export interface TMarketBid {
-    amount: number, // in hundredths, even for currencies that don't use decimals; 0 when there are no bids
+    // in hundredths, even for currencies that don't use decimals; 0 when there are none
+    amount: number,
+    lowestListing: number,
     currency: string
 }
 
 const MaxAge = 60 * 60 * 1000;
 
-/** Highest buy orders of market items, saved for an hour to keep the number of requests down */
+/** Highest buy orders and lowest listings of market items, saved for an hour to keep the number of requests down */
 export default class MarketBids {
 
     private static getKey(appid: number, marketHash: string): string {
@@ -21,7 +23,8 @@ export default class MarketBids {
 
     static async getSaved(appid: number, marketHash: string): Promise<TMarketBid|null> {
         const saved = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)];
-        return saved && saved.expiry > Date.now() ? saved.data : null;
+        // Bids saved by an older version don't have the lowest listing
+        return saved && saved.expiry > Date.now() && saved.data.lowestListing !== undefined ? saved.data : null;
     }
 
     private static async save(appid: number, marketHash: string, data: TMarketBid, loadedAt: number = Date.now()): Promise<void> {
@@ -35,13 +38,14 @@ export default class MarketBids {
 
     /** A market page comes with the order book of the item it was opened on */
     static async getFromPage(appid: number, marketHash: string): Promise<TMarketBid|null> {
-        const page = await MarketPageData.get<{amtMaxBuyOrder: number, eCurrency: number}>("orderbook", appid, marketHash);
+        const page = await MarketPageData.get<{amtMaxBuyOrder: number, amtMinSellOrder: number, eCurrency: number}>("orderbook", appid, marketHash);
         if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency) {
             return null;
         }
 
         const bid = {
             amount: page.data.amtMaxBuyOrder,
+            lowestListing: Number(page.data.amtMinSellOrder) || 0,
             currency: CurrencyManager.currencyIdToCode(page.data.eCurrency)
         };
         await this.save(appid, marketHash, bid, page.loadedAt);
@@ -53,11 +57,22 @@ export default class MarketBids {
         return SteamQueue.run(() => this.request(appid, marketHash));
     }
 
-    /** Up to an hour old */
-    static getSavedOrFetch(appid: number, marketHash: string): Promise<TMarketBid> {
+    /**
+     * Up to an hour old
+     * @param beforeRequest Can throw to prevent the request
+     */
+    static getSavedOrFetch(appid: number, marketHash: string, beforeRequest?: () => Promise<void>): Promise<TMarketBid> {
         return SteamQueue.run(
             () => this.request(appid, marketHash),
-            {getSaved: () => this.getSaved(appid, marketHash)}
+            {
+                getSaved: async () => {
+                    const saved = await this.getSaved(appid, marketHash);
+                    if (!saved) {
+                        await beforeRequest?.();
+                    }
+                    return saved;
+                }
+            }
         );
     }
 
@@ -73,6 +88,7 @@ export default class MarketBids {
 
         const bid = {
             amount: Number(orderbook.data.amtMaxBuyOrder),
+            lowestListing: Number(orderbook.data.amtMinSellOrder) || 0,
             currency: CurrencyManager.currencyIdToCode(orderbook.data.eCurrency)
         };
         await this.save(appid, marketHash, bid);

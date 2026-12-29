@@ -41,8 +41,15 @@ export interface LocalStorageSchema extends StorageSchema {
     },
     market_bids: Record<string, CacheEntry<{
         amount: number,
+        lowestListing: number,
         currency: string
     }>>,
+    card_sets: Record<number, {
+        size: number|null,
+        isCertain: boolean,
+        expiry: number|null
+    }>,
+    gem_price_retry: number,
     steam_queue: {
         lastRequest: number,
         cooldownUntil: number

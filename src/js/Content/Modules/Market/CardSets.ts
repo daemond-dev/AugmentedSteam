@@ -1,0 +1,125 @@
+import {HTTPError} from "@Core/Errors/Errors";
+import RequestData from "@Content/Modules/Data/RequestData";
+import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import LocalStorage from "@Core/Storage/LocalStorage";
+
+const Minute = 60 * 1000;
+const Day = 24 * 60 * Minute;
+const MinSize = 5;
+const MaxSize = 15;
+
+/*
+ * Steam sale events that have cards but no store page, trading forum or booster packs
+ * https://github.com/JustArchiNET/ArchiSteamFarm/blob/ae8224b734199a203b7e09e9d7ce62115806ea01/ArchiSteamFarm/Steam/Cards/CardsFarmer.cs#L61
+ */
+export const SaleAppids: readonly number[] = [
+    267420, 303700, 335590, 368020, 425280,
+    480730, 566020, 639900, 762800, 876740,
+    991980, 1195670, 1343890, 1465680, 1658760,
+    1797760, 2021850, 2243720, 2459330, 2640280,
+    2861690
+];
+
+export interface TCardSet {
+    size: number|null, // null when it couldn't be determined
+    isCertain: boolean,
+    expiry: number|null // null for sizes from a badge page, those are always right
+}
+
+interface TCardSearch {
+    data: {
+        eResult: number,
+        total_count: number,
+        results: Array<{strHash: string}>
+    }
+}
+
+/** Number of cards in a game's set, needed to work out what its booster packs cost in gems */
+export default class CardSets {
+
+    private static async getSaved(appid: number): Promise<TCardSet|null> {
+        const saved = (await LocalStorage.get("card_sets"))?.[appid];
+        return saved && (saved.expiry === null || saved.expiry > Date.now()) ? saved : null;
+    }
+
+    private static async save(appid: number, set: TCardSet): Promise<void> {
+        await LocalStorage.set("card_sets", {...await LocalStorage.get("card_sets"), [appid]: set});
+    }
+
+    /** Badge pages show the whole set */
+    static async saveFromBadgePage(appid: number, size: number): Promise<void> {
+        if (size < MinSize || size > MaxSize) {
+            return;
+        }
+        const saved = await this.getSaved(appid);
+        if (saved?.size !== size || saved.expiry !== null) {
+            await this.save(appid, {size, isCertain: true, expiry: null});
+        }
+    }
+
+    /** @param marketHash An item of that game, counted even if it isn't for sale */
+    static async get(appid: number, marketHash: string): Promise<TCardSet|null> {
+        if (SaleAppids.includes(appid)) {
+            return null;
+        }
+        return await this.getSaved(appid)
+            ?? await SteamQueue.run(() => this.load(appid, marketHash), {getSaved: () => this.getSaved(appid)});
+    }
+
+    private static async load(appid: number, marketHash: string): Promise<TCardSet> {
+        let set: TCardSet;
+        try {
+            set = await this.request(appid, marketHash);
+        } catch (e) {
+            if (e instanceof HTTPError && e.code === 429) {
+                throw e; // the queue takes care of it
+            }
+            console.error(e);
+            // Don't ask again on every page. An outdated size is still better than none.
+            const outdated = (await LocalStorage.get("card_sets"))?.[appid];
+            set = {
+                size: outdated?.size ?? null,
+                isCertain: outdated?.isCertain ?? false,
+                expiry: Date.now() + 30 * Minute
+            };
+        }
+        await this.save(appid, set);
+        return set;
+    }
+
+    private static async request(appid: number, marketHash: string): Promise<TCardSet> {
+        const url = new URL("https://steamcommunity.com/market/actions");
+        url.searchParams.set("q", "Search");
+        url.searchParams.set("qp", JSON.stringify([{
+            appid: 753,
+            filters: {
+                item_class: ["item_class_2"], // trading card
+                Game: [`app_${appid}`]
+            },
+            accessoryFilters: {},
+            sort: 4,
+            direction: 2,
+            start: 0
+        }]));
+
+        const {data} = await RequestData.getJson<TCardSearch>(url);
+        if (data?.eResult !== 1) {
+            throw new Error("Unsuccessful card search");
+        }
+
+        // Only cards that are for sale are found. A card is counted if either its normal or its foil version is.
+        const hashes = data.results.map(({strHash}) => strHash);
+        if (!marketHash.endsWith(" Booster Pack")) {
+            hashes.push(marketHash);
+        }
+        const {size} = new Set(hashes.map(hash => hash.replace(/ \((?:Foil|Trading Card|Foil Trading Card)\)$/, "")));
+
+        // The largest sets fill one page of 30 results exactly, normal and foil cards together
+        if (data.total_count !== data.results.length || size < MinSize || size > MaxSize) {
+            return {size: null, isCertain: false, expiry: Date.now() + 7 * Day};
+        }
+
+        const isCertain = data.total_count === size * 2;
+        return {size, isCertain, expiry: Date.now() + (isCertain ? 30 : 7) * Day};
+    }
+}
