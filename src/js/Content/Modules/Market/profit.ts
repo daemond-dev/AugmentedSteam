@@ -36,3 +36,8 @@ export function formatProfit(profit: number, currency: string): string {
     const sign = profit > 0 ? "+" : profit < 0 ? "-" : "";
     return sign + new Price(Math.abs(profit) / 100, currency).toString();
 }
+
+/** Gems can only be sold in sacks, so both sides are what's left after fees */
+export function isWorthMoreAsGems(gems: number, price: number, sackPrice: number): boolean {
+    return gems * getReceived(sackPrice) / GemsPerSack > getReceived(price);
+}
