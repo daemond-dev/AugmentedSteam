@@ -43,6 +43,10 @@ export interface LocalStorageSchema extends StorageSchema {
         amount: number,
         currency: string
     }>>,
+    steam_queue: {
+        lastRequest: number,
+        cooldownUntil: number
+    },
     popular_refresh: boolean,
     expand_slider: boolean,
     workshop_state: string,

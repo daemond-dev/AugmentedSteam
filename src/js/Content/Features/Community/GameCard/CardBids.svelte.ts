@@ -1,13 +1,13 @@
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 
 const CommunityAppid = 753;
-const RequestDelay = 1000;
 
 export class CardBid {
     readonly marketHash: string;
     bid: TMarketBid|null = $state(null);
     loading: boolean = $state(false);
-    failed: boolean = $state(false);
+    error: string|null = $state(null);
 
     constructor(marketHash: string) {
         this.marketHash = marketHash;
@@ -20,7 +20,6 @@ export default class CardBids {
     missing: CardBid[] = $state([]);
 
     #queue: Promise<void> = Promise.resolve();
-    #lastRequest: number = 0;
     #lastFailure: number = 0;
 
     add(marketHash: string, isMissing: boolean): CardBid {
@@ -38,7 +37,7 @@ export default class CardBids {
     load(card: CardBid): Promise<void> {
         if (!card.bid && !card.loading) {
             card.loading = true;
-            card.failed = false;
+            card.error = null;
 
             const queuedAt = performance.now();
             this.#queue = this.#queue.then(() => this.#request(card, queuedAt));
@@ -58,18 +57,12 @@ export default class CardBids {
         }
 
         try {
-            card.bid = await MarketBids.getSaved(CommunityAppid, card.marketHash);
-            if (!card.bid) {
-                const delay = this.#lastRequest + RequestDelay - performance.now();
-                if (this.#lastRequest > 0 && delay > 0) {
-                    await new Promise(resolve => setTimeout(resolve, delay));
-                }
-                this.#lastRequest = performance.now();
-                card.bid = await MarketBids.fetch(CommunityAppid, card.marketHash);
-            }
+            card.bid = await MarketBids.getSavedOrFetch(CommunityAppid, card.marketHash);
         } catch (e) {
             console.error(e);
-            card.failed = true;
+            card.error = e instanceof RateLimitError
+                ? e.message
+                : "Couldn't load the bid. Wait a minute, then try again.";
             this.#lastFailure = performance.now();
         }
         card.loading = false;

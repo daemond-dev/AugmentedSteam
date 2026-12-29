@@ -6,6 +6,7 @@ import dynamicNode from "@Content/Modules/DOM/DynamicNode";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import MarketBids from "@Content/Modules/Market/MarketBids";
+import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 import CMarket, {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import Settings from "@Core/Storage/Settings.svelte";
 
@@ -114,7 +115,9 @@ export default class FMarketBid extends Feature<CMarket> {
             price = (await this.#getBid()).toString();
         } catch (e) {
             console.error(e);
-            throw new Error("Couldn't load the current bids. Try again in a minute.");
+            throw e instanceof RateLimitError
+                ? e
+                : new Error("Couldn't load the current bids. Try again in a minute.");
         }
 
         if (marketHash !== this.context.marketHash) {

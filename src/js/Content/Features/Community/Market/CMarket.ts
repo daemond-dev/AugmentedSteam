@@ -9,6 +9,8 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import FBadgePageLink from "@Content/Features/Community/Market/FBadgePageLink";
 import FBackgroundPreviewLink from "@Content/Features/Community/Market/FBackgroundPreviewLink";
 import FMarketBid from "@Content/Features/Community/Market/FMarketBid";
+import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import SteamQueue from "@Content/Modules/Market/SteamQueue";
 
 export const enum MarketPage {
     Home,
@@ -44,6 +46,9 @@ export default class CMarket extends Context {
     currentPage: MarketPage = MarketPage.Other;
     #currentUrl: string = "";
 
+    #resolveReady: () => void = () => {};
+    readonly #ready: Promise<void> = new Promise(resolve => this.#resolveReady = resolve);
+
     appid: number = 0;
     marketHash: string = "";
     item: TCEconItem_Description|null = null;
@@ -64,10 +69,20 @@ export default class CMarket extends Context {
         });
     }
 
+    /** Call once features are applied. A page event sent before that wouldn't reach them */
+    setReady(): void {
+        this.#resolveReady();
+    }
+
     async #fetchItemDescription(appid: number, marketHash: string): Promise<TCEconItem_Description|null> {
-        const response = await RequestData.getJson<{data: TCEconItem_Description}>(
+        const page = await MarketPageData.get<TCEconItem_Description>("description", appid, decodeURIComponent(marketHash));
+        if (page?.data.tags) {
+            return page.data;
+        }
+
+        const response = await SteamQueue.run(() => RequestData.getJson<{data: TCEconItem_Description}>(
             `https://steamcommunity.com/market/actions?q=QueryDescription&qp=[${appid},"${marketHash}"]`
-        );
+        ));
         return response?.data ?? null;
     }
 
@@ -95,7 +110,11 @@ export default class CMarket extends Context {
             this.appid = Number(m[1]);
             this.marketHash = m[2]!;
             try {
-                this.item = await this.#fetchItemDescription(this.appid, this.marketHash);
+                const item = await this.#fetchItemDescription(this.appid, this.marketHash);
+                if (this.#currentUrl !== currentUrl.href) {
+                    return; // moved to a different page in the meantime
+                }
+                this.item = item;
                 for (const tag of this.item?.tags ?? []) {
                     if (tag.category === "item_class") {
                         this.itemClass = tag.internal_name ?? null;
@@ -104,9 +123,17 @@ export default class CMarket extends Context {
                 }
             } catch (e) {
                 console.error(e);
+                if (this.#currentUrl !== currentUrl.href) {
+                    return;
+                }
                 this.item = null;
                 this.itemClass = null;
             }
+        }
+
+        await this.#ready;
+        if (this.#currentUrl !== currentUrl.href) {
+            return;
         }
         this.onPageNav.dispatch();
 
@@ -133,4 +160,5 @@ export async function run(): Promise<void> {
         FBackgroundPreviewLink,
         FMarketBid
     ]);
+    context.setReady();
 }
