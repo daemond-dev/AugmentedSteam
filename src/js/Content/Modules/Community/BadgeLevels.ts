@@ -1,0 +1,73 @@
+import CardSets from "@Content/Modules/Market/CardSets";
+import LocalStorage from "@Core/Storage/LocalStorage";
+
+export function getBadgeKey(appid: number, isFoil: boolean): string {
+    return isFoil ? `${appid}-foil` : String(appid);
+}
+
+/** Levels of the user's own game badges, saved from the pages they open */
+export default class BadgeLevels {
+
+    static async getSaved(steamId: string): Promise<Record<string, number>> {
+        const saved = await LocalStorage.get("badge_levels");
+        return saved?.steamId === steamId ? saved.levels : {};
+    }
+
+    private static async save(steamId: string, levels: Record<string, number>): Promise<void> {
+        if (Object.keys(levels).length === 0) {
+            return;
+        }
+        // Several badge pages can be opened at once
+        await navigator.locks.request("as_badge_levels", async () => {
+            await LocalStorage.set("badge_levels", {
+                steamId,
+                levels: {...await this.getSaved(steamId), ...levels}
+            });
+        });
+    }
+
+    /** Null when the page doesn't say */
+    private static parseLevel(node: ParentNode): number|null {
+        // "Level 2, 200 XP", on the only line without a class
+        const info = node.querySelector(".badge_current .badge_info_description > div:not([class])");
+        const level = info?.textContent?.match(/\d+/);
+        if (level) {
+            return Number(level[0]);
+        }
+        return node.querySelector(".badge_empty_circle") ? 0 : null;
+    }
+
+    static async saveFromBadgesPage(dom: ParentNode, steamId: string): Promise<void> {
+        const levels: Record<string, number> = {};
+        const sizes: Map<number, number> = new Map();
+
+        for (const row of dom.querySelectorAll(".badge_row")) {
+            const href = row.querySelector(".badge_row_overlay")?.getAttribute("href") ?? "";
+            const appid = Number(href.match(/\/gamecards\/(\d+)/)?.[1]);
+            if (!appid) {
+                continue;
+            }
+
+            const level = this.parseLevel(row);
+            if (level !== null) {
+                levels[getBadgeKey(appid, /[?&]border=1/.test(href))] = level;
+            }
+
+            // "7 of 8 cards collected", some languages put the total first
+            const progress = row.querySelector(".badge_progress_info")?.textContent?.match(/\d+/g);
+            if (progress?.length === 2) {
+                sizes.set(appid, Math.max(...progress.map(Number)));
+            }
+        }
+
+        await this.save(steamId, levels);
+        await CardSets.saveFromBadges(sizes);
+    }
+
+    static async saveFromGamePage(dom: ParentNode, steamId: string, appid: number, isFoil: boolean): Promise<void> {
+        const level = this.parseLevel(dom);
+        if (level !== null) {
+            await this.save(steamId, {[getBadgeKey(appid, isFoil)]: level});
+        }
+    }
+}

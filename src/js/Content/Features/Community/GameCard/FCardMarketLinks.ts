@@ -46,7 +46,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
 
         // Lets market pages show the gem cost without a request
-        CardSets.saveFromBadgePage(this.context.appid, document.querySelectorAll(".badge_card_set_card").length)
+        const setSize = document.querySelectorAll(".badge_card_set_card").length;
+        CardSets.saveFromBadges(new Map([[this.context.appid, setSize]]))
             .catch(e => console.error(e));
 
         // TODO fetch automatically or on demand?

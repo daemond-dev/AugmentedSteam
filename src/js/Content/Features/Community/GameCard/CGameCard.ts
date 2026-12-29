@@ -5,6 +5,8 @@ import commonFeatures from "@Content/Features/Common/_commonFeatures";
 import FCardExchangeLinks from "@Content/Features/Community/GameCard/FCardExchangeLinks";
 import FCardMarketLinks from "@Content/Features/Community/GameCard/FCardMarketLinks";
 import FCardExtraLinks from "@Content/Features/Community/GameCard/FCardExtraLinks";
+import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
+import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
 import {SaleAppids} from "@Content/Modules/Market/CardSets";
 
 export default class CGameCard extends Context {
@@ -31,6 +33,11 @@ export default class CGameCard extends Context {
 export async function run(): Promise<void> {
     const params = await bootstrapLegacy();
     const context = new CGameCard(params);
+
+    if (CommunityUtils.userIsOwner(context.user)) {
+        BadgeLevels.saveFromGamePage(document, context.user.steamId, context.appid, context.isFoil)
+            .catch(e => console.error(e));
+    }
 
     await features(context, [
         ...commonFeatures(),

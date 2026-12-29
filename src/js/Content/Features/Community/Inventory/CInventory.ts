@@ -4,6 +4,7 @@ import DOMHelper from "@Content/Modules/DOM/DOMHelper";
 import ASEventHandler from "@Content/Modules/Events/ASEventHandler";
 import Context, {type ContextParams} from "@Content/Modules/Context/Context";
 import FInventoryFeatures from "@Content/Features/Community/Inventory/FInventoryFeatures";
+import FManageItems from "@Content/Features/Community/Inventory/ManageItems/FManageItems";
 import {bootstrapLegacy, features} from "@Content/bootstrap";
 import commonFeatures from "@Content/Features/Common/_commonFeatures";
 
@@ -65,7 +66,8 @@ export async function run(): Promise<void> {
         ...commonFeatures(),
         ...(hasFeatures ? [
             FInventoryGoTo,
-            FInventoryFeatures
+            FInventoryFeatures,
+            FManageItems
         ] : [])
     ]);
 }

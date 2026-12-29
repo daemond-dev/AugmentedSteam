@@ -21,7 +21,7 @@ export const SaleAppids: readonly number[] = [
 ];
 
 export interface TCardSet {
-    size: number|null, // null when it couldn't be determined
+    size: number|null, // null when it couldn't be determined, or for a sale event when it never expires
     isCertain: boolean,
     expiry: number|null // null for sizes from a badge page, those are always right
 }
@@ -46,15 +46,35 @@ export default class CardSets {
         await LocalStorage.set("card_sets", {...await LocalStorage.get("card_sets"), [appid]: set});
     }
 
-    /** Badge pages show the whole set */
-    static async saveFromBadgePage(appid: number, size: number): Promise<void> {
-        if (size < MinSize || size > MaxSize) {
-            return;
+    /** Badge pages show how many cards are in the whole set */
+    static async saveFromBadges(sizes: Map<number, number>): Promise<void> {
+        const sets = await LocalStorage.get("card_sets") ?? {};
+        let hasChanged = false;
+
+        for (const [appid, size] of sizes) {
+            const saved = sets[appid];
+            const isSaleEvent = saved?.size === null && saved.expiry === null;
+            const isSaved = saved?.size === size && saved.expiry === null;
+
+            if (size >= MinSize && size <= MaxSize && !isSaleEvent && !isSaved) {
+                sets[appid] = {size, isCertain: true, expiry: null};
+                hasChanged = true;
+            }
         }
-        const saved = await this.getSaved(appid);
-        if (saved?.size !== size || saved.expiry !== null) {
-            await this.save(appid, {size, isCertain: true, expiry: null});
+
+        if (hasChanged) {
+            await LocalStorage.set("card_sets", sets);
         }
+    }
+
+    static async getSavedSizes(): Promise<Map<number, number>> {
+        const sizes = new Map<number, number>();
+        for (const [appid, {size, isCertain}] of Object.entries(await LocalStorage.get("card_sets") ?? {})) {
+            if (size !== null && isCertain) {
+                sizes.set(Number(appid), size);
+            }
+        }
+        return sizes;
     }
 
     /** @param marketHash An item of that game, counted even if it isn't for sale */

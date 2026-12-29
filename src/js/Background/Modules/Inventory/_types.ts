@@ -29,7 +29,14 @@ export interface Description {
     actions?: Array<{
         link: string
     }>,
-    market_hash_name: string
+    market_hash_name: string,
+    tradable: 0|1,
+    marketable: 0|1,
+    tags?: Array<{
+        category: string,
+        internal_name: string,
+        localized_tag_name: string
+    }>
 }
 
 export interface InventoryResponse {
@@ -43,6 +50,39 @@ export interface InventoryResponse {
 export interface InventoryData {
     assets: Asset[],
     descriptions: Description[]
+}
+
+export interface InventoryAsset {
+    id: string,
+    amount: number,
+    isTradable: boolean,
+    isMarketable: boolean
+}
+
+export interface InventoryItem {
+    hash: string,
+    name: string,
+    appid: number, // the game it belongs to
+    game: string,
+    type: string, // "item_class_2", see ItemType
+    typeName: string,
+    isFoil: boolean,
+    isEvent: boolean, // from a Steam sale, those have no booster packs and their badges have no highest level
+    icon: string,
+    assets: InventoryAsset[]
+}
+
+export const enum ItemType {
+    TradingCard = "item_class_2",
+    BoosterPack = "item_class_5",
+    Consumable = "item_class_6",
+    Gems = "item_class_7"
+}
+
+export interface InventorySummary {
+    steamId: string,
+    loadedAt: number,
+    items: InventoryItem[]
 }
 
 export interface ItemCountsResponse {
