@@ -1,4 +1,5 @@
 import FInventoryGoTo from "./FInventoryGoTo";
+import FBoosterBadgeLink from "./FBoosterBadgeLink";
 import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
 import DOMHelper from "@Content/Modules/DOM/DOMHelper";
 import ASEventHandler from "@Content/Modules/Events/ASEventHandler";
@@ -67,6 +68,7 @@ export async function run(): Promise<void> {
         ...(hasFeatures ? [
             FInventoryGoTo,
             FInventoryFeatures,
+            FBoosterBadgeLink,
             FManageItems
         ] : [])
     ]);
