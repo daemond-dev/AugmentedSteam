@@ -76,14 +76,25 @@ export default class FReceivedPrices extends Feature<CMarket> {
         }
     }
 
-    /** The last row is something like "$0.17 or more", in the user's language */
+    /**
+     * The last row is something like "$0.17 or more", in the user's language.
+     * Only the number is replaced, Steam doesn't always put the symbol where the extension does.
+     */
     #getReceived(text: string): string {
-        const price = Price.parseFromString(text);
-        const formatted = price?.toString();
-        if (!price || !formatted || !text.includes(formatted)) {
+        const {symbol, format} = CurrencyManager.getCurrencyInfo(CurrencyManager.storeCurrency);
+        const number = text.match(/\d(?:[\d.,\s'-]*[\d-])?/)?.[0];
+        if (!number || !((symbol && text.includes(symbol)) || text.includes(format.symbolFormat.trim()))) {
             return "";
         }
+
+        const price = Price.parseFromString(number);
+        // The separators could be different from what's expected. Whole prices can end in "--"
+        const getDigits = (value: string) => value.replaceAll("-", "0").replace(/\D/g, "");
+        if (!price || getDigits(price.formattedValue()) !== getDigits(number)) {
+            return "";
+        }
+
         const received = getReceivedAmount(Math.round(price.value * 100));
-        return text.replace(formatted, () => new Price(received / 100).toString());
+        return text.replace(number, () => new Price(received / 100).formattedValue());
     }
 }
