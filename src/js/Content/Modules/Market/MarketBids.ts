@@ -9,7 +9,26 @@ export interface TMarketBid {
     // in hundredths, even for currencies that don't use decimals; 0 when there are none
     amount: number,
     lowestListing: number,
-    currency: string
+    currency: string,
+    // Copies, not saved by older versions
+    forSale?: number,
+    wanted?: number
+}
+
+interface OrderBook {
+    amtMaxBuyOrder: number,
+    amtMinSellOrder: number,
+    eCurrency: number,
+    cSellOrders?: number,
+    cBuyOrders?: number
+}
+
+/** Steam has no market page with this name */
+export class ItemNotFoundError extends Error {
+    constructor(marketHash: string) {
+        super(`${marketHash} isn't on the market`);
+        this.name = "ItemNotFoundError";
+    }
 }
 
 const MaxAge = 60 * 60 * 1000;
@@ -19,6 +38,16 @@ export default class MarketBids {
 
     private static getKey(appid: number, marketHash: string): string {
         return `${appid}/${marketHash}`;
+    }
+
+    private static parse(data: OrderBook): TMarketBid {
+        return {
+            amount: Number(data.amtMaxBuyOrder) || 0,
+            lowestListing: Number(data.amtMinSellOrder) || 0,
+            currency: CurrencyManager.currencyIdToCode(data.eCurrency),
+            ...Number.isFinite(data.cSellOrders) ? {forSale: data.cSellOrders} : {},
+            ...Number.isFinite(data.cBuyOrders) ? {wanted: data.cBuyOrders} : {}
+        };
     }
 
     static async getSaved(appid: number, marketHash: string): Promise<TMarketBid|null> {
@@ -52,7 +81,7 @@ export default class MarketBids {
      * Moving between items doesn't reload the page, so it can be older than what's saved, or too old to use.
      */
     static async getFromPage(appid: number, marketHash: string): Promise<TMarketBid|null> {
-        const page = await MarketPageData.get<{amtMaxBuyOrder: number, amtMinSellOrder: number, eCurrency: number}>("orderbook", appid, marketHash);
+        const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
         if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency || performance.now() > MaxAge) {
             return null;
         }
@@ -65,11 +94,7 @@ export default class MarketBids {
             }
         }
 
-        const bid = {
-            amount: page.data.amtMaxBuyOrder,
-            lowestListing: Number(page.data.amtMinSellOrder) || 0,
-            currency: CurrencyManager.currencyIdToCode(page.data.eCurrency)
-        };
+        const bid = this.parse(page.data);
         await this.save(appid, marketHash, bid, page.loadedAt);
         return bid;
     }
@@ -115,14 +140,10 @@ export default class MarketBids {
 
         const orderbook = parseOrderBookResponse(await RequestData.getJson(url));
         if (!orderbook) {
-            throw new Error("Unsuccessful order book response");
+            throw new ItemNotFoundError(marketHash);
         }
 
-        const bid = {
-            amount: Number(orderbook.data.amtMaxBuyOrder),
-            lowestListing: Number(orderbook.data.amtMinSellOrder) || 0,
-            currency: CurrencyManager.currencyIdToCode(orderbook.data.eCurrency)
-        };
+        const bid = this.parse(orderbook.data);
         await this.save(appid, marketHash, bid);
         return bid;
     }

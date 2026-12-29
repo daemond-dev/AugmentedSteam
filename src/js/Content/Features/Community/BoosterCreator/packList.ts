@@ -1,5 +1,10 @@
+import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
+import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/profit";
+
+/** Sent to the window when prices of a pack were loaded outside of the list */
+export const PacksChanged = "as_packsChanged";
 
 export interface Pack {
     appid: number,
@@ -13,8 +18,11 @@ export interface PackRow extends Pack {
     cost: number|null, // this and the ones below are in hundredths
     received: number|null, // from the highest bid
     profit: number|null,
+    forSale: number|null, // copies, this and the ones below are null when they aren't loaded
+    wanted: number|null,
+    sold: number|null, // in 24 hours
     potential: number, // profit if the highest bid was as high as the lowest listing, it can't be higher
-    status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"no-listings"
+    status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"
 }
 
 const Order: Record<PackRow["status"], number> = {
@@ -23,23 +31,52 @@ const Order: Record<PackRow["status"], number> = {
     "unknown": 2,
     "no-profit": 3,
     "no-bids": 4,
-    "no-listings": 5
+    "not-found": 5
 };
 
-function getRow(
-    pack: Pack,
-    price: {hash: string, value: number|null}|undefined,
+export interface PackData {
+    prices: Map<number, PackPrice>,
     bids: Record<string, TMarketBid>,
+    sold: Record<string, number>,
+    notFound: ReadonlySet<string>, // market hashes
     sack: TMarketBid|null
-): PackRow {
-    const hash = price?.hash ?? `${pack.appid}-${pack.name} Booster Pack`;
-    const row: PackRow = {...pack, hash, cost: null, received: null, profit: null, potential: 0, status: "unknown"};
+}
+
+/** Steam puts the names on the page as HTML */
+function decode(name: string): string {
+    return name.includes("&")
+        ? new DOMParser().parseFromString(name, "text/html").body.textContent ?? name
+        : name;
+}
+
+export function getPacks(data: BoosterData): Pack[] {
+    return Object.values(data)
+        .map(({appid, name, price, unavailable, available_at_time}) => (
+            {appid: Number(appid), name: decode(name), gems: Number(price), availableAt: unavailable ? available_at_time ?? "" : null}
+        ))
+        .filter(({gems}) => gems > 0);
+}
+
+/** Wrong for renamed games, the pack keeps the old name */
+export function getPackHash({appid, name}: Pack): string {
+    return `${appid}-${name} Booster Pack`;
+}
+
+function getRow(pack: Pack, {prices, bids, sold, notFound, sack}: PackData): PackRow {
+    const price = prices.get(pack.appid);
+    const hash = price?.hash ?? getPackHash(pack);
+    const bid = bids[hash];
+    const row: PackRow = {
+        ...pack, hash, cost: null, received: null, profit: null, potential: 0, status: "unknown",
+        forSale: bid?.forSale ?? price?.forSale ?? null,
+        wanted: bid?.wanted ?? null,
+        sold: sold[hash] ?? null
+    };
     if (!sack || sack.lowestListing <= 0) {
         return row;
     }
     row.cost = getGemsCost(pack.gems, sack.lowestListing);
 
-    const bid = bids[hash];
     if (bid && bid.currency === sack.currency) {
         row.profit = getPackProfit(pack.gems, bid, sack);
         if (row.profit !== null) {
@@ -47,7 +84,9 @@ function getRow(
         }
         row.status = row.profit === null ? "no-bids" : "checked";
     } else if (price?.value === null) {
-        row.status = "no-listings";
+        // The highest bid can be anything when there are no listings, those are often the best ones
+        row.potential = Infinity;
+        row.status = notFound.has(hash) ? "not-found" : "unchecked";
     } else if (price) {
         row.potential = getReceived(Math.round(price.value * 100)) - row.cost;
         row.status = row.potential > 0 ? "unchecked" : "no-profit";
@@ -56,16 +95,11 @@ function getRow(
 }
 
 /** Best profit first, then the ones that could still make one */
-export default function getPackRows(
-    packs: Pack[],
-    prices: Map<number, {hash: string, value: number|null}>,
-    bids: Record<string, TMarketBid>,
-    sack: TMarketBid|null
-): PackRow[] {
+export default function getPackRows(packs: Pack[], data: PackData): PackRow[] {
     return packs
-        .map(pack => getRow(pack, prices.get(pack.appid), bids, sack))
+        .map(pack => getRow(pack, data))
         .sort((a, b) => Order[a.status] - Order[b.status]
             || (b.profit ?? 0) - (a.profit ?? 0)
-            || b.potential - a.potential
+            || (a.potential === b.potential ? 0 : b.potential - a.potential)
             || a.name.localeCompare(b.name));
 }

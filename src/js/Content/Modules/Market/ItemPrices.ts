@@ -25,16 +25,14 @@ interface Batch {
     types: string[]
 }
 
-/** By game. A renamed game's pack keeps its old name on the market, so the names aren't compared */
-export function getPackPrices(prices: ItemPriceMap): Map<number, {hash: string, value: number|null}> {
-    const result: Map<number, {hash: string, value: number|null}> = new Map();
-    for (const [hash, value] of Object.entries(prices)) {
-        const appid = parseInt(hash);
-        if (hash.endsWith(" Booster Pack") && (value !== null || !result.has(appid))) {
-            result.set(appid, {hash, value});
-        }
-    }
-    return result;
+export interface PackPrice {
+    hash: string,
+    value: number|null, // null when none are for sale
+    forSale: number|null // null when that's not known
+}
+
+function isPack(hash: string): boolean {
+    return hash.endsWith(" Booster Pack");
 }
 
 /** Lowest listing of the user's items, saved for an hour. Several games share a request. */
@@ -52,15 +50,31 @@ export default class ItemPrices {
         return result;
     }
 
-    private static async save(prices: ItemPriceMap): Promise<void> {
+    /** By game. A renamed game's pack keeps its old name on the market, so the names aren't compared */
+    static async getSavedPacks(): Promise<Map<number, PackPrice>> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
+        const result: Map<number, PackPrice> = new Map();
+        for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
+            const appid = parseInt(hash);
+            if (isPack(hash) && saved.expiry > now && saved.currency === currency && (saved.value !== null || !result.has(appid))) {
+                result.set(appid, {hash, value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null});
+            }
+        }
+        return result;
+    }
+
+    private static async save(prices: ItemPriceMap, assets: TMarketSearchAsset[] = []): Promise<void> {
+        const now = Date.now();
+        const currency = CurrencyManager.storeCurrency;
+        const counts = new Map(assets.map(({strHash, cSellOrders}) => [strHash, cSellOrders]));
         await navigator.locks.request(LockName, async () => {
             const saved = Object.fromEntries(
                 Object.entries(await LocalStorage.get("item_prices") ?? {}).filter(([, {expiry}]) => expiry > now)
             );
             for (const [hash, value] of Object.entries(prices)) {
-                saved[hash] = {value, currency, expiry: now + MaxAge};
+                const forSale = counts.get(hash);
+                saved[hash] = {value, currency, expiry: now + MaxAge, ...forSale === undefined ? {} : {forSale}};
             }
             await LocalStorage.set("item_prices", saved);
         });
@@ -83,7 +97,7 @@ export default class ItemPrices {
 
     /** Badge pages load the same prices */
     static async saveFromSearch(assets: TMarketSearchAsset[]): Promise<void> {
-        await this.save(this.parse(assets));
+        await this.save(this.parse(assets), assets);
     }
 
     /** Games with the same types of items go together, so nothing is loaded that the user doesn't have */
@@ -131,14 +145,14 @@ export default class ItemPrices {
     }
 
     /** Lowest listings of the booster packs of up to 30 games, in one request */
-    static async loadPacks(packs: Array<{appid: number, hash: string}>, delay: number, signal: AbortSignal): Promise<void> {
+    static async loadPacks(packs: Array<{appid: number, hash: string}>, delay: number|undefined, signal: AbortSignal): Promise<void> {
         let isSaved = false;
         const search = {appids: packs.map(({appid}) => appid), types: [ItemType.BoosterPack]};
         const {total, results} = await MarketSearch.loadPage(search, 0, {
             delay,
             signal,
             getSaved: async () => {
-                const saved = getPackPrices(await this.getSaved());
+                const saved = await this.getSavedPacks();
                 isSaved = packs.every(({appid}) => saved.has(appid));
                 return isSaved ? {total: 0, results: []} : null;
             }
@@ -149,14 +163,14 @@ export default class ItemPrices {
 
         const prices = this.parse(results);
         if (results.length >= total) {
-            const found = getPackPrices(prices);
+            const found = new Set(Object.keys(prices).filter(isPack).map(hash => parseInt(hash)));
             for (const {appid, hash} of packs) {
                 if (!found.has(appid)) {
                     prices[hash] = null;
                 }
             }
         }
-        await this.save(prices);
+        await this.save(prices, results);
     }
 
     /**
@@ -212,7 +226,7 @@ export default class ItemPrices {
                 }
 
                 const pagePrices = this.parse(page.results);
-                await this.save(pagePrices);
+                await this.save(pagePrices, page.results);
                 Object.assign(prices, pagePrices);
 
                 page.results.forEach(({strHash}) => found.add(strHash));

@@ -2,7 +2,7 @@ import {mount} from "svelte";
 import self_ from "./FBoosterProfit.svelte";
 import type CBoosterCreator from "@Content/Features/Community/BoosterCreator/CBoosterCreator";
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
-import type {Pack} from "@Content/Features/Community/BoosterCreator/packList";
+import {getPacks} from "@Content/Features/Community/BoosterCreator/packList";
 import SteamFacade from "@Content/Facades/SteamFacade";
 import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -19,28 +19,15 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         return Settings.misc_community;
     }
 
-    /** Steam puts the names on the page as HTML */
-    #decode(name: string): string {
-        return name.includes("&")
-            ? new DOMParser().parseFromString(name, "text/html").body.textContent ?? name
-            : name;
-    }
-
     override async apply(): Promise<void> {
         const data = (await SteamFacade.global<{sm_rgBoosterData: BoosterData}>("CBoosterCreatorPage"))?.sm_rgBoosterData;
         if (!data) {
             throw new Error("Booster data not found");
         }
 
-        const packs: Pack[] = [];
+        const packs = getPacks(data);
         const sizes: Map<number, number> = new Map();
-        for (const {appid, name, price, unavailable, available_at_time} of Object.values(data)) {
-            const gems = Number(price);
-            if (!(gems > 0)) {
-                continue;
-            }
-            packs.push({appid, name: this.#decode(name), gems, availableAt: unavailable ? available_at_time ?? "" : null});
-
+        for (const {appid, gems} of packs) {
             const size = Math.round(GemsPerSet / gems);
             if (Math.round(GemsPerSet / size) === gems) {
                 sizes.set(appid, size);
@@ -61,6 +48,6 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         if (!area?.parentElement) {
             throw new MountTargetError();
         }
-        mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {packs}});
+        mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {packs, country: this.context.user.storeCountry}});
     }
 }

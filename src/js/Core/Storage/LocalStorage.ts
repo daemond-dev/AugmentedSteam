@@ -56,7 +56,9 @@ export interface LocalStorageSchema extends StorageSchema {
     market_bids: Record<string, CacheEntry<{
         amount: number,
         lowestListing: number,
-        currency: string
+        currency: string,
+        forSale?: number,
+        wanted?: number
     }>>,
     card_sets: Record<number, {
         size: number|null,
@@ -71,9 +73,11 @@ export interface LocalStorageSchema extends StorageSchema {
     }>,
     item_prices: Record<string, {
         value: number|null, // null when none were for sale
+        forSale?: number,
         currency: string,
         expiry: number
     }>,
+    sold_counts: Record<string, CacheEntry<number>>, // in 24 hours
     set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game
     inventory: InventorySummary,
     badge_levels: {

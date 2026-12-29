@@ -1,5 +1,6 @@
 import FShowGemsCost from "./FShowGemsCost";
 import FBoosterProfit from "./FBoosterProfit";
+import FSelectedPack from "./FSelectedPack";
 import {bootstrapLegacy, features} from "@Content/bootstrap";
 import commonFeatures from "@Content/Features/Common/_commonFeatures";
 import Context from "@Content/Modules/Context/Context";
@@ -18,6 +19,7 @@ export async function run(): Promise<void> {
     await features(context, [
         ...commonFeatures(),
         FShowGemsCost,
+        FSelectedPack,
         FBoosterProfit
     ]);
 }

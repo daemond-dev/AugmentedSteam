@@ -10,7 +10,8 @@ export interface TMarketSearchAsset {
     },
     eCurrency: number,
     strHash: string, // always in English
-    strMinSellSubtotal: string
+    strMinSellSubtotal: string,
+    cSellOrders?: number // how many are for sale
 }
 
 interface TMarketSearchResponse {
