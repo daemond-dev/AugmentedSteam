@@ -65,8 +65,9 @@ const map = {
     },
     market: {
         listing: {
-            buyColumn: ".M-j4g1Xmya4- .ekE5QEU9qis-:first-child",
-            sellColumn: ".M-j4g1Xmya4- .ekE5QEU9qis-:last-child",
+            // The second class is for narrow screens
+            buyColumn: ":is(.M-j4g1Xmya4-, .tt3dIRigf34-) .ekE5QEU9qis-:first-child",
+            sellColumn: ":is(.M-j4g1Xmya4-, .tt3dIRigf34-) .ekE5QEU9qis-:last-child",
             addToWatchlistBox: ".KHOD4K-lWWs-.rFurYHdyDxI-"
         },
         search: {
