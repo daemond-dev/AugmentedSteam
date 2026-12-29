@@ -1,0 +1,51 @@
+import type {Description, InventoryData, InventoryItem} from "@Background/Modules/Inventory/_types";
+
+function getTag(description: Description, category: string) {
+    return description.tags?.find(tag => tag.category === category);
+}
+
+function createItem(description: Description): InventoryItem {
+    const game = getTag(description, "Game");
+    const type = getTag(description, "item_class");
+    const hash = description.market_hash_name;
+
+    return {
+        hash,
+        name: description.name,
+        appid: Number(game?.internal_name.replace("app_", "") ?? hash.match(/^\d+/)?.[0] ?? 0),
+        game: game?.localized_tag_name ?? "Steam",
+        type: type?.internal_name ?? "",
+        typeName: type?.localized_tag_name ?? "Other",
+        isFoil: getTag(description, "cardborder")?.internal_name === "cardborder_1",
+        isEvent: Boolean(getTag(description, "Event")),
+        icon: description.icon_url,
+        assets: []
+    };
+}
+
+/** Steam sends about 1.5 kB per item. This keeps what's needed, with copies of the same item together. */
+export default function summarizeInventory({assets, descriptions}: InventoryData): InventoryItem[] {
+    const descriptionByClass = new Map(descriptions.map(d => [`${d.classid}_${d.instanceid}`, d]));
+
+    // Copies that can't be sold or traded have a description of their own, but the same hash
+    const items: Map<string, InventoryItem> = new Map();
+    for (const asset of assets) {
+        const description = descriptionByClass.get(`${asset.classid}_${asset.instanceid}`);
+        if (!description?.market_hash_name) {
+            continue;
+        }
+
+        let item = items.get(description.market_hash_name);
+        if (!item) {
+            item = createItem(description);
+            items.set(item.hash, item);
+        }
+        item.assets.push({
+            id: asset.assetid,
+            amount: Number(asset.amount) || 1,
+            isTradable: Boolean(description.tradable),
+            isMarketable: Boolean(description.marketable)
+        });
+    }
+    return Array.from(items.values());
+}

@@ -9,6 +9,7 @@ export default class CacheApi implements MessageHandlerInterface{
     private async clearCache(): Promise<void> {
         await LocalStorage.remove(
             "currency",
+            "inventory",
             "market_bids",
             // @ts-expect-error
             "market_stats", // deprecated entry, remove after some time

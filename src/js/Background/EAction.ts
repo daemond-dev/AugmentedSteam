@@ -30,6 +30,7 @@ export const enum EAction {
     Cards = "community.cards",
 
     Inventory_GetItemCounts = "inventory.getItemCounts",
+    Inventory_GetItems = "inventory.getItems",
 
     Wishlist_Add = "wishlist.add",
     Wishlist_Remove = "wishlist.remove",

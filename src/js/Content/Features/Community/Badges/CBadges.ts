@@ -11,6 +11,8 @@ import FBadgeSortAndFilter from "@Content/Features/Community/Badges/FBadgeSortAn
 import BlockingWaitDialog from "@Core/Modals/BlockingWaitDialog";
 import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
+import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
+import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
 export default class CBadges extends Context {
@@ -29,10 +31,19 @@ export default class CBadges extends Context {
         this.pageUpdateEvent = new ASEventHandler();
     }
 
+    /** The inventory page needs them, and every page shown is a request it doesn't have to make */
+    saveLevels(dom: ParentNode): void {
+        if (this.myProfile) {
+            BadgeLevels.saveFromBadgesPage(dom, this.user.steamId)
+                .catch(e => console.error(e));
+        }
+    }
+
     triggerPageUpdatedEvent(): void {
         this.pageUpdateEvent.dispatch();
     }
 
+    /** @throws RateLimitError */
     async *eachBadgePage(): AsyncGenerator<DocumentFragment> {
 
         let loaded: number = 1;
@@ -59,22 +70,29 @@ export default class CBadges extends Context {
         pages = Number(lastPageNode.textContent);
         dialog.update();
 
-        for (let p = 1; p <= pages; p++) {
-            if (p === skip) { continue; }
+        try {
+            for (let p = 1; p <= pages; p++) {
+                if (p === skip) { continue; }
 
-            url.searchParams.set("p", String(p));
+                url.searchParams.set("p", String(p));
 
-            try {
-                const response = await RequestData.getText(url);
-                const dom = HTML.toDom(response);
-                yield dom;
-            } catch (err) {
-                console.error(`Failed to request ${url.toString()}: ${err}`);
+                try {
+                    const response = await SteamQueue.run(() => RequestData.getText(url));
+                    const dom = HTML.toDom(response);
+                    this.saveLevels(dom);
+                    yield dom;
+                } catch (err) {
+                    if (err instanceof RateLimitError) {
+                        throw err; // none of the other pages would load either
+                    }
+                    console.error(`Failed to request ${url.toString()}: ${err}`);
+                }
+                loaded++;
+                dialog.update();
             }
-            loaded++;
-            dialog.update();
+        } finally {
+            dialog.dismiss();
         }
-        dialog.dismiss();
     }
 }
 
@@ -86,6 +104,7 @@ export default class CBadges extends Context {
 export async function run(): Promise<void> {
     const params = await bootstrapLegacy();
     const context = new CBadges(params);
+    context.saveLevels(document);
 
     await features(context, [
         ...commonFeatures(),
