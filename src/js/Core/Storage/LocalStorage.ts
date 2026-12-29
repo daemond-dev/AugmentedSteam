@@ -6,6 +6,13 @@ import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 
 // FIXME exports are confusing, figure out better export scheme
 
+export interface MarketTotals { // in hundredths
+    buyEvents: number,
+    buyTotal: number,
+    sellEvents: number,
+    sellTotal: number
+}
+
 interface CacheEntry<V = unknown> {
     data: V,
     expiry: number
@@ -34,12 +41,17 @@ export interface LocalStorageSchema extends StorageSchema {
     hide_login_warn_store: boolean,
     hide_login_warn_community: boolean,
     guide_tags: string[],
-    market_stats3: {
-        lastid: string,
-        buyEvents: number,
-        buyTotal: number,
-        sellEvents: number,
-        sellTotal: number,
+    market_stats4: {
+        steamId: string,
+        lastEvent: string|null, // newest one that's included in the totals
+        totals: Record<string, MarketTotals>, // by currency
+        isComplete: boolean,
+        pending: { // not added to the totals until every page is loaded
+            newestEvent: string|null,
+            totals: Record<string, MarketTotals>,
+            loaded: number,
+            available: number
+        }|null
     },
     market_bids: Record<string, CacheEntry<{
         amount: number,

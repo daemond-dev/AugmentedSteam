@@ -4,6 +4,11 @@ import Currencies from "@Core/Currencies";
 import Settings from "@Core/Storage/Settings.svelte";
 import AugmentedSteamApiFacade from "@Content/Facades/AugmentedSteamApiFacade";
 import SteamStoreApiFacade from "@Content/Facades/SteamStoreApiFacade";
+import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import LocalStorage from "@Core/Storage/LocalStorage";
+import TimeUtils from "@Core/Utils/TimeUtils";
+
+const WalletCurrencyMaxAge = 30 * 86400; // renewed on every market and inventory page
 
 export default class CurrencyManager {
 
@@ -63,8 +68,44 @@ export default class CurrencyManager {
         return null;
     }
 
+    /** The new market pages don't have the wallet's variables */
+    private static async _getCurrencyCodeFromMarket(): Promise<string|null> {
+        if (window.location.hostname !== "steamcommunity.com" || !/^\/market(\/|$)/.test(window.location.pathname)) {
+            return null;
+        }
+
+        try {
+            const currency = await MarketPageData.getCurrency();
+            if (!currency) {
+                return null;
+            }
+            const code = this.currencyIdToCode(currency.id);
+            if (currency.isWallet) {
+                await this._saveWalletCurrency(code);
+            }
+            return code;
+        } catch (err) {
+            console.error(err);
+            return null;
+        }
+    }
+
+    /** Pages without a currency use the saved one. Without it, it's guessed from pages that can follow the user's location */
+    private static async _saveWalletCurrency(code: string): Promise<void> {
+        try {
+            await LocalStorage.set("currency", {data: code, expiry: TimeUtils.now() + WalletCurrencyMaxAge});
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     private static async _getStoreCurrency(): Promise<string> {
-        let currency = this._getCurrencyCodeFromDom() ?? this._getCurrencyCodeFromWallet();
+        const walletCurrency = this._getCurrencyCodeFromWallet();
+        if (walletCurrency && document.querySelector("#global_actions > a.user_avatar")) { // signed in
+            await this._saveWalletCurrency(walletCurrency);
+        }
+
+        const currency = this._getCurrencyCodeFromDom() ?? walletCurrency ?? await this._getCurrencyCodeFromMarket();
         if (currency) {
             return currency;
         }
