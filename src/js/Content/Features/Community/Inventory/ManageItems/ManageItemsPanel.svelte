@@ -8,7 +8,7 @@
     import BulkReview from "@Content/Features/Community/Inventory/ManageItems/BulkReview.svelte";
     import SelectionBar from "@Content/Features/Community/Inventory/ManageItems/SelectionBar.svelte";
     import {
-        canSelect, countSelected, withCopies, type BulkAction, type Selection
+        canSelect, countSelected, withCopies, withoutMissing, type BulkAction, type Selection
     } from "@Content/Features/Community/Inventory/ManageItems/bulk";
     import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
     import DuplicateRows from "@Content/Features/Community/Inventory/ManageItems/DuplicateRows.svelte";
@@ -20,7 +20,7 @@
     } from "@Content/Features/Community/Inventory/ManageItems/itemList";
     import Modal from "@Core/Modals/Contained/Modal.svelte";
     import ErrorParser from "@Core/Errors/ErrorParser";
-    import {onMount} from "svelte";
+    import {onMount, tick} from "svelte";
 
     const PageSize = 200;
 
@@ -44,6 +44,7 @@
     let selection: Selection = $state.raw(new Map());
     let action: BulkAction|null = $state(null);
     let isBusy: boolean = $state(false);
+    let review: BulkReview|undefined = $state();
 
     let sortBy: SortBy = $state("game");
     let filter: ItemFilter = $state({
@@ -106,6 +107,25 @@
         ]);
     }
 
+    // The keyboard would end up in Steam's page when the button that was just used is gone
+    $effect(() => {
+        void [action, selection, isBusy, tab, isLoading, limit];
+        tick().then(() => {
+            if (document.activeElement === document.body) {
+                panel?.focus();
+            }
+        });
+    });
+
+    /** Closing while something is being sold stops it first, so that the result can be seen */
+    function close(): void {
+        if (isBusy && review) {
+            review.stop();
+        } else {
+            onclose();
+        }
+    }
+
     function select(changes: Array<[string, number]>): void {
         selection = withCopies(selection, changes);
     }
@@ -125,7 +145,9 @@
         isLoading = true;
         error = null;
         try {
+            const old = items;
             summary = await InventoryApiFacade.getItems(refresh);
+            selection = withoutMissing(selection, old, summary.items);
             await loadSaved();
         } catch (e) {
             console.error(e);
@@ -194,10 +216,10 @@
 </script>
 
 
-<Modal title="Manage items" showClose oncancel={onclose}>
+<Modal title="Manage items" showClose oncancel={close}>
     <div class="panel" tabindex="-1" bind:this={panel}>
         <div class="bar">
-            <div class="tabs" role="tablist" hidden={action !== null}>
+            <div class="tabs" class:covered={action !== null} role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "items"} onclick={() => tab = "items"}>Items</button>
                 <button type="button" role="tab" aria-selected={tab === "duplicates"} onclick={() => tab = "duplicates"}>Duplicates</button>
                 <button type="button" role="tab" aria-selected={tab === "value"} onclick={() => tab = "value"}>Value</button>
@@ -222,10 +244,10 @@
 
         {#if summary}
             {#if action}
-                <BulkReview {user} {action} {items} {selection} {setSizes} {prices} bind:isBusy
+                <BulkReview {user} {action} {items} {selection} {setSizes} {prices} {isLoading} bind:isBusy bind:this={review}
                             onprices={loaded => prices = loaded}
                             oncopies={(hash, copies) => select([[hash, copies]])}
-                            ondone={({item, assetId}) => {
+                            ongone={({item, assetId}) => {
                                 select([[item.hash, (selection.get(item.hash) ?? 1) - 1]]);
                                 summary = summary && {...summary, items: withoutAsset(summary.items, assetId)};
                             }}
@@ -286,7 +308,7 @@
                 {/if}
 
                 {#if duplicates.length > 0}
-                    <div class="filters">
+                    <div class="filters extras">
                         <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterOne)}>
                             <span>Select extra after 1 ({sumCopies(extraAfterOne)})</span>
                         </button>
@@ -349,6 +371,14 @@
     .tabs {
         display: flex;
         gap: 4px;
+    }
+
+    .tabs.covered {
+        visibility: hidden; /* a review takes the place of the tabs */
+    }
+
+    .extras {
+        margin-bottom: 20px;
     }
 
     .tabs button {

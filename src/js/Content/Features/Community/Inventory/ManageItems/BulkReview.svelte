@@ -29,14 +29,15 @@
         setSizes: Map<number, number>,
         prices: ItemPriceMap,
         isBusy: boolean,
+        isLoading: boolean, // the items themselves
         onprices: (prices: ItemPriceMap) => void,
         oncopies: (hash: string, copies: number) => void,
-        ondone: (job: Job) => void,
+        ongone: (job: Job) => void, // sold, used up, or Steam's reply is missing
         onback: () => void
     }
 
     let {
-        user, action, items, selection, setSizes, prices, isBusy = $bindable(), onprices, oncopies, ondone, onback
+        user, action, items, selection, setSizes, prices, isBusy = $bindable(), isLoading, onprices, oncopies, ongone, onback
     }: Props = $props();
 
     // Same setting as the Quick Sell button
@@ -53,11 +54,21 @@
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
 
+    let isStopping: boolean = $state(false);
+    let isSettling: boolean = $state(true);
+    let settleTimer: ReturnType<typeof setTimeout>|undefined;
+    let heading = $state() as HTMLElement;
+    let refused: ReadonlySet<string> = $state.raw(new Set());
+
     let doneCopies: number = $state(0);
     let doneValue: number = $state(0);
     let unconfirmed: number = $state(0);
 
-    const selected = $derived(getSelectedItems(items, selection, action));
+    // A refused copy may be up for sale already, so it's never tried again or replaced by another one
+    const selected = $derived(getSelectedItems(items, selection, action).map(line => {
+        const assets = line.assets.filter(({id}) => !refused.has(id));
+        return {...line, assets, copies: Math.min(line.copies, assets.length)};
+    }).filter(line => line.copies > 0));
     const copies = $derived(selected.reduce((sum, line) => sum + line.copies, 0));
     const unusable = $derived(countSelected(items, selection) - copies);
     const needsRefresh = $derived(action === "gems" && items.some(({gemAppid}) => gemAppid === undefined));
@@ -139,28 +150,30 @@
             return `Couldn't load all ${action === "gems" ? "gem values" : "prices"}. Wait a minute, then try again.`;
         }
         if (e instanceof RefusedError) {
-            return `Steam refused ${name}. Its reason was "${e.message}"`;
+            return `Steam refused ${name}. Its reason was "${e.message}" That copy is off the list until you go back to your items.`;
         }
-        return action === "gems"
-            ? `Steam's reply about ${name} didn't arrive, it may be gems already. Go back and press Refresh before you try again.`
-            : `Steam's reply about ${name} didn't arrive, it may be up for sale already. Go back and press Refresh before you try again.`;
+        return `Steam's reply about ${name} didn't arrive, so it may be ${action === "gems" ? "gems" : "up for sale"} already. `
+            + "That copy is off the list. Press Refresh to see if you still have it.";
     }
 
     async function perform(kind: "load"|"run", work: (signal: AbortSignal) => Promise<void>): Promise<void> {
-        if (task) {
+        if (task || isLoading) {
             return;
         }
         const controller = new AbortController();
         abort = controller;
         task = kind;
         isBusy = true;
+        isStopping = false;
         error = null;
         currentName = null;
         try {
             await work(controller.signal);
         } catch (e) {
             // A request that was sent before Stop can still fail, that has to be shown
-            if (!(e instanceof DOMException && e.name === "AbortError")) {
+            if (e instanceof OutdatedError) {
+                error = e.message;
+            } else if (!(e instanceof DOMException && e.name === "AbortError")) {
                 console.error(e);
                 error = getErrorMessage(e, currentName);
             }
@@ -169,6 +182,47 @@
             abort = null;
             task = null;
             isBusy = false;
+            isStopping = false;
+            settle();
+        }
+    }
+
+    /** A click that was meant for something else shouldn't sell anything */
+    function settle(): void {
+        isSettling = true;
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => isSettling = false, 1000);
+    }
+
+    export function stop(): void {
+        abort?.abort();
+        isStopping = true;
+        progress = "Stopping";
+    }
+
+    class OutdatedError extends Error {}
+
+    async function readSaved(): Promise<void> {
+        const saved = await MarketBids.getAllSaved(753);
+        bids = Object.fromEntries(Object.entries(saved).filter(([, bid]) => bid.currency === CurrencyManager.storeCurrency));
+        gemValues = await ItemActions.getSavedGemValues();
+    }
+
+    /** Prices last an hour, the review can stay open for longer */
+    async function checkPrices(jobs: Job[]): Promise<void> {
+        const hashes = new Set(jobs.map(({item}) => item.hash));
+        // Has to come first, both can change while something loads
+        const oldPrices = prices;
+        const oldBids = bids;
+        const savedPrices = await ItemPrices.getSaved();
+        await readSaved();
+        onprices(savedPrices);
+
+        const isOutdated = Array.from(hashes).some(hash => priceBy === "bid"
+            ? bids[hash]?.amount !== oldBids[hash]?.amount
+            : savedPrices[hash] !== oldPrices[hash]);
+        if (isOutdated) {
+            throw new OutdatedError("Some prices have changed or are more than an hour old. Check the list, then try again.");
         }
     }
 
@@ -204,16 +258,29 @@
         });
     }
 
-    function run(): Promise<void> {
+    async function run(): Promise<void> {
+        if (task || isLoading || isSettling) {
+            return;
+        }
+
         // What's on screen now is what gets sent, prices that expire on the way don't change it
         const jobs: Job[] = ready.flatMap(({item, assets, copies, quote}) =>
             assets.slice(0, copies).map(({id}) => ({item, assetId: id, value: quote.received})));
+
+        // The selection can have more copies than can be used, those shouldn't come back later
+        for (const {item, copies} of ready) {
+            oncopies(item.hash, copies);
+        }
 
         doneCopies = 0;
         doneValue = 0;
         unconfirmed = 0;
 
         return perform("run", async signal => {
+            if (action === "sell") {
+                await checkPrices(jobs);
+            }
+
             for (const [i, job] of jobs.entries()) {
                 signal.throwIfAborted();
                 currentName = job.item.name;
@@ -221,31 +288,65 @@
                     ? `Turning ${i + 1} of ${jobs.length} into gems, ${job.item.name}`
                     : `Putting ${i + 1} of ${jobs.length} up for sale, ${job.item.name}`;
 
-                if (action === "gems") {
-                    await ItemActions.turnIntoGems(user, job.item, job.assetId, job.value, signal);
-                } else if (await ItemActions.sell(user, job.assetId, job.value, signal)) {
-                    unconfirmed++;
+                try {
+                    if (action === "gems") {
+                        await ItemActions.turnIntoGems(user, job.item, job.assetId, job.value, signal);
+                    } else if (await ItemActions.sell(user, job.assetId, job.value, signal)) {
+                        unconfirmed++;
+                    }
+                } catch (e) {
+                    if (e instanceof RefusedError) {
+                        refused = new Set([...refused, job.assetId]);
+                        oncopies(job.item.hash, (selection.get(job.item.hash) ?? 1) - 1);
+                        gemValues = await ItemActions.getSavedGemValues(); // without the one that was refused
+                    } else if (!(e instanceof RateLimitError) && !(e instanceof DOMException && e.name === "AbortError")) {
+                        // Counts as gone, trying again could cost one copy too many
+                        await remove(job);
+                    }
+                    throw e;
                 }
 
                 doneCopies++;
                 doneValue += job.value;
-                ondone(job);
-                // Only a saved copy of the list, Steam did its part already
-                await InventoryApiFacade.removeAsset(user.steamId, job.assetId).catch(e => console.error(e));
+                await remove(job);
             }
         });
     }
 
-    onMount(async () => {
-        try {
-            [bids, gemValues] = await Promise.all([MarketBids.getAllSaved(753), ItemActions.getSavedGemValues()]);
-            bids = Object.fromEntries(Object.entries(bids).filter(([, bid]) => bid.currency === CurrencyManager.storeCurrency));
-        } catch (e) {
-            console.error(e); // they can be loaded again
+    async function remove(job: Job): Promise<void> {
+        ongone(job);
+        // Only a saved copy of the list, Steam did its part already
+        await InventoryApiFacade.removeAsset(user.steamId, job.assetId).catch(e => console.error(e));
+    }
+
+    // Leaving the page would stop it halfway
+    $effect(() => {
+        if (task !== "run") {
+            return;
         }
+        const handler = (e: BeforeUnloadEvent) => e.preventDefault();
+        window.addEventListener("beforeunload", handler);
+        return () => window.removeEventListener("beforeunload", handler);
     });
 
-    onDestroy(() => abort?.abort());
+    onMount(() => {
+        heading.focus();
+        settle();
+
+        const update = () => {
+            if (!task) {
+                readSaved().catch(e => console.error(e)); // they can be loaded again
+            }
+        };
+        update();
+        const timer = setInterval(update, 60 * 1000);
+        return () => clearInterval(timer);
+    });
+
+    onDestroy(() => {
+        clearTimeout(settleTimer);
+        abort?.abort();
+    });
 </script>
 
 
@@ -253,7 +354,7 @@
     <button type="button" class="btn_grey_grey btn_medium" class:btn_disabled={task !== null} disabled={task !== null} onclick={onback}>
         <span>Back to items</span>
     </button>
-    <h2>{action === "gems" ? "Turn into gems" : "Put up for sale"}</h2>
+    <h2 tabindex="-1" bind:this={heading}>{action === "gems" ? "Turn into gems" : "Put up for sale"}</h2>
 </div>
 
 {#if action === "sell"}
@@ -299,7 +400,7 @@
 {/if}
 
 {#if needsRefresh}
-    <p>Some items were loaded by an older version. Go back and press Refresh to see which ones can be turned into gems.</p>
+    <p>Some items were loaded by an older version. Press Refresh to see which ones can be turned into gems.</p>
 {:else if unusable > 0}
     <p>{unusable} of the selected items can't be {action === "gems" ? "turned into gems" : "sold on the market"} and {unusable === 1 ? "is" : "are"} left out.</p>
 {/if}
@@ -372,20 +473,27 @@
             </div>
         {/if}
         <div class="bar">
-            {#if task}
-                <button type="button" class="btn_grey_grey btn_medium" onclick={() => { abort?.abort(); progress = "Stopping"; }}><span>Stop</span></button>
-                <span role="status">{progress}</span>
-            {:else}
-                {#if toLoad.length > 0}
-                    <button type="button" class="btn_darkblue_white_innerfade btn_medium" onclick={load}>
-                        <span>Load {action === "gems" ? "gem values" : priceBy === "bid" ? "bids" : "prices"} ({action === "sell" && priceBy === "listing" ? "about " : ""}{requests} {requests === 1 ? "request" : "requests"})</span>
-                    </button>
-                {/if}
-                {#if ready.length > 0}
-                    <button type="button" class="btn_green_white_innerfade btn_medium" onclick={run}>
-                        <span>{action === "gems" ? "Turn" : "Put"} {readyCopies} {readyCopies === 1 ? "item" : "items"} {action === "gems" ? "into gems" : "up for sale"}</span>
-                    </button>
-                {/if}
+            <!-- Stop and the button that sells never share a place -->
+            {#if task || toLoad.length > 0}
+                <button type="button" class="btn_medium {task ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"
+                        class:btn_disabled={isStopping || isLoading} aria-disabled={isStopping || isLoading}
+                        onclick={() => task ? stop() : load()}>
+                    <span>
+                        {#if task}
+                            Stop
+                        {:else}
+                            Load {action === "gems" ? "gem values" : priceBy === "bid" ? "bids" : "prices"} ({action === "sell" && priceBy === "listing" ? "about " : ""}{requests} {requests === 1 ? "request" : "requests"})
+                        {/if}
+                    </span>
+                </button>
+            {/if}
+            <span role="status">{progress ?? (isLoading ? "Waiting for your items to load" : "")}</span>
+            {#if ready.length > 0 && !task}
+                <button type="button" class="run btn_green_white_innerfade btn_medium"
+                        class:btn_disabled={isSettling || isLoading} aria-disabled={isSettling || isLoading}
+                        onclick={run}>
+                    <span>{action === "gems" ? "Turn" : "Put"} {readyCopies} {readyCopies === 1 ? "item" : "items"} {action === "gems" ? "into gems" : "up for sale"}</span>
+                </button>
             {/if}
         </div>
     </div>
@@ -400,7 +508,12 @@
         gap: 8px 16px;
     }
 
+    .run {
+        margin-left: auto;
+    }
+
     h2 {
+        outline: none;
         margin: 0;
         color: #ffffff;
         font-size: 18px;

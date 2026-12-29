@@ -17,12 +17,16 @@ import summarizeInventory from "@Background/Modules/Inventory/summarizeInventory
 import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
 import {Unrecognized} from "@Background/background";
 
+const LockName = "as_inventory";
 const PageDelay = 4000;
 const RetryDelay = 30 * 60 * 1000;
 
 export default class InventoryApi extends Api implements MessageHandlerInterface {
 
     private loading: {steamId: string, summary: Promise<InventorySummary>}|null = null;
+
+    /** Sold or used up since the running load started, its pages can still have them */
+    private removedAssets: Set<string> = new Set();
 
     constructor() {
         super("https://steamcommunity.com/");
@@ -74,22 +78,24 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
     }
 
     private async load(steamId: string): Promise<InventorySummary> {
-        const summary: InventorySummary = {
-            steamId,
-            items: summarizeInventory(await this.loadInventory(steamId, ContextId.CommunityItems)),
-            loadedAt: Date.now()
-        };
+        this.removedAssets.clear();
+        const data = await this.loadInventory(steamId, ContextId.CommunityItems);
 
-        await this.saveCounts(summary);
-        await this.saveSaleEvents(summary);
-        try {
-            await LocalStorage.set("inventory", summary);
-        } catch (e) {
-            // Too large to save, it can still be shown
-            console.error(e);
-            await LocalStorage.remove("inventory");
-        }
-        return summary;
+        return await navigator.locks.request(LockName, async () => {
+            data.assets = data.assets.filter(({assetid}) => !this.removedAssets.has(assetid));
+            const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now()};
+
+            await this.saveCounts(summary);
+            await this.saveSaleEvents(summary);
+            try {
+                await LocalStorage.set("inventory", summary);
+            } catch (e) {
+                // Too large to save, it can still be shown
+                console.error(e);
+                await LocalStorage.remove("inventory");
+            }
+            return summary;
+        });
     }
 
     private async saveCounts({steamId, items}: InventorySummary): Promise<void> {
@@ -153,10 +159,18 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
     }
 
     private async removeAsset(steamId: string, id: string): Promise<void> {
-        const saved = await LocalStorage.get("inventory");
-        if (saved?.steamId === steamId) {
+        this.removedAssets.add(id);
+        await navigator.locks.request(LockName, async () => {
+            const saved = await LocalStorage.get("inventory");
+            const item = saved?.items.find(({assets}) => assets.some(asset => asset.id === id));
+            if (saved?.steamId !== steamId || !item) {
+                return;
+            }
+
             await LocalStorage.set("inventory", {...saved, items: withoutAsset(saved.items, id)});
-        }
+            // Market pages show how many the user has
+            await IndexedDB.put("inv", item.assets.reduce((sum, asset) => asset.id === id ? sum : sum + asset.amount, 0), item.hash);
+        });
     }
 
     private async getItemCounts(hashes: string[]): Promise<ItemCountsResponse> {

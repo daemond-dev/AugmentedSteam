@@ -67,3 +67,14 @@ export function withCopies(selection: Selection, changes: Iterable<[string, numb
     }
     return result;
 }
+
+/** Copies that disappeared could be the ones that were selected, it's safer to select too few */
+export function withoutMissing(selection: Selection, before: InventoryItem[], after: InventoryItem[]): Selection {
+    if (selection.size === 0) {
+        return selection;
+    }
+    const ids = new Set(after.flatMap(({assets}) => assets.map(({id}) => id)));
+    return withCopies(selection, before
+        .filter(({hash}) => selection.has(hash))
+        .map(({hash, assets}) => [hash, selection.get(hash)! - assets.filter(({id}) => !ids.has(id)).length]));
+}
