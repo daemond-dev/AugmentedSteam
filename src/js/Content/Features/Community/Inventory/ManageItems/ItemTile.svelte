@@ -1,13 +1,15 @@
 <script lang="ts">
+    import Price from "@Content/Modules/Currency/Price";
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
 
     interface Props {
         item: InventoryItem,
         copies: number,
+        price: number|null|undefined, // null when none are for sale, undefined when it isn't loaded
         showGame: boolean
     }
 
-    let { item, copies, showGame }: Props = $props();
+    let { item, copies, price, showGame }: Props = $props();
 
     const isMarketable = $derived(item.assets.some(asset => asset.isMarketable));
 </script>
@@ -22,6 +24,9 @@
     </span>
     <span class="name">{item.name}</span>
     <span class="details">{showGame ? item.game : item.typeName}</span>
+    {#if price}
+        <span class="details">{new Price(price).toString()}</span>
+    {/if}
 {/snippet}
 
 {#if isMarketable}

@@ -7,7 +7,7 @@ import Price from "@Content/Modules/Currency/Price";
 const GemsPerSet = 6000;
 const GemsPerSack = 1000;
 const RetryDelay = 30 * 60 * 1000;
-const SackHash = "753-Sack of Gems";
+export const SackHash = "753-Sack of Gems";
 
 export const CardsPerBooster = 3;
 

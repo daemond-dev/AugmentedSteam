@@ -1,6 +1,7 @@
 import browser, {type Storage as ns} from "webextension-polyfill";
 import Storage, {type StorageSchema} from "./Storage";
 import type {TLogin} from "@Background/Modules/Community/_types";
+import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 
 // FIXME exports are confusing, figure out better export scheme
@@ -51,6 +52,12 @@ export interface LocalStorageSchema extends StorageSchema {
         expiry: number|null
     }>,
     gem_price_retry: number,
+    item_prices: Record<string, {
+        value: number|null, // null when none were for sale
+        currency: string,
+        expiry: number
+    }>,
+    set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game
     inventory: InventorySummary,
     badge_levels: {
         steamId: string,

@@ -3,7 +3,7 @@
     import {__badge_searchInMarket, __loading, __lowestPrice} from "@Strings/_strings";
     import {onMount} from "svelte";
     import Price from "@Content/Modules/Currency/Price";
-    import type {TMarketSearchAsset} from "@Content/Features/Community/GameCard/FCardMarketLinks";
+    import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
     import CardHighestBid from "@Content/Features/Community/GameCard/Components/CardHighestBid.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
