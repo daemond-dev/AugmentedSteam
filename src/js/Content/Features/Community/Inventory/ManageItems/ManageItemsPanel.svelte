@@ -2,10 +2,12 @@
     import {type InventorySummary, ItemType} from "@Background/Modules/Inventory/_types";
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
     import BadgeLevels, {type BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
+    import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import CardSets from "@Content/Modules/Market/CardSets";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import DuplicateRows from "@Content/Features/Community/Inventory/ManageItems/DuplicateRows.svelte";
     import GroupHeader from "@Content/Features/Community/Inventory/ManageItems/GroupHeader.svelte";
+    import ValueTab from "@Content/Features/Community/Inventory/ManageItems/ValueTab.svelte";
     import ItemTile from "@Content/Features/Community/Inventory/ManageItems/ItemTile.svelte";
     import {
         countForTotal, filterItems, findDuplicates, getOwnedCards, groupItems, limitGroups, type ItemFilter, type SortBy
@@ -30,7 +32,9 @@
     let isLoading: boolean = $state(false);
     let error: string|null = $state(null);
 
-    let tab: "items"|"duplicates" = $state("items");
+    let prices: ItemPriceMap = $state.raw({});
+
+    let tab: "items"|"duplicates"|"value" = $state("items");
     let sortBy: SortBy = $state("game");
     let filter: ItemFilter = $state({
         search: "",
@@ -76,11 +80,19 @@
         return "Couldn't load your items. Wait a minute, then try again.";
     }
 
-    async function loadBadges(): Promise<void> {
-        [levels, setSizes] = await Promise.all([
+    async function loadSaved(): Promise<void> {
+        [levels, setSizes, prices] = await Promise.all([
             BadgeLevels.getSaved(user.steamId),
-            CardSets.getSavedSizes()
+            CardSets.getSavedSizes(),
+            ItemPrices.getSaved()
         ]);
+    }
+
+    async function dropExpiredPrices(): Promise<void> {
+        const saved = await ItemPrices.getSaved();
+        if (Object.keys(prices).some(hash => !(hash in saved))) {
+            prices = saved;
+        }
     }
 
     async function load(refresh: boolean): Promise<void> {
@@ -88,7 +100,7 @@
         error = null;
         try {
             summary = await InventoryApiFacade.getItems(refresh);
-            await loadBadges();
+            await loadSaved();
         } catch (e) {
             console.error(e);
             error = getErrorMessage(e);
@@ -139,14 +151,16 @@
         const returnKeyboard = takeKeyboard();
         load(false);
 
-        // Badge pages are opened in another tab
+        // Badge and market pages are opened in other tabs
         const handler = () => {
             if (document.visibilityState === "visible") {
-                loadBadges().catch(e => console.error(e));
+                loadSaved().catch(e => console.error(e));
             }
         };
         document.addEventListener("visibilitychange", handler);
+        const timer = setInterval(() => dropExpiredPrices().catch(e => console.error(e)), 60 * 1000);
         return () => {
+            clearInterval(timer);
             document.removeEventListener("visibilitychange", handler);
             returnKeyboard();
         };
@@ -160,6 +174,7 @@
             <div class="tabs" role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "items"} onclick={() => tab = "items"}>Items</button>
                 <button type="button" role="tab" aria-selected={tab === "duplicates"} onclick={() => tab = "duplicates"}>Duplicates</button>
+                <button type="button" role="tab" aria-selected={tab === "value"} onclick={() => tab = "value"}>Value</button>
             </div>
             <div class="status">
                 {#if isLoading}
@@ -211,18 +226,18 @@
                         {#if group.title}
                             <GroupHeader {user} title={group.title} appid={group.appid} {levels} {setSizes}
                                          owned={group.appid === null ? [] : getOwnedCards(items, group.appid)}
-                                         onload={loadBadges} />
+                                         onload={loadSaved} />
                         {/if}
                         <div class="tiles">
                             {#each group.items as {item, copies} (item.hash)}
-                                <ItemTile {item} {copies} showGame={sortBy !== "game"} />
+                                <ItemTile {item} {copies} price={prices[item.hash]} showGame={sortBy !== "game"} />
                             {/each}
                         </div>
                     </section>
                 {:else}
                     <p>{items.length === 0 ? "You don't have any Steam items." : "No items match. Clear a filter to see more."}</p>
                 {/each}
-            {:else}
+            {:else if tab === "duplicates"}
                 <div class="summary">
                     Extra after badge counts the copies left once the badge is at level 5, or level 1 for foils.
                 </div>
@@ -236,7 +251,7 @@
                 {#each limitGroups(duplicateGroups, limit) as group (group.key)}
                     <section>
                         <GroupHeader {user} title={group.title} appid={group.appid} {levels} {setSizes}
-                                     owned={getOwnedCards(items, group.appid!)} onload={loadBadges} />
+                                     owned={getOwnedCards(items, group.appid!)} onload={loadSaved} />
                         <DuplicateRows items={group.items} />
                     </section>
                 {:else}
@@ -244,7 +259,12 @@
                 {/each}
             {/if}
 
-            {#if total > limit}
+            <!-- Stays in the page, prices keep loading while another tab is open -->
+            <div hidden={tab !== "value"}>
+                <ValueTab {items} {setSizes} {prices} onprices={loaded => prices = loaded} />
+            </div>
+
+            {#if tab !== "value" && total > limit}
                 <button type="button" class="btn_grey_grey btn_medium more" onclick={() => limit += PageSize}>
                     <span>Show {Math.min(PageSize, total - limit)} more</span>
                 </button>

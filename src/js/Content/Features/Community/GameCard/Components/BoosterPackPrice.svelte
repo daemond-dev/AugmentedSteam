@@ -1,7 +1,7 @@
 <script lang="ts">
     import {onMount} from "svelte";
     import Price from "@Content/Modules/Currency/Price";
-    import type {TMarketSearchAsset} from "@Content/Features/Community/GameCard/FCardMarketLinks";
+    import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 
     interface Props {
         assets: Promise<TMarketSearchAsset[]|null>

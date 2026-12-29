@@ -7,7 +7,7 @@ import Price from "@Content/Modules/Currency/Price";
 const GemsPerSet = 6000;
 const GemsPerSack = 1000;
 const RetryDelay = 30 * 60 * 1000;
-const SackHash = "753-Sack of Gems";
+export const SackHash = "753-Sack of Gems";
 
 export const CardsPerBooster = 3;
 
@@ -35,7 +35,7 @@ export default class GemCosts {
             : null;
     }
 
-    private static async getSack(): Promise<TMarketBid> {
+    static async getSack(): Promise<TMarketBid> {
         const saved = await MarketBids.getSaved(753, SackHash);
         if (saved) {
             return saved;
