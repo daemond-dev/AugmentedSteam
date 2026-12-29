@@ -1,9 +1,9 @@
 import RequestData from "@Content/Modules/Data/RequestData";
-import SteamFacade from "@Content/Facades/SteamFacade";
+import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import {parseOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
-import type {TReactQueryData} from "@Content/Features/_types";
 
 export interface TMarketBid {
     amount: number, // in hundredths, even for currencies that don't use decimals; 0 when there are no bids
@@ -35,31 +35,33 @@ export default class MarketBids {
 
     /** A market page comes with the order book of the item it was opened on */
     static async getFromPage(appid: number, marketHash: string): Promise<TMarketBid|null> {
-        try {
-            const queryData: TReactQueryData = JSON.parse(await SteamFacade.global("SSR.renderContext.queryData"));
-            const state = queryData.queries.find(({queryKey}) =>
-                queryKey[0] === "market"
-                && queryKey[1] === "orderbook"
-                && queryKey[2] === appid
-                && queryKey[3] === marketHash
-            )?.state;
-            if (!Number.isFinite(state?.data?.amtMaxBuyOrder) || !state!.data.eCurrency) {
-                return null;
-            }
-
-            const bid = {
-                amount: state!.data.amtMaxBuyOrder,
-                currency: CurrencyManager.currencyIdToCode(state!.data.eCurrency)
-            };
-            await this.save(appid, marketHash, bid, state!.dataUpdatedAt);
-            return bid;
-        } catch (e) {
-            console.error(e);
+        const page = await MarketPageData.get<{amtMaxBuyOrder: number, eCurrency: number}>("orderbook", appid, marketHash);
+        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency) {
             return null;
         }
+
+        const bid = {
+            amount: page.data.amtMaxBuyOrder,
+            currency: CurrencyManager.currencyIdToCode(page.data.eCurrency)
+        };
+        await this.save(appid, marketHash, bid, page.loadedAt);
+        return bid;
     }
 
-    static async fetch(appid: number, marketHash: string): Promise<TMarketBid> {
+    /** Always current, use this for placing orders */
+    static fetch(appid: number, marketHash: string): Promise<TMarketBid> {
+        return SteamQueue.run(() => this.request(appid, marketHash));
+    }
+
+    /** Up to an hour old */
+    static getSavedOrFetch(appid: number, marketHash: string): Promise<TMarketBid> {
+        return SteamQueue.run(
+            () => this.request(appid, marketHash),
+            {getSaved: () => this.getSaved(appid, marketHash)}
+        );
+    }
+
+    private static async request(appid: number, marketHash: string): Promise<TMarketBid> {
         const url = new URL("https://steamcommunity.com/market/orderbook");
         url.searchParams.set("q", "Load");
         url.searchParams.set("qp", JSON.stringify([appid, marketHash]));

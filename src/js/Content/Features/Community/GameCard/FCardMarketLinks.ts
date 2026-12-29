@@ -9,6 +9,7 @@ import MissingCardBids from "@Content/Features/Community/GameCard/Components/Mis
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import RequestData from "@Content/Modules/Data/RequestData";
+import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SessionCacheApiFacade from "@Content/Facades/SessionCacheApiFacade";
 import Settings from "@Core/Storage/Settings.svelte";
@@ -148,14 +149,14 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
 
         try {
-            const response = await RequestData.getJson<TMarketSearchPriceMap>(url);
+            const response = await SteamQueue.run(() => RequestData.getJson<TMarketSearchPriceMap>(url));
             if (response.data.eResult === 1) {
                 const results = response.data.results;
 
                 // One page holds 30 results, a game with 15 cards has 31 (cards, foils and a booster pack)
                 if (results.length > 0 && results.length < response.data.total_count) {
                     try {
-                        const next = await RequestData.getJson<TMarketSearchPriceMap>(this.getSearchUrl(results.length));
+                        const next = await SteamQueue.run(() => RequestData.getJson<TMarketSearchPriceMap>(this.getSearchUrl(results.length)));
                         if (next.data.eResult !== 1) {
                             return results;
                         }

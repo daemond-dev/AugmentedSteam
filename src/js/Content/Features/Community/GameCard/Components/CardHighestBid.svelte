@@ -21,11 +21,11 @@
     {:else if card.loading}
         {L(__loading)}
     {:else}
-        <button type="button" onclick={() => bids.load(card)}>{card.failed ? "Try again" : "Show"}</button>
+        <button type="button" onclick={() => bids.load(card)}>{card.error ? "Try again" : "Show"}</button>
     {/if}
 </div>
-{#if card.failed}
-    <p role="alert">Couldn't load the bid. Wait a minute, then try again.</p>
+{#if card.error}
+    <p role="alert">{card.error}</p>
 {/if}
 
 
