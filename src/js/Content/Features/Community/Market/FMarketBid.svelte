@@ -10,7 +10,7 @@
     let error: string|null = $state(null);
 
     export function isConnected(): boolean {
-        return node.isConnected;
+        return node?.isConnected ?? true; // not set until the first render
     }
 
     async function handleClick(): Promise<void> {

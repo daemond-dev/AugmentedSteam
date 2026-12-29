@@ -11,7 +11,7 @@
     let node = $state() as HTMLElement;
 
     export function isConnected(): boolean {
-        return node.isConnected;
+        return node?.isConnected ?? true; // not set until the first render
     }
 </script>
 

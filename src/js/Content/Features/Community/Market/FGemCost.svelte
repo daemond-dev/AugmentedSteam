@@ -15,7 +15,7 @@
     const gems = $derived(Math.round(isBooster ? booster.gems : booster.gems / CardsPerBooster));
 
     export function isConnected(): boolean {
-        return node.isConnected;
+        return node?.isConnected ?? true; // not set until the first render
     }
 </script>
 

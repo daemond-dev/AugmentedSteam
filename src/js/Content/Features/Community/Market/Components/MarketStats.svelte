@@ -159,7 +159,7 @@
     });
 
     export function isMounted(): boolean {
-        return node.isConnected;
+        return node?.isConnected ?? true; // not set until the first render
     }
 </script>
 
