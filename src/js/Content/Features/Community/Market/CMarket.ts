@@ -10,6 +10,7 @@ import FBadgePageLink from "@Content/Features/Community/Market/FBadgePageLink";
 import FBackgroundPreviewLink from "@Content/Features/Community/Market/FBackgroundPreviewLink";
 import FMarketBid from "@Content/Features/Community/Market/FMarketBid";
 import FGemCost from "@Content/Features/Community/Market/FGemCost";
+import FFoilGemValue from "@Content/Features/Community/Market/FFoilGemValue";
 import FReceivedPrices from "@Content/Features/Community/Market/FReceivedPrices";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
@@ -37,7 +38,12 @@ export interface TCEconItem_Description {
     tags: Array<{
         category: string,
         internal_name: string
-    }>
+    }>,
+    owner_actions?: Array<{link: string}>
+}
+
+export function isFoil(item: TCEconItem_Description|null): boolean {
+    return item?.tags.some(tag => tag.internal_name === "cardborder_1") ?? false;
 }
 
 export default class CMarket extends Context {
@@ -162,6 +168,7 @@ export async function run(): Promise<void> {
         FBackgroundPreviewLink,
         FMarketBid,
         FGemCost,
+        FFoilGemValue,
         FReceivedPrices
     ]);
     context.setReady();

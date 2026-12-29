@@ -65,6 +65,10 @@ export interface LocalStorageSchema extends StorageSchema {
     }>,
     gem_price_retry: number,
     gem_values: Record<string, number>, // gems an item can be turned into
+    gem_type_values: Record<string, { // by game, item type and border, "782250/16/1"
+        value: number|null,
+        expiry: number|null // null for the ones Steam gave, those don't change
+    }>,
     item_prices: Record<string, {
         value: number|null, // null when none were for sale
         currency: string,

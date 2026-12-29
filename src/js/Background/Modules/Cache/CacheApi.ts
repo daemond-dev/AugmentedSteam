@@ -13,6 +13,7 @@ export default class CacheApi implements MessageHandlerInterface{
             "market_bids",
             "item_prices",
             "gem_values",
+            "gem_type_values",
             "set_prices",
             // @ts-expect-error
             "market_stats", // deprecated entry, remove after some time
