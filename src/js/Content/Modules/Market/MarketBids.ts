@@ -72,10 +72,16 @@ export default class MarketBids {
      * Up to an hour old
      * @param beforeRequest Can throw to prevent the request
      */
-    static getSavedOrFetch(appid: number, marketHash: string, beforeRequest?: () => Promise<void>): Promise<TMarketBid> {
+    static getSavedOrFetch(
+        appid: number,
+        marketHash: string,
+        beforeRequest?: () => Promise<void>,
+        options: {delay?: number, signal?: AbortSignal} = {}
+    ): Promise<TMarketBid> {
         return SteamQueue.run(
             () => this.request(appid, marketHash),
             {
+                ...options,
                 getSaved: async () => {
                     const saved = await this.getSaved(appid, marketHash);
                     if (!saved) {

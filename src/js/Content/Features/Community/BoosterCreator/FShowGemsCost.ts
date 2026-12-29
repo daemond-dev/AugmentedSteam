@@ -4,11 +4,13 @@ import SteamFacade from "@Content/Facades/SteamFacade";
 import {MountTargetError} from "@Core/Errors/Errors";
 import Settings from "@Core/Storage/Settings.svelte";
 
-type BoosterData = Record<string, {
+export type BoosterData = Record<string, {
     appid: number,
     name: string,
     series: number,
-    price: string
+    price: string,
+    unavailable?: boolean, // crafted in the last 24 hours
+    available_at_time?: string
 }>;
 
 /**

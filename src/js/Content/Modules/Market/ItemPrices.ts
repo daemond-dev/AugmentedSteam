@@ -8,6 +8,7 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 const LockName = "as_item_prices";
 const MaxAge = 60 * 60 * 1000;
 const GamesPerSearch = 6;
+export const PacksPerSearch = 30; // one for each game, so they fit on one page
 
 // How many listings a game usually has, only used to say how many requests it will take
 const UsualSetSize = 8;
@@ -22,6 +23,18 @@ interface Batch {
     items: InventoryItem[],
     appids: number[],
     types: string[]
+}
+
+/** By game. A renamed game's pack keeps its old name on the market, so the names aren't compared */
+export function getPackPrices(prices: ItemPriceMap): Map<number, {hash: string, value: number|null}> {
+    const result: Map<number, {hash: string, value: number|null}> = new Map();
+    for (const [hash, value] of Object.entries(prices)) {
+        const appid = parseInt(hash);
+        if (hash.endsWith(" Booster Pack") && (value !== null || !result.has(appid))) {
+            result.set(appid, {hash, value});
+        }
+    }
+    return result;
 }
 
 /** Lowest listing of the user's items, saved for an hour. Several games share a request. */
@@ -115,6 +128,35 @@ export default class ItemPrices {
     static estimateRequests(items: InventoryItem[], setSizes: Map<number, number>): number {
         const hasSack = items.some(item => item.hash === SackHash);
         return this.getBatches(items).reduce((sum, batch) => sum + this.estimateBatch(batch, setSizes), hasSack ? 1 : 0);
+    }
+
+    /** Lowest listings of the booster packs of up to 30 games, in one request */
+    static async loadPacks(packs: Array<{appid: number, hash: string}>, delay: number, signal: AbortSignal): Promise<void> {
+        let isSaved = false;
+        const search = {appids: packs.map(({appid}) => appid), types: [ItemType.BoosterPack]};
+        const {total, results} = await MarketSearch.loadPage(search, 0, {
+            delay,
+            signal,
+            getSaved: async () => {
+                const saved = getPackPrices(await this.getSaved());
+                isSaved = packs.every(({appid}) => saved.has(appid));
+                return isSaved ? {total: 0, results: []} : null;
+            }
+        });
+        if (isSaved) {
+            return; // another tab loaded them
+        }
+
+        const prices = this.parse(results);
+        if (results.length >= total) {
+            const found = getPackPrices(prices);
+            for (const {appid, hash} of packs) {
+                if (!found.has(appid)) {
+                    prices[hash] = null;
+                }
+            }
+        }
+        await this.save(prices);
     }
 
     /**
