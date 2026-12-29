@@ -3,7 +3,7 @@ import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/profit";
 
-/** Sent to the window when prices of a pack were loaded outside of the list */
+/** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
 export const PacksChanged = "as_packsChanged";
 
 export interface Pack {
@@ -21,8 +21,9 @@ export interface PackRow extends Pack {
     forSale: number|null, // copies, this and the ones below are null when they aren't loaded
     wanted: number|null,
     sold: number|null, // in 24 hours
+    needsStatus: boolean, // nobody sells it, that can mean Steam doesn't allow it anymore
     potential: number, // profit if the highest bid was as high as the lowest listing, it can't be higher
-    status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"
+    status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"|"closed"
 }
 
 const Order: Record<PackRow["status"], number> = {
@@ -31,7 +32,8 @@ const Order: Record<PackRow["status"], number> = {
     "unknown": 2,
     "no-profit": 3,
     "no-bids": 4,
-    "not-found": 5
+    "not-found": 5,
+    "closed": 6
 };
 
 export interface PackData {
@@ -39,6 +41,7 @@ export interface PackData {
     bids: Record<string, TMarketBid>,
     sold: Record<string, number>,
     notFound: ReadonlySet<string>, // market hashes
+    isOpen: Record<string, boolean>, // false when it can no longer be bought or sold
     sack: TMarketBid|null
 }
 
@@ -62,31 +65,50 @@ export function getPackHash({appid, name}: Pack): string {
     return `${appid}-${name} Booster Pack`;
 }
 
-function getRow(pack: Pack, {prices, bids, sold, notFound, sack}: PackData): PackRow {
+function getRow(pack: Pack, {prices, bids, sold, notFound, isOpen, sack}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const hash = price?.hash ?? getPackHash(pack);
-    const bid = bids[hash];
+    const savedBid = bids[hash];
+    const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
     const row: PackRow = {
         ...pack, hash, cost: null, received: null, profit: null, potential: 0, status: "unknown",
         forSale: bid?.forSale ?? price?.forSale ?? null,
         wanted: bid?.wanted ?? null,
-        sold: sold[hash] ?? null
+        sold: sold[hash] ?? null,
+        needsStatus: false
     };
+
+    // The bid is newer, the last one could have been sold since the prices were loaded
+    const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
+    const isUnlisted = !isListed && (bid !== undefined || price?.value === null);
+    if (!isListed && isOpen[hash] === false) {
+        row.wanted = null; // Steam keeps the old bids
+        row.status = "closed";
+        return row;
+    }
+    const isUnsure = isUnlisted && !isOpen[hash];
+    if (isUnsure) {
+        row.wanted = null;
+    }
     if (!sack || sack.lowestListing <= 0) {
         return row;
     }
     row.cost = getGemsCost(pack.gems, sack.lowestListing);
 
-    if (bid && bid.currency === sack.currency) {
+    if (isUnlisted && notFound.has(hash)) {
+        row.status = "not-found";
+    } else if (isUnsure) {
+        row.needsStatus = true;
+        row.status = "unchecked";
+    } else if (bid) {
         row.profit = getPackProfit(pack.gems, bid, sack);
         if (row.profit !== null) {
             row.received = getReceived(bid.amount);
         }
         row.status = row.profit === null ? "no-bids" : "checked";
     } else if (price?.value === null) {
-        // The highest bid can be anything when there are no listings, those are often the best ones
-        row.potential = Infinity;
-        row.status = notFound.has(hash) ? "not-found" : "unchecked";
+        row.potential = Infinity; // the highest bid can be anything when there are no listings
+        row.status = "unchecked";
     } else if (price) {
         row.potential = getReceived(Math.round(price.value * 100)) - row.cost;
         row.status = row.potential > 0 ? "unchecked" : "no-profit";
@@ -102,4 +124,18 @@ export default function getPackRows(packs: Pack[], data: PackData): PackRow[] {
             || (b.profit ?? 0) - (a.profit ?? 0)
             || (a.potential === b.potential ? 0 : b.potential - a.potential)
             || a.name.localeCompare(b.name));
+}
+
+export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"received"|"profit";
+
+/** What isn't known goes last in both directions, equal ones keep their order */
+export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {
+    const direction = isDescending ? -1 : 1;
+    return [...rows].sort((a, b) => {
+        const [x, y] = [a[column], b[column]];
+        if (x === null || y === null) {
+            return Number(x === null) - Number(y === null);
+        }
+        return direction * (typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y));
+    });
 }

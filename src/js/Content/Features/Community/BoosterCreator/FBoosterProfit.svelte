@@ -5,16 +5,28 @@
     import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatProfit} from "@Content/Modules/Market/profit";
+    import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import getPackRows, {getPackHash, PacksChanged, type Pack, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
+    import getPackRows, {getPackHash, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
     const PageSize = 100;
     const RequestDelay = 2000; // there can be many, Steam blocks more than about 50 a minute
     const SalesDelay = 3500; // Steam is said to allow fewer of these, about 20 a minute
-    const MaxMisses = 5; // in a row, by then something else is wrong
+    const MaxMisses = 5; // in a row, by then something else could be wrong
+
+    const Columns: Array<{key: SortColumn, label: string, title?: string}> = [
+        {key: "name", label: "Game"},
+        {key: "gems", label: "Gems"},
+        {key: "cost", label: "Cost"},
+        {key: "forSale", label: "For sale"},
+        {key: "wanted", label: "Wanted", title: "How many copies people want to buy, at any price"},
+        {key: "sold", label: "Sold in 24 hours"},
+        {key: "received", label: "You receive"},
+        {key: "profit", label: "Profit"}
+    ];
 
     interface Props {
         packs: Pack[],
@@ -29,19 +41,23 @@
     let bids: Record<string, TMarketBid> = $state.raw({});
     let sold: Record<string, number> = $state.raw({});
     let notFound: ReadonlySet<string> = $state.raw(new Set());
+    let isOpen: Record<string, boolean> = $state.raw({});
     let sack: TMarketBid|null = $state.raw(null);
 
     let search: string = $state("");
     let profitableOnly: boolean = $state(false);
+    let sortColumn: SortColumn = $state("profit");
+    let isDescending: boolean = $state(true);
     let limit: number = $state(PageSize);
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
     let abort: AbortController|null = $state.raw(null);
 
-    const rows = $derived(getPackRows(packs, {prices, bids, sold, notFound, sack}));
-    const shown = $derived(rows.filter(({name, profit}) =>
+    const rows = $derived(getPackRows(packs, {prices, bids, sold, notFound, isOpen, sack}));
+    // Only for the list, bids are loaded in the order of the rows
+    const shown = $derived(sortRows(rows.filter(({name, profit}) =>
         name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || (profit ?? 0) > 0)
-    ));
+    ), sortColumn, isDescending));
 
     const unpriced = $derived(packs.filter(({appid}) => !prices.has(appid)));
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
@@ -53,14 +69,18 @@
         : step === "bids" ? unchecked.length : withoutSales.length);
 
     async function loadSaved(): Promise<void> {
-        const [savedPrices, savedBids, savedSold] = await Promise.all([
+        const [savedPrices, savedBids, savedSold, savedMissing, savedStatus] = await Promise.all([
             ItemPrices.getSavedPacks(),
             MarketBids.getAllSaved(CommunityAppid),
-            SoldCounts.getAllSaved(CommunityAppid)
+            SoldCounts.getAllSaved(CommunityAppid),
+            MarketBids.getAllMissing(CommunityAppid),
+            MarketStatus.getAllSaved(CommunityAppid)
         ]);
         prices = savedPrices;
         bids = savedBids;
         sold = savedSold;
+        notFound = savedMissing;
+        isOpen = savedStatus;
         const savedSack = savedBids[SackHash];
         sack = savedSack?.currency === currency ? savedSack : null;
     }
@@ -94,19 +114,41 @@
     /** The ones that could make the most come first */
     async function loadBids(signal: AbortSignal): Promise<void> {
         const missing = unchecked;
+        let total = missing.length;
+        let request = 0;
         let misses = 0;
-        for (const [i, {hash}] of missing.entries()) {
+        for (const {hash, needsStatus} of missing) {
             signal.throwIfAborted();
-            progress = `Loading bids, request ${i + 1} of ${missing.length}`;
+            progress = `Loading bids, request ${++request} of ${total}`;
             let bid: TMarketBid;
             try {
-                bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, delay: RequestDelay, signal});
+                if (needsStatus) {
+                    const canBeSold = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {delay: RequestDelay, signal});
+                    isOpen = {...isOpen, [hash]: canBeSold};
+                    if (!canBeSold) {
+                        misses = 0;
+                        continue;
+                    }
+                    progress = `Loading bids, request ${++request} of ${++total}`;
+                }
+                bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
+                    currency, rememberMissing: true, delay: RequestDelay, signal
+                });
+                if (bid.lowestListing <= 0 && !isOpen[hash]) {
+                    progress = `Loading bids, request ${++request} of ${++total}`;
+                    const canBeSold = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {delay: RequestDelay, signal});
+                    isOpen = {...isOpen, [hash]: canBeSold};
+                }
             } catch (e) {
                 // A renamed game's pack has a different name, that's only known when one is for sale
-                if (!(e instanceof ItemNotFoundError) || ++misses === MaxMisses) {
+                if (!(e instanceof ItemNotFoundError)) {
                     throw e;
                 }
                 notFound = new Set([...notFound, hash]);
+                if (++misses === MaxMisses) {
+                    await MarketBids.fetch(CommunityAppid, SackHash, {delay: RequestDelay, signal}); // fails too when it isn't about the names
+                    misses = 0;
+                }
                 continue;
             }
             misses = 0;
@@ -146,6 +188,7 @@
         await loadSaved().catch(e => console.error(e));
         progress = null;
         abort = null;
+        window.dispatchEvent(new Event(PacksChanged));
     }
 
     function onclick(): void {
@@ -160,6 +203,12 @@
     function formatDuration(requests: number): string {
         const minutes = Math.round(requests * (step === "sales" ? SalesDelay : RequestDelay) / 60_000);
         return minutes < 2 ? "" : `, about ${minutes} minutes`;
+    }
+
+    /** Numbers start with the highest, names with A */
+    function sortBy(column: SortColumn): void {
+        isDescending = column === sortColumn ? !isDescending : column !== "name";
+        sortColumn = column;
     }
 
     /** Steam's form listens to its own list */
@@ -227,14 +276,14 @@
         <table>
             <thead>
                 <tr>
-                    <th>Game</th>
-                    <th class="number">Gems</th>
-                    <th class="number">Cost</th>
-                    <th class="number">For sale</th>
-                    <th class="number" title="How many copies people want to buy, at any price">Wanted</th>
-                    <th class="number">Sold in 24 hours</th>
-                    <th class="number">You receive</th>
-                    <th class="number">Profit</th>
+                    {#each Columns as {key, label, title} (key)}
+                        <th class:number={key !== "name"} {title}
+                            aria-sort={key !== sortColumn ? undefined : isDescending ? "descending" : "ascending"}>
+                            <button type="button" class="sort" class:active={key === sortColumn} onclick={() => sortBy(key)}>
+                                {label}<span class="arrow" aria-hidden="true">{key !== sortColumn ? "" : isDescending ? "▼" : "▲"}</span>
+                            </button>
+                        </th>
+                    {/each}
                 </tr>
             </thead>
             <tbody>
@@ -261,6 +310,8 @@
                                 <span class="note">No profit</span>
                             {:else if row.status === "no-bids"}
                                 <span class="note">No bids</span>
+                            {:else if row.status === "closed"}
+                                <span class="note" title="This pack can no longer be bought or sold on the market.">Can't be sold</span>
                             {:else if row.status === "not-found"}
                                 <span class="note" title="Steam has no market page with this name. The game may have been renamed.">Not found</span>
                             {/if}
@@ -361,6 +412,34 @@
     th {
         color: #acb2b8;
         font-weight: normal;
+    }
+
+    .sort {
+        display: inline-flex;
+        align-items: center;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        white-space: nowrap;
+        vertical-align: top;
+        cursor: pointer;
+    }
+
+    /* The arrow is on the left of the numbers' names, so those stay above their numbers */
+    .number .sort {
+        flex-direction: row-reverse;
+    }
+
+    .sort:hover, .sort.active {
+        color: #ffffff;
+    }
+
+    .arrow {
+        width: 14px;
+        font-size: 10px;
+        text-align: center;
     }
 
     tbody tr {

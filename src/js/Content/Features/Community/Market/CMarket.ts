@@ -30,6 +30,7 @@ export const enum EItemClass {
 
 // partial, derived from CEconItem_Description
 export interface TCEconItem_Description {
+    marketable?: boolean,
     appid: number,
     icon_url: string,
     icon_url_large: string,
