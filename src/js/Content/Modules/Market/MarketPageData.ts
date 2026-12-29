@@ -15,6 +15,30 @@ export default class MarketPageData {
             });
     }
 
+    /**
+     * Currency of the prices on this page, which is the wallet's when signed in.
+     * Other places Steam gives a currency can follow the user's location instead.
+     */
+    static async getCurrency(): Promise<{id: number, isWallet: boolean}|null> {
+        let isSignedIn = false;
+        let id: number|undefined;
+        try {
+            for (const json of await SteamFacade.global<string[]|undefined>("SSR.loaderData") ?? []) {
+                const data = JSON.parse(json);
+                isSignedIn ||= Boolean(data?.steamid && data.steamid !== "0");
+                id ??= data?.filterConfig?.currency?.eCurrency;
+            }
+        } catch (e) {
+            console.error(e);
+        }
+
+        const orderbook = (await this.load()).find(({queryKey, state}) =>
+            queryKey[0] === "market" && queryKey[1] === "orderbook" && state?.data?.eCurrency
+        );
+        id = orderbook?.state["data"].eCurrency ?? id;
+        return id ? {id, isWallet: isSignedIn} : null;
+    }
+
     static async get<T>(
         type: "description"|"orderbook"|"pricehistory",
         appid: number,

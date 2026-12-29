@@ -1,151 +1,65 @@
-<script lang="ts" module>
-    const enum EventType {
-        Sell = 3,
-        Buy = 4
-    }
-</script>
-
 <script lang="ts">
     import {L} from "@Core/Localization/Localization";
     import {
-        __error,
         __loading,
         __market_earned, __market_inEvents, __market_loadMarketStats, __market_marketTransactions,
         __market_netGain, __market_netSpent, __market_spent,
-        __retry,
-        __toomanyrequests
+        __retry
     } from "@Strings/_strings";
     import LocalStorage from "@Core/Storage/LocalStorage";
+    import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
-    import RequestData from "@Content/Modules/Data/RequestData";
-    import Errors from "@Core/Errors/Errors";
+    import MarketHistory, {type TotalsByCurrency} from "@Content/Modules/Market/MarketHistory";
+    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {onMount} from "svelte";
     import LargeSteamButton from "@Content/Steam/LargeSteamButton.svelte";
     import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
 
-    interface TEvent {
-        listing: {
-            listingid: string,
-        },
-        purchase: {
-            // buy
-            paid_amount?: string,
-            paid_fee?: string,
-            currencyid?: string,
-            added_tag?: string
-            // sell
-            received_amount?: string,
-            received_currencyid?: string
-        },
-        event_type: EventType,
-        time_event: number
-    }
-
-    interface TMarketHistory {
-        data: {
-            eResult: number,
-            cTotal: number
-            rgItems: Array<TEvent>
-        }
-    }
+    // New events since the last visit, more than this is only loaded when the user asks for it
+    const MaxAutomaticPages = 5;
 
     interface Props {
-        loadOnMount?: boolean;
+        steamId: string,
+        loadOnMount?: boolean
     }
 
-    let { loadOnMount = false }: Props = $props();
+    let { steamId, loadOnMount = false }: Props = $props();
 
     let promise: Promise<void>|null = $state(null);
+    let totals: TotalsByCurrency|null = $state.raw(null);
+    let progress: {loaded: number, available: number}|null = $state.raw(null);
 
-    let buyEvents: number = $state(0);
-    let buyTotal: number = $state(0);
-    let sellEvents: number = $state(0);
-    let sellTotal: number = $state(0);
-
-    let latestId: string|null = null;
-    let p: number = 0;
-    let loaded: number = 0;
-
+    const abortController = new AbortController();
     let node = $state() as HTMLElement;
 
-    async function fetchPage(page: number): Promise<TMarketHistory['data']> {
-        const offset = page*50;
-        const count = 50;
+    // Usually only one, unless the currency of the wallet was changed
+    const rows = $derived.by(() => {
+        const entries = Object.entries(totals ?? {});
+        return entries.length > 0
+            ? entries.sort(([, a], [, b]) => (b.buyEvents + b.sellEvents) - (a.buyEvents + a.sellEvents))
+            : [[CurrencyManager.storeCurrency, {buyEvents: 0, buyTotal: 0, sellEvents: 0, sellTotal: 0}] as const];
+    });
 
-        const data = await RequestData.getJson<TMarketHistory>(`https://steamcommunity.com/market/actions?q=QueryMyHistory&qp=[${offset},${count}]`);
-        if (data.data.eResult !== 1) {
-            throw new Error();
-        }
-        return data.data;
-    }
-
-    function parsePage(history: TMarketHistory['data'], parseUntilEvent: string|null): boolean {
-        for (const event of history.rgItems) {
-            const id = event.listing.listingid;
-
-            if (id === parseUntilEvent) {
-                return false;
-            }
-
-            const type = event.event_type;
-            const purchase = event.purchase;
-
-            // TODO handle currency
-
-            if (type === EventType.Buy) {
-                buyTotal += Number(purchase.paid_amount!) + Number(purchase.paid_fee!);
-                buyEvents += 1;
-            } else if (type === EventType.Sell) {
-                sellTotal += Number(purchase.received_amount!);
-                sellEvents += 1;
-            } else {
-                // what is this?
-            }
-        }
-
-        return true;
-    }
-
-    async function load(): Promise<void> {
-        // @ts-expect-error
-        LocalStorage.remove("market_stats2"); // old entry, remove after some time
-
-        const cached = await LocalStorage.get("market_stats3");
-        let lastListingid = null;
-        if (cached) {
-            lastListingid = cached.lastid;
-            buyEvents = cached.buyEvents;
-            buyTotal = cached.buyTotal;
-            sellEvents = cached.sellEvents;
-            sellTotal = cached.sellTotal;
-        }
-
-        let hasMore: boolean = true;
+    async function load(maxPages?: number): Promise<void> {
         try {
-            while (hasMore) {
-                const history = await fetchPage(p);
-
-                if (p === 0 && history.rgItems.length > 0) {
-                    latestId = history.rgItems[0]!.listing.listingid;
-                }
-
-                const fullPageParsed = parsePage(history, lastListingid)
-                loaded += history.rgItems.length;
-                hasMore = loaded < history.cTotal && fullPageParsed;
-                p++;
-            }
-
-            if (latestId !== null) {
-                await LocalStorage.set("market_stats3", {lastid: latestId, buyEvents, buyTotal, sellEvents, sellTotal});
+            const result = await MarketHistory.load(
+                steamId,
+                abortController.signal,
+                (loaded, available) => progress = {loaded, available},
+                maxPages
+            );
+            if (result) {
+                totals = result;
+                // @ts-expect-error
+                await LocalStorage.remove("market_stats2", "market_stats3"); // old entries, remove after some time
+            } else {
+                totals = null;
+                promise = null;
             }
         } catch (e) {
             console.error(e);
             throw e;
         }
-    }
-
-    function getPrice(amount: number): Price {
-        return new Price(amount/100);
     }
 
     function onload(): void {
@@ -154,8 +68,14 @@
 
     onMount(() => {
         if (loadOnMount) {
-            promise = load();
+            MarketHistory.getSaved(steamId).then(saved => {
+                if (saved?.isComplete && !promise) {
+                    totals = saved.totals;
+                    promise = load(MaxAutomaticPages);
+                }
+            });
         }
+        return () => abortController.abort(); // what's loaded by then is saved
     });
 
     export function isMounted(): boolean {
@@ -170,15 +90,19 @@
 
         {#if promise}
             {#await promise}
-                <div>
+                <div role="status">
                     {L(__loading)}
-                    <img src="https://community.cloudflare.steamstatic.com/public/images/login/throbber.gif" alt="Loading">
+                    {#if progress}
+                        {progress.loaded.toLocaleString("en-US")} of {progress.available.toLocaleString("en-US")}
+                    {/if}
+                    <img src="https://community.cloudflare.steamstatic.com/public/images/login/throbber.gif" alt="">
                 </div>
             {:then _}
                 <!-- none -->
             {:catch e}
-                <div class="error">
-                    {L(e instanceof Errors.HTTPError && e.code === 429 ? __toomanyrequests : __error)}
+                <div class="error" role="alert">
+                    {e instanceof RateLimitError ? e.message : "Couldn't load your market history. Try again in a minute."}
+                    What's already loaded is saved.
 
                     <SmallSteamButton onclick={onload}>
                         {L(__retry)}
@@ -191,38 +115,41 @@
     {#if !promise}
         <div>
             <LargeSteamButton onclick={onload}>{L(__market_loadMarketStats)}</LargeSteamButton>
+            <p>Loads your market history, 50 transactions every 2 seconds. You can leave this page and load the rest later.</p>
         </div>
-    {:else}
-        <ul>
-            <li>
-                {getPrice(sellTotal)}
-                <div>
-                    {L(__market_earned)}
-                    {#if sellEvents > 0}
-                        <span>({L(__market_inEvents, {count: sellEvents})})</span>
-                    {/if}
-                </div>
-            </li>
+    {:else if totals}
+        {#each rows as [currency, {buyEvents, buyTotal, sellEvents, sellTotal}] (currency)}
+            <ul>
+                <li>
+                    {new Price(sellTotal / 100, currency)}
+                    <div>
+                        {L(__market_earned)}
+                        {#if sellEvents > 0}
+                            <span>({L(__market_inEvents, {count: sellEvents})})</span>
+                        {/if}
+                    </div>
+                </li>
 
-            <li>
-                {getPrice(buyTotal)}
-                <div>
-                    {L(__market_spent)}
-                    {#if buyEvents > 0}
-                        <span>({L(__market_inEvents, {count: buyEvents})})</span>
-                    {/if}
-                </div>
-            </li>
+                <li>
+                    {new Price(buyTotal / 100, currency)}
+                    <div>
+                        {L(__market_spent)}
+                        {#if buyEvents > 0}
+                            <span>({L(__market_inEvents, {count: buyEvents})})</span>
+                        {/if}
+                    </div>
+                </li>
 
-            <li class={{
-                    profit: sellTotal >= buyTotal,
-                    deficit: sellTotal < buyTotal
-                }}>
-                {#if sellTotal >= buyTotal}+{:else}-{/if}<!--
-                -->{getPrice(Math.abs(sellTotal - buyTotal))}
-                <div>{L(sellTotal >= buyTotal ? __market_netGain : __market_netSpent)}</div>
-            </li>
-        </ul>
+                <li class={{
+                        profit: sellTotal >= buyTotal,
+                        deficit: sellTotal < buyTotal
+                    }}>
+                    {#if sellTotal >= buyTotal}+{:else}-{/if}<!--
+                    -->{new Price(Math.abs(sellTotal - buyTotal) / 100, currency)}
+                    <div>{L(sellTotal >= buyTotal ? __market_netGain : __market_netSpent)}</div>
+                </li>
+            </ul>
+        {/each}
     {/if}
 </section>
 
@@ -253,6 +180,16 @@
         & img {
             height: 1em;
         }
+    }
+
+    p {
+        color: var(--color-text-body-body);
+        font-size: var(--text-size-4);
+        margin: var(--spacing-1) 0 0;
+    }
+
+    ul + ul {
+        margin-top: var(--spacing-3);
     }
 
     ul {

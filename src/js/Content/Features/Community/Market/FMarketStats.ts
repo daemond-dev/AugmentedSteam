@@ -38,6 +38,7 @@ export default class FMarketStats extends Feature<CMarket> {
                 target: target.parentElement!,
                 anchor: target.nextElementSibling!,
                 props: {
+                    steamId: this.context.user.steamId,
                     loadOnMount: Settings.showmarkettotal
                 }
             }) as MarketStats;
