@@ -122,7 +122,9 @@ export default class MarketHistory {
 
             for (let page = 0; page < maxPages; page++) {
                 const {rgItems, cTotal} = await this.fetchPage(pending.loaded, signal);
-                if (rgItems.length === 0 && pending.loaded < cTotal) {
+                // An empty reply must not replace what's saved
+                const hasEvents = saved.lastEvent !== null || pending.newestEvent !== null;
+                if (rgItems.length === 0 && (hasEvents || cTotal > 0)) {
                     throw new Error("Market history page is empty");
                 }
 

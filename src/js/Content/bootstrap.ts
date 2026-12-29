@@ -126,6 +126,10 @@ export async function bootstrap(config: {
             user = await userFactory.createFromReact(appConfig);
         }
 
+        if (config.mode !== EBootstrapMode.LegacyHeadless) {
+            await new AugmentedSteam(user).clearCacheOfOtherUser();
+        }
+
         await Promise.all([
             Localization.init(language),
             CurrencyManager.init()
@@ -146,7 +150,7 @@ export async function bootstrap(config: {
     );
 
     if (config.mode !== EBootstrapMode.LegacyHeadless) {
-        await (new AugmentedSteam(user)).build();
+        new AugmentedSteam(user).build();
         await ChangelogHandler.checkVersion();
         await ITAD.init(user);
 
