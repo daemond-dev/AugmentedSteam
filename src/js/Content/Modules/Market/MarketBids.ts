@@ -99,6 +99,23 @@ export default class MarketBids {
         return bid;
     }
 
+    /** Market hashes that Steam didn't know */
+    static async getAllMissing(appid: number): Promise<Set<string>> {
+        const now = Date.now();
+        return new Set(Object.entries(await LocalStorage.get("missing_items") ?? {})
+            .filter(([key, expiry]) => key.startsWith(`${appid}/`) && expiry > now)
+            .map(([key]) => key.slice(`${appid}/`.length)));
+    }
+
+    static async saveMissing(appid: number, marketHash: string): Promise<void> {
+        const now = Date.now();
+        const missing = Object.fromEntries(
+            Object.entries(await LocalStorage.get("missing_items") ?? {}).filter(([, expiry]) => expiry > now)
+        );
+        missing[this.getKey(appid, marketHash)] = now + MaxAge;
+        await LocalStorage.set("missing_items", missing);
+    }
+
     /** Always current, use this for placing orders */
     static fetch(appid: number, marketHash: string): Promise<TMarketBid> {
         return SteamQueue.run(() => this.request(appid, marketHash));
@@ -108,21 +125,34 @@ export default class MarketBids {
      * Up to an hour old
      * @param beforeRequest Can throw to prevent the request
      * @param options.currency Ignores what was saved in a different one
+     * @param options.rememberMissing For names that can be wrong, doesn't ask for the same one again within an hour
      */
     static getSavedOrFetch(
         appid: number,
         marketHash: string,
         beforeRequest?: () => Promise<void>,
-        {currency, ...options}: {currency?: string, delay?: number, signal?: AbortSignal} = {}
+        {currency, rememberMissing = false, ...options}: {currency?: string, rememberMissing?: boolean, delay?: number, signal?: AbortSignal} = {}
     ): Promise<TMarketBid> {
         return SteamQueue.run(
-            () => this.request(appid, marketHash),
+            async () => {
+                try {
+                    return await this.request(appid, marketHash);
+                } catch (e) {
+                    if (rememberMissing && e instanceof ItemNotFoundError) {
+                        await this.saveMissing(appid, marketHash);
+                    }
+                    throw e;
+                }
+            },
             {
                 ...options,
                 getSaved: async () => {
                     let saved = await this.getSaved(appid, marketHash);
                     if (saved && currency && saved.currency !== currency) {
                         saved = null;
+                    }
+                    if (!saved && rememberMissing && (await this.getAllMissing(appid)).has(marketHash)) {
+                        throw new ItemNotFoundError(marketHash);
                     }
                     if (!saved) {
                         await beforeRequest?.();

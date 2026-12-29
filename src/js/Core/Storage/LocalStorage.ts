@@ -77,6 +77,8 @@ export interface LocalStorageSchema extends StorageSchema {
         currency: string,
         expiry: number
     }>,
+    market_status: Record<string, CacheEntry<boolean>>, // false when it can no longer be bought or sold
+    missing_items: Record<string, number>, // expiry of market items Steam doesn't know
     sold_counts: Record<string, CacheEntry<number>>, // in 24 hours
     set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game
     inventory: InventorySummary,

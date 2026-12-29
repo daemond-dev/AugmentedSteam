@@ -42,6 +42,9 @@ export default class FGemCost extends FBuyColumnLine<Props> {
 
     /** The bid comes with the page, it's left out for items that were opened from another one */
     async #getProfit(marketHash: string, gems: number): Promise<string|null> {
+        if (this.context.item?.marketable === false) {
+            return null; // Steam keeps the old bids
+        }
         const bid = await MarketBids.getFromPage(753, marketHash) ?? await MarketBids.getSaved(753, marketHash);
         if (!bid) {
             return null;

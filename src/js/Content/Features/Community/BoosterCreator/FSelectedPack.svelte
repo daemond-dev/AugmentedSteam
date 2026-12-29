@@ -3,6 +3,7 @@
     import Price from "@Content/Modules/Currency/Price";
     import ItemPrices from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {getPackHash, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
@@ -25,7 +26,9 @@
     let bid: TMarketBid|null = $state.raw(null);
     let sold: number|null = $state(null);
     let isMissing: boolean = $state(false);
+    let isClosed: boolean = $state(false);
     let error: string|null = $state(null);
+    let isLoading: boolean = $state(false);
     let abort: AbortController|null = null;
 
     const link = $derived(isMissing
@@ -36,15 +39,33 @@
         return new Price(amount / 100, currency).toString();
     }
 
+    function getSavedFor(selected: Pack, defaultHash: string) {
+        return Promise.all([
+            ItemPrices.getSavedPacks(), MarketBids.getAllSaved(CommunityAppid),
+            SoldCounts.getAllSaved(CommunityAppid), MarketStatus.getAllSaved(CommunityAppid)
+        ]).then(([prices, bids, sold, isOpen]) => {
+            const price = prices.get(selected.appid);
+            const hash = price?.hash ?? defaultHash;
+            const bid = bids[hash]?.currency === currency ? bids[hash] : null;
+            const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
+            const isUnlisted = !isListed && (bid !== null || price?.value === null);
+            return {
+                hash,
+                bid,
+                sold: sold[hash] ?? null,
+                isClosed: !isListed && isOpen[hash] === false,
+                needsStatus: isUnlisted && isOpen[hash] === undefined
+            };
+        });
+    }
+
     /** One request has the lowest price, the highest bid and how many there are of both */
-    async function loadBid(selected: Pack, signal: AbortSignal): Promise<void> {
+    async function fetchBid(selected: Pack, signal: AbortSignal): Promise<TMarketBid> {
+        const options = {currency, rememberMissing: true, signal};
         try {
-            const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, signal});
-            if (!signal.aborted) {
-                bid = loaded;
-            }
+            return await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, options);
         } catch (e) {
-            if (!(e instanceof ItemNotFoundError) || signal.aborted) {
+            if (!(e instanceof ItemNotFoundError)) {
                 throw e;
             }
 
@@ -53,65 +74,106 @@
             const found = (await ItemPrices.getSavedPacks()).get(selected.appid);
             signal.throwIfAborted();
             if (!found || found.hash === hash) {
-                isMissing = true;
-                return;
+                throw e;
             }
             hash = found.hash;
-            const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, signal});
-            if (!signal.aborted) {
-                bid = loaded;
-            }
+            return await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, options);
         }
+    }
+
+    /** Steam keeps the old bids of packs that can no longer be sold, so they're only shown once that's known */
+    async function loadStatus(signal: AbortSignal): Promise<void> {
+        const isOpen = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {signal});
+        signal.throwIfAborted();
+        isClosed = !isOpen;
+    }
+
+    async function loadAll(selected: Pack, delay: number, signal: AbortSignal): Promise<void> {
+        const saved = await getSavedFor(selected, hash);
+        if (signal.aborted) {
+            return;
+        }
+        hash = saved.hash;
+        isClosed = saved.isClosed;
+        sold = saved.sold;
+        bid = saved.isClosed || saved.needsStatus ? null : saved.bid;
+        if (isClosed || (bid && sold !== null)) {
+            return;
+        }
+
+        await new Promise(resolve => setTimeout(resolve, delay));
+        signal.throwIfAborted();
+        if (saved.needsStatus) {
+            await loadStatus(signal);
+        }
+        if (!bid && !isClosed) {
+            const loaded = await fetchBid(selected, signal);
+            signal.throwIfAborted();
+            if (loaded.lowestListing <= 0 && !saved.needsStatus) {
+                await loadStatus(signal);
+            }
+            bid = isClosed ? null : loaded;
+        }
+        if (sold === null && !isClosed) {
+            const loaded = await SoldCounts.getSavedOrFetch(CommunityAppid, hash, country, {signal});
+            signal.throwIfAborted();
+            sold = loaded;
+        }
+        window.dispatchEvent(new Event(PacksChanged));
     }
 
     async function load(selected: Pack|null, delay: number): Promise<void> {
         abort?.abort();
-        const controller = abort = new AbortController();
-        const {signal} = controller;
+        const {signal} = abort = new AbortController();
 
         pack = selected;
         bid = null;
         sold = null;
         isMissing = false;
+        isClosed = false;
         error = null;
         hash = selected ? getPackHash(selected) : "";
+        isLoading = selected !== null;
         if (!selected) {
             return;
         }
 
         try {
-            const saved = (await ItemPrices.getSavedPacks()).get(selected.appid)?.hash ?? hash;
-            const [savedBid, savedSold] = await Promise.all([
-                MarketBids.getSaved(CommunityAppid, saved),
-                SoldCounts.getSaved(CommunityAppid, saved)
-            ]);
+            await loadAll(selected, delay, signal);
+        } catch (e) {
             if (signal.aborted) {
                 return;
             }
-            hash = saved;
-            bid = savedBid?.currency === currency ? savedBid : null;
-            sold = savedSold;
-            if (bid && sold !== null) {
-                return;
-            }
-
-            await new Promise(resolve => setTimeout(resolve, delay));
-            signal.throwIfAborted();
-            if (!bid) {
-                await loadBid(selected, signal);
-                signal.throwIfAborted();
-            }
-            if (sold === null && !isMissing) {
-                const loaded = await SoldCounts.getSavedOrFetch(CommunityAppid, hash, country, {signal});
-                signal.throwIfAborted();
-                sold = loaded;
-            }
-            window.dispatchEvent(new Event(PacksChanged));
-        } catch (e) {
-            if (!signal.aborted) {
+            if (e instanceof ItemNotFoundError) {
+                isMissing = true;
+            } else {
                 console.error(e);
                 error = e instanceof RateLimitError ? e.message : "Couldn't load the prices. Wait a minute, then try again.";
             }
+        } finally {
+            if (!signal.aborted) {
+                isLoading = false;
+            }
+        }
+    }
+
+    /** The list could have loaded this pack, and prices expire. Sends nothing. */
+    async function refresh(): Promise<void> {
+        const selected = pack;
+        if (!selected || isLoading || document.visibilityState !== "visible") {
+            return;
+        }
+        const saved = await getSavedFor(selected, hash);
+        if (pack !== selected || isLoading || (isMissing && !saved.bid && !saved.isClosed)) {
+            return;
+        }
+        isMissing = false;
+        isClosed = saved.isClosed;
+        hash = saved.hash;
+        sold = saved.sold;
+        bid = saved.isClosed || saved.needsStatus ? null : saved.bid;
+        if (isClosed || (bid && sold !== null)) {
+            error = null;
         }
     }
 
@@ -124,9 +186,18 @@
             }
         };
         update();
+        const onRefresh = () => {
+            refresh().catch(e => console.error(e));
+        };
         window.addEventListener("hashchange", update);
+        window.addEventListener(PacksChanged, onRefresh);
+        document.addEventListener("visibilitychange", onRefresh);
+        const timer = setInterval(onRefresh, 60 * 1000);
         return () => {
+            clearInterval(timer);
             window.removeEventListener("hashchange", update);
+            window.removeEventListener(PacksChanged, onRefresh);
+            document.removeEventListener("visibilitychange", onRefresh);
             abort?.abort();
         };
     });
@@ -138,6 +209,8 @@
         <a href={link} target="_blank">{isMissing ? "Search the market for this game" : "View on the market"}</a>
         {#if isMissing}
             <p>This pack wasn't found on the market. The game may have been renamed.</p>
+        {:else if isClosed}
+            <p>This pack can no longer be bought or sold on the market.</p>
         {:else}
             <dl>
                 <dt>Lowest price</dt>
@@ -147,7 +220,7 @@
                         {#if bid.lowestListing > 0 && bid.forSale !== undefined}
                             <span>{bid.forSale.toLocaleString("en-US")} for sale</span>
                         {/if}
-                    {:else if !error}
+                    {:else if isLoading}
                         Loading…
                     {/if}
                 </dd>
@@ -158,17 +231,21 @@
                         {#if bid.amount > 0 && bid.wanted !== undefined}
                             <span title="How many copies people want to buy, at any price">{bid.wanted.toLocaleString("en-US")} wanted</span>
                         {/if}
-                    {:else if !error}
+                    {:else if isLoading}
                         Loading…
                     {/if}
                 </dd>
                 <dt>Sold in 24 hours</dt>
-                <dd>{sold !== null ? sold.toLocaleString("en-US") : error ? "" : "Loading…"}</dd>
+                <dd>{sold !== null ? sold.toLocaleString("en-US") : isLoading ? "Loading…" : ""}</dd>
             </dl>
         {/if}
         {#if error}
             <p role="alert">{error}</p>
-            <button type="button" class="btn_grey_grey btn_medium" onclick={() => load(pack, 0)}><span>Try again</span></button>
+        {/if}
+        {#if error || (!isLoading && !isMissing && !isClosed && (!bid || sold === null))}
+            <button type="button" class="btn_grey_grey btn_medium" onclick={() => load(pack, 0)}>
+                <span>{error ? "Try again" : "Load prices"}</span>
+            </button>
         {/if}
     </section>
 {/if}
