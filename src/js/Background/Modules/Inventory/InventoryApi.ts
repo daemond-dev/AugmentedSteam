@@ -14,6 +14,7 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 import Errors from "@Core/Errors/Errors";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import summarizeInventory from "@Background/Modules/Inventory/summarizeInventory";
+import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
 import {Unrecognized} from "@Background/background";
 
 const PageDelay = 4000;
@@ -151,6 +152,13 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         return this.loadOnce(login.steamId);
     }
 
+    private async removeAsset(steamId: string, id: string): Promise<void> {
+        const saved = await LocalStorage.get("inventory");
+        if (saved?.steamId === steamId) {
+            await LocalStorage.set("inventory", {...saved, items: withoutAsset(saved.items, id)});
+        }
+    }
+
     private async getItemCounts(hashes: string[]): Promise<ItemCountsResponse> {
         const login = await LocalStorage.get("login");
         const saved = await LocalStorage.get("inventory_counts");
@@ -193,6 +201,9 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
 
             case EAction.Inventory_GetItems:
                 return this.getItems(message.params.refresh);
+
+            case EAction.Inventory_RemoveAsset:
+                return this.removeAsset(message.params.steamId, message.params.id);
         }
 
         return Unrecognized;

@@ -4,6 +4,17 @@ function getTag(description: Description, category: string) {
     return description.tags?.find(tag => tag.category === category);
 }
 
+/** Steam's own "Turn into Gems" link, GetGooValue('%contextid%', '%assetid%', appid, item type, border color) */
+function getGemAppid(description: Description): number|null {
+    for (const {link} of description.owner_actions ?? []) {
+        const m = link.match(/GetGooValue\(\s*'?[^,]+'?\s*,\s*'?[^,]+'?\s*,\s*'?(\d+)/);
+        if (m) {
+            return Number(m[1]);
+        }
+    }
+    return null;
+}
+
 function createItem(description: Description): InventoryItem {
     const game = getTag(description, "Game");
     const type = getTag(description, "item_class");
@@ -19,6 +30,7 @@ function createItem(description: Description): InventoryItem {
         isFoil: getTag(description, "cardborder")?.internal_name === "cardborder_1",
         isEvent: Boolean(getTag(description, "Event")),
         icon: description.icon_url,
+        gemAppid: null,
         assets: []
     };
 }
@@ -40,6 +52,7 @@ export default function summarizeInventory({assets, descriptions}: InventoryData
             item = createItem(description);
             items.set(item.hash, item);
         }
+        item.gemAppid ??= getGemAppid(description);
         item.assets.push({
             id: asset.assetid,
             amount: Number(asset.amount) || 1,

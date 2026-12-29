@@ -137,6 +137,17 @@ export default class SteamFacade {
         return Messenger.get(MessageHandler.SteamFacade, "getMarketPrices", [low, high, currencyCode, publisherFee])
     }
 
+    /**
+     * @param totals What a buyer should pay at most, in hundredths
+     * @returns The closest prices Steam allows, null when the page has no wallet
+     */
+    static getListingPrices(totals: number[]): Promise<{
+        currency: number,
+        prices: Array<{received: number, paid: number}>
+    }|null> {
+        return Messenger.get(MessageHandler.SteamFacade, "getListingPrices", [totals]);
+    }
+
     // profile home
 
     static openFriendChatInWebChat(steamid: string, accountid: number): void {

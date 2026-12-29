@@ -1,4 +1,5 @@
 <script lang="ts">
+    import {canSelect} from "@Content/Features/Community/Inventory/ManageItems/bulk";
     import Price from "@Content/Modules/Currency/Price";
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
 
@@ -6,10 +7,12 @@
         item: InventoryItem,
         copies: number,
         price: number|null|undefined, // null when none are for sale, undefined when it isn't loaded
-        showGame: boolean
+        showGame: boolean,
+        isSelected: boolean,
+        onselect: (copies: number) => void
     }
 
-    let { item, copies, price, showGame }: Props = $props();
+    let { item, copies, price, showGame, isSelected, onselect }: Props = $props();
 
     const isMarketable = $derived(item.assets.some(asset => asset.isMarketable));
 </script>
@@ -29,6 +32,11 @@
     {/if}
 {/snippet}
 
+<div class="frame">
+{#if canSelect(item)}
+    <input type="checkbox" checked={isSelected} aria-label="Select {item.name}, {copies} {copies === 1 ? "copy" : "copies"}"
+           onchange={e => onselect(e.currentTarget.checked ? copies : 0)}>
+{/if}
 {#if isMarketable}
     <a class="tile" href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(item.hash)}" target="_blank" title="{item.name}, {item.game}">
         {@render content()}
@@ -38,13 +46,29 @@
         {@render content()}
     </div>
 {/if}
+</div>
 
 
 <style>
+    .frame {
+        position: relative;
+        min-width: 0;
+    }
+
+    input {
+        position: absolute;
+        top: 4px;
+        left: 4px;
+        z-index: 1;
+        width: 18px;
+        height: 18px;
+        margin: 0;
+        cursor: pointer;
+    }
+
     .tile {
         display: flex;
         flex-direction: column;
-        min-width: 0;
         padding: 6px;
         background: #1b1d22;
         color: #dfe3e6;

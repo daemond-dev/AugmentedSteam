@@ -11,4 +11,9 @@ export default class InventoryApiFacade {
     static getItems(refresh: boolean): Promise<InventorySummary> {
         return Background.send(EAction.Inventory_GetItems, {refresh});
     }
+
+    /** Keeps an item that was sold or used up out of the saved items */
+    static removeAsset(steamId: string, id: string): Promise<void> {
+        return Background.send(EAction.Inventory_RemoveAsset, {steamId, id});
+    }
 }

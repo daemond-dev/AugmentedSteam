@@ -29,6 +29,9 @@ export interface Description {
     actions?: Array<{
         link: string
     }>,
+    owner_actions?: Array<{
+        link: string
+    }>,
     market_hash_name: string,
     tradable: 0|1,
     marketable: 0|1,
@@ -69,6 +72,7 @@ export interface InventoryItem {
     isFoil: boolean,
     isEvent: boolean, // from a Steam sale, those have no booster packs and their badges have no highest level
     icon: string,
+    gemAppid?: number|null, // needed to turn it into gems, null when that isn't possible, missing in older saved items
     assets: InventoryAsset[]
 }
 
