@@ -6,7 +6,7 @@
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {getPackHash, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
+    import {getMarketUrl, getPackHash, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -31,9 +31,7 @@
     let isLoading: boolean = $state(false);
     let abort: AbortController|null = null;
 
-    const link = $derived(isMissing
-        ? `https://steamcommunity.com/market/search?category_item_class=item_class_5&category_Game=app_${pack?.appid}&appid=753`
-        : `https://steamcommunity.com/market/listings/${CommunityAppid}/${encodeURIComponent(hash)}`);
+    const link = $derived(getMarketUrl(pack?.appid ?? 0, hash, isMissing));
 
     function format(amount: number, currency: string): string {
         return new Price(amount / 100, currency).toString();

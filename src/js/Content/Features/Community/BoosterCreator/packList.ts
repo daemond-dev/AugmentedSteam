@@ -65,6 +65,13 @@ export function getPackHash({appid, name}: Pack): string {
     return `${appid}-${name} Booster Pack`;
 }
 
+/** A search when the pack isn't known by this name */
+export function getMarketUrl(appid: number, hash: string, isMissing: boolean): string {
+    return isMissing
+        ? `https://steamcommunity.com/market/search?category_item_class=item_class_5&category_Game=app_${appid}&appid=753`
+        : `https://steamcommunity.com/market/listings/753/${encodeURIComponent(hash)}`;
+}
+
 function getRow(pack: Pack, {prices, bids, sold, notFound, isOpen, sack}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const hash = price?.hash ?? getPackHash(pack);
