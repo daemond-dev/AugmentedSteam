@@ -7,6 +7,8 @@ import BadgeCompletion from "@Content/Features/Community/GameCard/Components/Bad
 import BoosterPackBid from "@Content/Features/Community/GameCard/Components/BoosterPackBid.svelte";
 import BoosterPackCraft from "@Content/Features/Community/GameCard/Components/BoosterPackCraft.svelte";
 import BoosterPackCraftNote from "@Content/Features/Community/GameCard/Components/BoosterPackCraftNote.svelte";
+import BidRemaining from "@Content/Features/Community/GameCard/Components/BidRemaining.svelte";
+import MarketNote from "@Content/Features/Community/GameCard/Components/MarketNote.svelte";
 import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
 import MissingCardBids from "@Content/Features/Community/GameCard/Components/MissingCardBids.svelte";
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
@@ -16,6 +18,9 @@ import MarketSearch, {type TMarketSearchAsset} from "@Content/Modules/Market/Mar
 import LocalStorage from "@Core/Storage/LocalStorage";
 import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
 import CraftableGames from "@Content/Modules/Market/CraftableGames";
+import GameMarkets from "@Content/Modules/Market/GameMarkets";
+import MarketStatus from "@Content/Modules/Market/MarketStatus";
+import {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
 import GemCosts, {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -27,7 +32,17 @@ export interface PackCraft {
     sack: Promise<TMarketBid|null>
 }
 
+/** "unlisted" when nothing is for sale and Steam says it could be, or doesn't know the names on this page */
+export type GameMarketStatus = "open"|"closed"|"unlisted"|"unknown";
+
 const MaxAge = 60 * 60 * 1000;
+
+function getCardName(card: Element|null): string|null {
+    return card?.querySelector(".badge_card_set_text")?.textContent
+        ?.replace(/&amp;/g, "&")
+        .replace(/\(\d+\)/g, "")
+        .trim() ?? null;
+}
 
 export default class FCardMarketLinks extends Feature<CGameCard> {
 
@@ -45,12 +60,22 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         CardSets.saveFromBadges(new Map([[this.context.appid, setSize]]))
             .catch(e => console.error(e));
 
+        this.#repairMarketLinks();
+
         // TODO fetch automatically or on demand?
         const assets = this.fetchPricesMap();
         const bids = new CardBids();
+        const status = this.getMarketStatus(assets).catch((e): GameMarketStatus => {
+            console.error(e);
+            return "unknown";
+        });
+        const tasks = document.querySelector(".badge_detail_tasks");
+        if (tasks) {
+            mount(MarketNote, {target: tasks, anchor: tasks.firstChild ?? undefined, props: {status}});
+        }
         const pack = assets.then(list => {
-            const hash = list?.find(asset => asset.strHash.endsWith(" Booster Pack"))?.strHash;
-            return hash ? bids.add(hash, false) : null;
+            const asset = list?.find(asset => asset.strHash.endsWith(" Booster Pack"));
+            return asset ? {bid: bids.add(asset.strHash, false), forSale: asset.cSellOrders} : null;
         });
 
         const craft = this.getCraft(setSize, assets).catch(e => {
@@ -80,6 +105,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
             const nativeButton = target.querySelector(":scope > a:last-of-type");
             const anchor = nativeButton?.nextSibling ?? undefined;
+            this.#addRemaining(target, anchor, assets, bids, status);
             mount(BoosterPackPrice, {target, anchor, props: {assets}});
             mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
             if (index === 0) {
@@ -94,11 +120,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const costMap = new Map<string, Price|null>();
 
         for (const node of document.querySelectorAll(".badge_card_set_card")) {
-            let cardName = node
-                .querySelector<HTMLElement>(".badge_card_set_text")!.textContent!
-                .replace(/&amp;/g, "&")
-                .replace(/\(\d+\)/g, "")
-                .trim();
+            const cardName = getCardName(node)!;
 
             const isUnowned = node.classList.contains("unowned");
 
@@ -113,6 +135,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     cardName,
                     foil: this.context.isFoil,
                     assets,
+                    status,
                     bids,
                     isMissing: isUnowned,
                     onprice: (price: Price) => {
@@ -124,6 +147,81 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 }
             });
         }
+    }
+
+    /** Some of these links lead to Steam's image server, which sends the browser back here. That loses the hash. */
+    #repairMarketLinks(): void {
+        for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href*=".steamstatic.com/market/"]')) {
+            link.href = link.href.replace(/^https:\/\/community\.[a-z]+\.steamstatic\.com\/market\//, "https://steamcommunity.com/market/");
+        }
+    }
+
+    /** A total on Steam's "Buy remaining cards on the Market", and a button to bid on them. That link has their exact names. */
+    #addRemaining(
+        target: Element,
+        anchor: Node|undefined,
+        assetsPromise: Promise<TMarketSearchAsset[]|null>,
+        bids: CardBids,
+        status: Promise<GameMarketStatus>
+    ): void {
+        const link = target.querySelector<HTMLAnchorElement>(':scope > a[href*="/market/multibuy"]');
+        if (!link) {
+            return;
+        }
+        const {searchParams} = new URL(link.href);
+        const quantities = searchParams.getAll("qty[]");
+        const hashes = searchParams.getAll("items[]").filter((_, i) => Number(quantities[i] ?? 1) > 0);
+        if (hashes.length === 0) {
+            return;
+        }
+
+        const cards = hashes.map(hash => bids.add(hash, false));
+        mount(BidRemaining, {target, anchor, props: {url: link.href, cards, bids, status}});
+
+        assetsPromise.then(assets => {
+            const prices = new Map(assets?.map(({strHash, strMinSellSubtotal}) => [strHash, Price.parseFromString(strMinSellSubtotal)?.value ?? 0]));
+            const found = hashes.map(hash => prices.get(hash) ?? 0).filter(price => price > 0);
+            if (found.length > 0) {
+                // The plus is for cards nobody sells right now
+                const total = new Price(found.reduce((sum, price) => sum + price, 0)).toString();
+                (link.querySelector("span") ?? link).append(` (${total}${found.length < hashes.length ? "+" : ""})`);
+            }
+        }).catch(e => console.error(e));
+    }
+
+    /** Only sends a request when nothing of the game is for sale and it isn't known why */
+    private async getMarketStatus(assetsPromise: Promise<TMarketSearchAsset[]|null>): Promise<GameMarketStatus> {
+        const {appid} = this.context;
+        const assets = await assetsPromise;
+        if (!assets) {
+            return "unknown"; // couldn't be loaded
+        }
+        if (assets.length > 0) {
+            return "open";
+        }
+        if ((await GameMarkets.getSaved()).get(appid) === false) {
+            return "closed";
+        }
+
+        // Steam only knows the English names, and a renamed game's pack keeps its old one. One of these is usually right.
+        // The link to buy the remaining cards has exact ones.
+        const link = document.querySelector<HTMLAnchorElement>('a[href*="/market/multibuy"]');
+        const exact = link && new URL(link.href).searchParams.get("items[]");
+        const card = getCardName(document.querySelector(".badge_card_set_card"));
+        const game = document.querySelector(`.profile_small_header_texture a[href*="/gamecards/${appid}"]`)?.textContent?.trim();
+        for (const hash of [exact || (card && `${appid}-${card}`), game && `${appid}-${game} Booster Pack`]) {
+            if (!hash) {
+                continue;
+            }
+            try {
+                return await MarketStatus.getSavedOrFetch(753, hash) ? "unlisted" : "closed";
+            } catch (e) {
+                if (!(e instanceof ItemNotFoundError)) {
+                    throw e;
+                }
+            }
+        }
+        return "unlisted";
     }
 
     /** Null when the game has no booster packs */
@@ -196,8 +294,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 Object.entries(await LocalStorage.get("set_prices") ?? {}).filter(([, {expiry}]) => expiry > now)
             );
             saved[cacheKey] = {
-                data: results.map(({asset_description: {market_name}, eCurrency, strHash, strMinSellSubtotal}) => (
-                    {asset_description: {market_name}, eCurrency, strHash, strMinSellSubtotal}
+                data: results.map(({asset_description: {market_name}, eCurrency, strHash, strMinSellSubtotal, cSellOrders}) => (
+                    {asset_description: {market_name}, eCurrency, strHash, strMinSellSubtotal, cSellOrders}
                 )),
                 expiry: now + MaxAge
             };

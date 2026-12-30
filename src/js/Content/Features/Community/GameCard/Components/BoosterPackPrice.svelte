@@ -1,6 +1,7 @@
 <script lang="ts">
     import {onMount} from "svelte";
     import Price from "@Content/Modules/Currency/Price";
+    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 
     interface Props {
@@ -8,8 +9,6 @@
     }
 
     let { assets }: Props = $props();
-
-    const CardsPerBooster = 3;
 
     let price: Price|null = $state(null);
     let uriPath: string|null = $state(null);
@@ -29,7 +28,7 @@
     <a class="btn_green_white_innerfade btn_medium"
        href="https://steamcommunity.com/market/listings/753/{uriPath}"
        target="_blank">
-        <span>Buy Booster Pack ({price.toString()} · {new Price(price.value / CardsPerBooster).toString()}/card)</span>
+        <span>Buy Booster Pack ({formatPackPrice(price.value)})</span>
     </a>
 {/if}
 

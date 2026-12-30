@@ -3,7 +3,7 @@ import CurrencyManager from "./CurrencyManager";
 export default class Price {
 
     public readonly value: number;
-    private readonly currency: string;
+    readonly currency: string;
 
     static parseFromString(price: string, currency: string = CurrencyManager.storeCurrency): Price|null {
         const currencyInfo = CurrencyManager.getCurrencyInfo(currency);

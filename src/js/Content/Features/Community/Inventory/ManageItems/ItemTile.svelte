@@ -1,7 +1,8 @@
 <script lang="ts">
     import {canSelect} from "@Content/Features/Community/Inventory/ManageItems/bulk";
     import Price from "@Content/Modules/Currency/Price";
-    import type {InventoryItem} from "@Background/Modules/Inventory/_types";
+    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
+    import {ItemType, type InventoryItem} from "@Background/Modules/Inventory/_types";
 
     interface Props {
         item: InventoryItem,
@@ -29,7 +30,7 @@
     <span class="name">{item.name}</span>
     <span class="details">{showGame ? item.game : item.typeName}</span>
     {#if price}
-        <span class="details">{new Price(price).toString()}</span>
+        <span class="details">{item.type === ItemType.BoosterPack ? formatPackPrice(price) : new Price(price).toString()}</span>
     {/if}
     {#if isWorthMoreAsGems}
         <span class="gems">Worth more as gems</span>

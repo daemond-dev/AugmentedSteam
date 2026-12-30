@@ -2,6 +2,7 @@ import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import getReceivedAmount, {PublisherFee, SteamFee} from "@Content/Modules/Market/getReceivedAmount";
+import {formatPerCard} from "@Content/Modules/Market/packPrice";
 import SelectorMap from "@Content/SelectorMap";
 import CMarket, {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import Settings from "@Core/Storage/Settings.svelte";
@@ -40,7 +41,9 @@ export default class FReceivedPrices extends Feature<CMarket> {
         const {buyColumn, sellColumn} = SelectorMap.market.listing;
         for (const column of [buyColumn, sellColumn]) {
             const table = document.querySelector<HTMLElement>(column)?.querySelector("table");
-            if (table && !this.#observers.has(table)) {
+            if (table && this.#observers.has(table)) {
+                this.#update(table); // it can be for another item now
+            } else if (table) {
                 // Steam changes the text of existing cells when prices are updated
                 const observer = new MutationObserver(() => this.#update(table));
                 observer.observe(table, {childList: true, characterData: true, subtree: true});
@@ -94,7 +97,10 @@ export default class FReceivedPrices extends Feature<CMarket> {
             return "";
         }
 
-        const received = getReceivedAmount(Math.round(price.value * 100));
-        return text.replace(number, () => new Price(received / 100).formattedValue());
+        const received = getReceivedAmount(Math.round(price.value * 100)) / 100;
+        const result = text.replace(number, () => new Price(received).formattedValue());
+        // The name in the address is always in English, and known before the item's type
+        const isBooster = this.context.appid === 753 && decodeURIComponent(this.context.marketHash).endsWith(" Booster Pack");
+        return isBooster ? `${result} · ${formatPerCard(received)}` : result;
     }
 }

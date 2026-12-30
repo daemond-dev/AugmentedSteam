@@ -1,9 +1,9 @@
 <script lang="ts">
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
-    import Price from "@Content/Modules/Currency/Price";
     import ItemPrices from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
+    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {getMarketUrl, getPackHash, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
@@ -34,7 +34,7 @@
     const link = $derived(getMarketUrl(pack?.appid ?? 0, hash, isMissing));
 
     function format(amount: number, currency: string): string {
-        return new Price(amount / 100, currency).toString();
+        return formatPackPrice(amount / 100, currency);
     }
 
     function getSavedFor(selected: Pack, defaultHash: string) {

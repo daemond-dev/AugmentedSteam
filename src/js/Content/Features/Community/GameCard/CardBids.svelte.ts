@@ -19,11 +19,21 @@ export default class CardBids {
 
     missing: CardBid[] = $state([]);
 
+    readonly #cards: Map<string, CardBid> = new Map();
     #queue: Promise<void> = Promise.resolve();
     #lastFailure: number = 0;
 
+    /** The same card for the same item */
     add(marketHash: string, isMissing: boolean): CardBid {
+        const existing = this.#cards.get(marketHash);
+        if (existing) {
+            if (isMissing && !this.missing.includes(existing)) {
+                this.missing.push(existing);
+            }
+            return existing;
+        }
         const card = new CardBid(marketHash);
+        this.#cards.set(marketHash, card);
         MarketBids.getSaved(CommunityAppid, marketHash)
             .then(bid => card.bid ??= bid)
             .catch(e => console.error(e));
@@ -43,6 +53,24 @@ export default class CardBids {
             this.#queue = this.#queue.then(() => this.#request(card, queuedAt));
         }
         return this.#queue;
+    }
+
+    /** Loads what isn't there, or was saved more than an hour ago. The page can be open for longer than that. */
+    async loadFresh(cards: CardBid[]): Promise<void> {
+        await Promise.all(cards.map(async card => {
+            if (!card.loading) {
+                card.bid = await MarketBids.getSaved(CommunityAppid, card.marketHash);
+            }
+        }));
+        for (const card of cards) {
+            this.load(card);
+        }
+        await this.idle();
+    }
+
+    /** Resolves when everything asked for so far is loaded, or failed */
+    async idle(): Promise<void> {
+        await this.#queue;
     }
 
     async loadMissing(): Promise<void> {

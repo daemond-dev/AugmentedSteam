@@ -18,6 +18,7 @@ export default class CacheApi implements MessageHandlerInterface{
             "sold_counts",
             "missing_items",
             "market_status",
+            "game_markets",
             // @ts-expect-error
             "market_stats", // deprecated entry, remove after some time
             "market_stats2"

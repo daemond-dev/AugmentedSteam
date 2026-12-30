@@ -6,6 +6,7 @@
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
     import CardHighestBid from "@Content/Features/Community/GameCard/Components/CardHighestBid.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 
     interface Props {
@@ -13,6 +14,7 @@
         cardName: string,
         foil: boolean,
         assets: Promise<TMarketSearchAsset[]|null>,
+        status: Promise<GameMarketStatus>,
         bids: CardBids,
         isMissing: boolean,
         onprice: (price: Price) => void
@@ -23,6 +25,7 @@
         cardName,
         foil,
         assets,
+        status,
         bids,
         isMissing,
         onprice
@@ -32,6 +35,7 @@
 
     let price: Price|null = $state(null);
     let uriPath: string|null = $state(null);
+    let listed: number|undefined = $state();
     let card: CardBid|null = $state(null);
 
     onMount(() => {
@@ -50,6 +54,7 @@
                     ].includes(cardName)) {
                         marketHash = asset.strHash;
                         uriPath = encodeURIComponent(asset.strHash);
+                        listed = asset.cSellOrders;
                         const parsed = Price.parseFromString(asset.strMinSellSubtotal);
                         if (parsed) {
                             price = parsed
@@ -74,15 +79,20 @@
             <a href="https://steamcommunity.com/market/listings/753/{uriPath}">{L(__lowestPrice)}</a>
             {price?.toString() ?? "N/A"}
         {:else}
+            {#await status then market}{#if market !== "closed"}<!-- nothing to find otherwise -->
             <a href="https://steamcommunity.com/market/search?category_item_class=item_class_5&category_item_class=item_class_2&category_Game=app_{appid}&appid=753&q={cardName}&sort=4&dir=2"
                target="_blank">
             {L(__badge_searchInMarket)}
-        </a>
+        </a>{/if}{/await}
         {/if}
     {/await}
 </span>
 {#if card}
+    {@const forSale = card.bid?.forSale ?? listed}
     <CardHighestBid {bids} {card} />
+    {#if forSale !== undefined}
+        <span class="for-sale"><span>For sale:</span> {forSale.toLocaleString("en-US")}</span>
+    {/if}
 {/if}
 
 
@@ -92,6 +102,11 @@
         align-items: baseline;
         justify-content: space-between;
         font-size: 12px;
+    }
+
+    .for-sale > span {
+        padding: 0 2px;
+        margin-top: 2px;
     }
 
     a {
