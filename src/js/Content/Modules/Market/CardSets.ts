@@ -6,8 +6,8 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 const LockName = "as_card_sets";
 const Minute = 60 * 1000;
 const Day = 24 * 60 * Minute;
-const MinSize = 5;
-const MaxSize = 15;
+export const MinSize = 5;
+export const MaxSize = 15;
 
 /*
  * Steam sale events that have cards but no store page, trading forum or booster packs
@@ -81,10 +81,14 @@ export default class CardSets {
         return sizes;
     }
 
+    /** The list only has events that are over, newer ones are saved from the user's inventory */
+    static async isSaleEvent(appid: number): Promise<boolean> {
+        return SaleAppids.includes(appid) || ((await LocalStorage.get("sale_events"))?.includes(appid) ?? false);
+    }
+
     /** @param marketHash An item of that game, counted even if it isn't for sale */
     static async get(appid: number, marketHash: string): Promise<TCardSet|null> {
-        // The list only has events that are over, newer ones are saved from the user's inventory
-        if (SaleAppids.includes(appid) || (await LocalStorage.get("sale_events"))?.includes(appid)) {
+        if (await this.isSaleEvent(appid)) {
             return null;
         }
         return await this.getSaved(appid)

@@ -65,6 +65,10 @@ export interface LocalStorageSchema extends StorageSchema {
         isCertain: boolean,
         expiry: number|null
     }>,
+    craftable_games: {
+        steamId: string,
+        appids: number[]
+    },
     gem_price_retry: number,
     gem_values: Record<string, number>, // gems an item can be turned into
     gem_type_values: Record<string, { // by game, item type and border, "782250/16/1"

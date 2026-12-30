@@ -7,6 +7,7 @@ import SteamFacade from "@Content/Facades/SteamFacade";
 import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import CardSets from "@Content/Modules/Market/CardSets";
+import CraftableGames from "@Content/Modules/Market/CraftableGames";
 import {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import {hasKnownFees} from "@Content/Modules/Market/profit";
 import {MountTargetError} from "@Core/Errors/Errors";
@@ -34,6 +35,12 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
             }
         }
         await CardSets.saveFromBadges(sizes).catch(e => console.error(e));
+
+        // Badge pages don't say which packs can be crafted
+        if (this.context.user.isSignedIn) {
+            await CraftableGames.save(this.context.user.steamId, packs.map(({appid}) => appid))
+                .catch(e => console.error(e));
+        }
 
         if (packs.length === 0) {
             this.message("No booster packs to list");

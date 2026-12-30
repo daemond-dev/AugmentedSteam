@@ -5,6 +5,8 @@ import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
 import CardLowestPrice from "@Content/Features/Community/GameCard/Components/CardLowestPrice.svelte";
 import BadgeCompletion from "@Content/Features/Community/GameCard/Components/BadgeCompletion.svelte";
 import BoosterPackBid from "@Content/Features/Community/GameCard/Components/BoosterPackBid.svelte";
+import BoosterPackCraft from "@Content/Features/Community/GameCard/Components/BoosterPackCraft.svelte";
+import BoosterPackCraftNote from "@Content/Features/Community/GameCard/Components/BoosterPackCraftNote.svelte";
 import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
 import MissingCardBids from "@Content/Features/Community/GameCard/Components/MissingCardBids.svelte";
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
@@ -12,9 +14,18 @@ import {mount} from "svelte";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
 import MarketSearch, {type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
-import CardSets from "@Content/Modules/Market/CardSets";
+import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
+import CraftableGames from "@Content/Modules/Market/CraftableGames";
+import GemCosts, {GemsPerSet} from "@Content/Modules/Market/GemCosts";
+import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Settings from "@Core/Storage/Settings.svelte";
+
+export interface PackCraft {
+    gems: number,
+    isListed: boolean, // false when Steam didn't offer it to the user the last time
+    sack: Promise<TMarketBid|null>
+}
 
 const MaxAge = 60 * 60 * 1000;
 
@@ -42,6 +53,11 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             return hash ? bids.add(hash, false) : null;
         });
 
+        const craft = this.getCraft(setSize, assets).catch(e => {
+            console.error(e);
+            return null;
+        });
+
         let badgeCompletion: BadgeCompletion|null = null;
         if (CommunityUtils.userIsOwner(this.context.user)) {
             const target = document.querySelector(".badge_content.gamecard_details");
@@ -65,10 +81,14 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             const nativeButton = target.querySelector(":scope > a:last-of-type");
             const anchor = nativeButton?.nextSibling ?? undefined;
             mount(BoosterPackPrice, {target, anchor, props: {assets}});
+            mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
             if (index === 0) {
                 mount(MissingCardBids, {target, anchor, props: {bids}});
             }
             mount(BoosterPackBid, {target, props: {bids, pack}}); // on its own line, both show the same bid
+            if (index === 0) {
+                mount(BoosterPackCraftNote, {target, props: {craft}});
+            }
         }
 
         const costMap = new Map<string, Price|null>();
@@ -103,6 +123,30 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     }
                 }
             });
+        }
+    }
+
+    /** Null when the game has no booster packs */
+    private async getCraft(setSize: number, assets: Promise<unknown>): Promise<PackCraft|null> {
+        const {user, appid} = this.context;
+        if (!user.isSignedIn || setSize < MinSize || setSize > MaxSize || await CardSets.isSaleEvent(appid)) {
+            return null;
+        }
+        return {
+            gems: Math.round(GemsPerSet / setSize),
+            isListed: await CraftableGames.includes(user.steamId, appid) !== false,
+            sack: this.fetchSack(assets)
+        };
+    }
+
+    /** Saved for an hour and the same for all games. The button shows gems until it's there. */
+    private async fetchSack(assets: Promise<unknown>): Promise<TMarketBid|null> {
+        await assets; // the card prices come first
+        try {
+            return await GemCosts.getSack();
+        } catch (e) {
+            console.error(e);
+            return null;
         }
     }
 
