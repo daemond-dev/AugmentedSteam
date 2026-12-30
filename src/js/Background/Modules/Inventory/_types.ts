@@ -78,6 +78,8 @@ export interface InventoryItem {
 
 export const enum ItemType {
     TradingCard = "item_class_2",
+    ProfileBackground = "item_class_3",
+    Emoticon = "item_class_4",
     BoosterPack = "item_class_5",
     Consumable = "item_class_6",
     Gems = "item_class_7"

@@ -94,6 +94,22 @@ export interface LocalStorageSchema extends StorageSchema {
     missing_items: Record<string, number>, // expiry of market items Steam doesn't know
     sold_counts: Record<string, CacheEntry<number> & {recent?: {count: number, median: number|null, currency: string}}>, // in 24 hours, and in 30 days with the median price in hundredths
     set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game
+    card_values: Record<number, { // by game, what its normal cards sell for
+        average: number, // after fees, this and the ones below are in hundredths
+        low: number,
+        high: number,
+        listed: number, // how many different cards are for sale
+        currency: string,
+        expiry: number
+    }>,
+    gem_items: Record<number, { // by game, its cheapest background or emoticon
+        hash: string|null, // null when none are cheap enough
+        price: number, // in hundredths
+        forSale: number|null,
+        currency: string,
+        expiry: number
+    }>,
+    item_gems: Record<string, number>, // by market hash, gems a background or emoticon turns into, 0 when it can't be
     inventory: InventorySummary,
     badge_levels: {
         steamId: string,
