@@ -2,6 +2,7 @@ import Context from "../../../Modules/Context/Context";
 import {bootstrap, EBootstrapMode, features} from "@Content/bootstrap";
 import FMyTradeOffersLink from "@Content/Features/Community/TradeOffer/FMyTradeOffersLink";
 import FCountTradeItems from "@Content/Features/Community/TradeOffer/FCountTradeItems";
+import FTradeInventory from "@Content/Features/Community/TradeOffer/FTradeInventory";
 
 export default class CTradeOffer extends Context {}
 
@@ -18,7 +19,7 @@ export async function run(): Promise<void> {
     await features(context, [
         ...(isErrorPage
             ? [FMyTradeOffersLink]
-            : [FCountTradeItems])
+            : [FCountTradeItems, FTradeInventory])
         ]
     );
 }
