@@ -22,7 +22,6 @@ import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
 import CraftableGames from "@Content/Modules/Market/CraftableGames";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
-import {formatCardsPrice} from "@Content/Modules/Market/packPrice";
 import {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
 import GemCosts, {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -73,9 +72,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             return "unknown";
         });
         const orders = CommunityUtils.userIsOwner(this.context.user) ? new GameOrders(this.context.user.steamId, this.context.appid) : null;
-        if (orders) {
-            this.#loadOrders(orders, status);
-        }
+        const ordersLoaded = orders ? this.#loadOrders(orders, status) : Promise.resolve();
         const tasks = document.querySelector(".badge_detail_tasks");
         if (tasks) {
             mount(MarketNote, {target: tasks, anchor: tasks.firstChild ?? undefined, props: {status}});
@@ -112,7 +109,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
             const nativeButton = target.querySelector(":scope > a:last-of-type");
             const anchor = nativeButton?.nextSibling ?? undefined;
-            this.#addRemaining(target, anchor, assets, bids, status);
+            this.#addRemaining(target, anchor, assets, bids, orders, ordersLoaded, status);
             mount(BoosterPackPrice, {target, anchor, props: {assets}});
             mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
             if (index === 0) {
@@ -180,12 +177,14 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
     }
 
-    /** A total on Steam's "Buy remaining cards on the Market", and a button to bid on them. That link has their exact names. */
+    /** Steam's "Buy remaining cards on the Market" and the buttons to bid on them. That link has their exact names. */
     #addRemaining(
         target: Element,
         anchor: Node|undefined,
-        assetsPromise: Promise<TMarketSearchAsset[]|null>,
+        assets: Promise<TMarketSearchAsset[]|null>,
         bids: CardBids,
+        orders: GameOrders|null,
+        ordersLoaded: Promise<void>,
         status: Promise<GameMarketStatus>
     ): void {
         const link = target.querySelector<HTMLAnchorElement>(':scope > a[href*="/market/multibuy"]');
@@ -195,22 +194,9 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const {searchParams} = new URL(link.href);
         const quantities = searchParams.getAll("qty[]");
         const hashes = searchParams.getAll("items[]").filter((_, i) => Number(quantities[i] ?? 1) > 0);
-        if (hashes.length === 0) {
-            return;
+        if (hashes.length > 0) {
+            mount(BidRemaining, {target, anchor, props: {link, hashes, assets, bids, orders, ordersLoaded, status}});
         }
-
-        const cards = hashes.map(hash => bids.add(hash, false));
-        mount(BidRemaining, {target, anchor, props: {url: link.href, cards, bids, status}});
-
-        assetsPromise.then(assets => {
-            const prices = new Map(assets?.map(({strHash, strMinSellSubtotal}) => [strHash, Price.parseFromString(strMinSellSubtotal)?.value ?? 0]));
-            const found = hashes.map(hash => prices.get(hash) ?? 0).filter(price => price > 0);
-            if (found.length > 0) {
-                // The plus is for cards nobody sells right now
-                const total = formatCardsPrice(found.reduce((sum, price) => sum + price, 0), found.length, undefined, found.length < hashes.length);
-                (link.querySelector("span") ?? link).append(` (${total})`);
-            }
-        }).catch(e => console.error(e));
     }
 
     /** Only sends a request when nothing of the game is for sale and it isn't known why */

@@ -52,6 +52,10 @@ export default class GameOrders {
         return this.#orders.find(({marketHash}) => marketHash.endsWith(PackSuffix)) ?? null;
     }
 
+    has(marketHash: string): boolean {
+        return this.#orders.some(order => order.marketHash === marketHash);
+    }
+
     /** By name when the card isn't for sale, only listings give the exact market hash */
     getCard(marketHash: string|null, name: string, isFoil: boolean): TBuyOrder|null {
         return this.#orders.find(order => {
