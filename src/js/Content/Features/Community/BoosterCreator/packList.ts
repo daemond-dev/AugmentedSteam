@@ -1,5 +1,6 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
-import type {CardValue} from "@Content/Modules/Market/CardValues";
+import getCardAverage, {type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -28,7 +29,9 @@ export interface PackRow extends Pack {
     flipProfit: number|null, // bought at the highest bid and put up for sale
     openCost: number|null, // the cheaper one of crafting and buying
     isBought: boolean, // that's buying
-    cards: CardValue|null,
+    hasCards: boolean, // loaded, there can still be none for sale
+    cards: CardAverage|null,
+    cardsToCheck: string[], // their sales can make the difference between a profit and a loss
     openReceived: number|null, // from three average cards
     openProfit: number|null,
     isListed: boolean,
@@ -56,7 +59,7 @@ export interface PackData {
     bids: Record<string, TMarketBid>,
     sold: Record<string, number>,
     recent: Record<string, RecentSales>,
-    cards: Map<number, CardValue>,
+    cards: Map<number, PricedCard[]>,
     notFound: ReadonlySet<string>, // market hashes
     isOpen: Record<string, boolean>, // false when it can no longer be bought or sold
     sack: TMarketBid|null
@@ -96,7 +99,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
     const row: PackRow = {
         ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listProfit: null, bid: null, listReceived: null,
-        flipProfit: null, openCost: null, isBought: false, cards: null, openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
+        flipProfit: null, openCost: null, isBought: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
         forSale: bid?.forSale ?? price?.forSale ?? null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
@@ -140,10 +143,13 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
 
     row.isBought = listing > 0 && listing < row.cost;
     row.openCost = row.isBought ? listing : row.cost;
-    row.cards = cards.get(pack.appid) ?? null;
-    if (row.cards && row.cards.listed > 0) {
+    row.cards = getCardAverage(cards.get(pack.appid) ?? [], recent);
+    if (row.cards) {
         row.openReceived = Math.round(row.cards.average * CardsPerBooster);
         row.openProfit = row.openReceived - row.openCost;
+        if (Math.round(row.cards.highest * CardsPerBooster) > row.openCost) {
+            row.cardsToCheck = row.cards.unchecked;
+        }
     }
 
     if (isUnlisted && notFound.has(hash)) {
@@ -168,9 +174,9 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
 }
 
 /** Sales are only worth a request when the pack could make a profit, or when its price isn't known without them */
-export function needsSales({status, soldRecently, profit, listProfit, isListed}: PackRow): boolean {
+export function needsSales({status, soldRecently, profit, listProfit, flipProfit, isListed}: PackRow, isFlipping: boolean): boolean {
     return soldRecently === null && (status === "checked" || status === "no-bids")
-        && ((profit ?? 0) > 0 || (listProfit ?? 0) > 0 || !isListed);
+        && ((profit ?? 0) > 0 || (listProfit ?? 0) > 0 || (isFlipping && (flipProfit ?? 0) > 0) || !isListed);
 }
 
 /** Best profit first, then the ones that could still make one */

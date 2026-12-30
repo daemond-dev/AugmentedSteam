@@ -92,13 +92,10 @@ export interface LocalStorageSchema extends StorageSchema {
     game_markets: Record<string, CacheEntry<boolean>>, // by app id, false when its cards can no longer be bought or sold, whatever the expiry
     market_status: Record<string, CacheEntry<boolean>>, // false when it can no longer be bought or sold, whatever the expiry
     missing_items: Record<string, number>, // expiry of market items Steam doesn't know
-    sold_counts: Record<string, CacheEntry<number> & {recent?: {count: number, median: number|null, currency: string}}>, // in 24 hours, and in 30 days with the median price in hundredths
+    sold_counts: Record<string, CacheEntry<number> & {recent?: {count: number, median: number|null, usual?: number|null, currency: string}}>, // in 24 hours, and in 30 days with the median price in hundredths
     set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game
-    card_values: Record<number, { // by game, what its normal cards sell for
-        average: number, // after fees, this and the ones below are in hundredths
-        low: number,
-        high: number,
-        listed: number, // how many different cards are for sale
+    card_values: Record<number, { // by game, its normal cards that are for sale
+        cards?: Array<{hash: string, price: number}>, // lowest listings in hundredths, missing in entries of an older version
         currency: string,
         expiry: number
     }>,

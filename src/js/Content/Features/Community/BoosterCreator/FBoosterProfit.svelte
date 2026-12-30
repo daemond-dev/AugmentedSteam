@@ -1,7 +1,7 @@
 <script lang="ts">
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
-    import CardValues, {type CardValue} from "@Content/Modules/Market/CardValues";
+    import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
@@ -10,6 +10,7 @@
     import {formatPerCard} from "@Content/Modules/Market/packPrice";
     import {formatProfit} from "@Content/Modules/Market/profit";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
+    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
     import getPackRows, {getMarketUrl, getPackHash, getSetSize, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
@@ -18,6 +19,7 @@
     const PageSize = 100;
     const RequestDelay = 2000; // there can be many, Steam blocks more than about 50 a minute
     const SalesDelay = 3500; // Steam is said to allow fewer of these, about 20 a minute
+    const MaxFailures = 3; // in a row, when loading sales
     const MaxMisses = 5; // in a row, by then something else could be wrong
 
     type View = "craft"|"flip"|"open"|"gems";
@@ -61,7 +63,7 @@
     const OpenColumns: Column[] = [
         {key: "name", label: "Game"},
         {key: "openCost", label: "Pack cost", title: "The cheaper one of crafting it and buying it"},
-        {key: "openReceived", label: "3 average cards", title: "What you receive for them at their lowest listings"},
+        {key: "openReceived", label: "3 average cards", title: "What you receive for them after fees"},
         {key: "openProfit", label: "Profit"}
     ];
 
@@ -79,10 +81,11 @@
     let bids: Record<string, TMarketBid> = $state.raw({});
     let sold: Record<string, number> = $state.raw({});
     let recent: Record<string, RecentSales> = $state.raw({});
-    let cards: Map<number, CardValue> = $state.raw(new Map());
+    let cards: Map<number, PricedCard[]> = $state.raw(new Map());
     let notFound: ReadonlySet<string> = $state.raw(new Set());
     let isOpen: Record<string, boolean> = $state.raw({});
     let sack: TMarketBid|null = $state.raw(null);
+    let unreadable: ReadonlySet<string> = $state.raw(new Set()); // market hashes whose sales failed to load, tried again after a reload
 
     let view: View = $state("craft");
     let wasGemsOpened: boolean = $state(false); // loading goes on when another one is picked
@@ -103,17 +106,19 @@
 
     const unpriced = $derived(packs.filter(({appid}) => !prices.has(appid)));
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
-    const withoutSales = $derived(rows.filter(needsSales));
+    const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !unreadable.has(row.hash)));
     const cardBatches = $derived(CardValues.getBatches(rows
-        .filter(row => !row.cards && row.status !== "closed")
+        .filter(row => !row.hasCards && row.status !== "closed")
         .map(row => ({appid: row.appid, setSize: getSetSize(row)}))));
 
+    const cardsToCheck = $derived(sortRows(rows, "openProfit", true).flatMap(row => row.cardsToCheck).filter(hash => !unreadable.has(hash)));
+
     const step = $derived.by(() => unpriced.length > 0 || !sack ? "prices"
-        : view === "open" ? (cardBatches.length > 0 ? "cards" : null)
+        : view === "open" ? (cardBatches.length > 0 ? "cards" : cardsToCheck.length > 0 ? "card sales" : null)
         : unchecked.length > 0 ? "bids" : withoutSales.length > 0 ? "sales" : null);
     const requests = $derived(step === "prices"
         ? Math.ceil(unpriced.length / PacksPerSearch) + (sack ? 0 : 1)
-        : step === "cards" ? cardBatches.length : step === "bids" ? unchecked.length : withoutSales.length);
+        : step === "cards" ? cardBatches.length : step === "card sales" ? cardsToCheck.length : step === "bids" ? unchecked.length : withoutSales.length);
 
     function isProfitable({profit, listProfit, flipProfit, openProfit}: PackRow): boolean {
         return (view === "flip" ? [flipProfit] : view === "open" ? [openProfit] : [profit, listProfit]).some(amount => (amount ?? 0) > 0);
@@ -225,15 +230,34 @@
         }
     }
 
-    /** Only for packs that could make a profit, it's another request for each */
-    async function loadSales(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const missing = withoutSales;
-        for (const [i, {hash}] of missing.entries()) {
+    /** An item that fails is left out, or it would stop the others every time. Several in a row mean that something else is wrong. */
+    async function loadHistories(hashes: string[], label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
+        let failed: string[] = [];
+        for (const [i, hash] of hashes.entries()) {
             signal.throwIfAborted();
-            report(`Loading sales, request ${i + 1} of ${missing.length}`);
-            await SoldCounts.loadRecent(CommunityAppid, hash, {delay: SalesDelay, signal});
+            report(`Loading ${label}, request ${i + 1} of ${hashes.length}`);
+            try {
+                await SoldCounts.loadRecent(CommunityAppid, hash, {delay: SalesDelay, signal});
+            } catch (e) {
+                if (signal.aborted || e instanceof RateLimitError || failed.length + 1 === MaxFailures || hashes.length === 1) {
+                    throw e;
+                }
+                console.error(e);
+                failed.push(hash);
+                continue;
+            }
+            unreadable = new Set([...unreadable, ...failed]);
+            failed = [];
             [sold, recent] = await Promise.all([SoldCounts.getAllSaved(CommunityAppid), SoldCounts.getAllRecent(CommunityAppid)]);
         }
+        if (failed.length > 0) {
+            throw new Error("Failed to load the last sales");
+        }
+    }
+
+    /** Only for packs that could make a profit, it's another request for each */
+    async function loadSales(signal: AbortSignal, report: (text: string) => void): Promise<void> {
+        await loadHistories(withoutSales.map(({hash}) => hash), "sales", signal, report);
     }
 
     /** As many games share a request as their cards fit in one */
@@ -247,8 +271,13 @@
         }
     }
 
+    /** Only for cards with a high price, their listing says little when nobody buys them */
+    async function loadCardSales(signal: AbortSignal, report: (text: string) => void): Promise<void> {
+        await loadHistories(cardsToCheck, "card sales", signal, report);
+    }
+
     async function load(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        await (step === "prices" ? loadPrices : step === "bids" ? loadBids : step === "cards" ? loadCards : loadSales)(signal, report);
+        await (step === "prices" ? loadPrices : step === "bids" ? loadBids : step === "cards" ? loadCards : step === "card sales" ? loadCardSales : loadSales)(signal, report);
     }
 
     async function onloaded(): Promise<void> {
@@ -348,6 +377,8 @@
             Bids are only loaded for packs that could also make a profit when crafted.
         {:else if view === "open"}
             The profit is from selling three average cards of the game at their lowest listings, after fees.
+            A card listed far above the rest of its set counts at the set's middle price until its sales are loaded.
+            Then it counts at what people usually paid in the last 90 days.
             You can get cards that are worth less. Foil cards aren't counted.
             The pack cost is the lower of its gems and its lowest listing.
         {:else}
@@ -358,7 +389,7 @@
         Prices are saved for an hour.
     </p>
 
-    <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
+    <LoadBar {step} {requests} delay={step === "sales" || step === "card sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
              note={view !== "open" && step === "prices" && unchecked.length > 0 ? "Bids can be loaded once all prices are." : ""} />
 
     <div class="bar">
@@ -418,10 +449,16 @@
                             </td>
                             <td class="number" data-label="3 average cards">
                                 {@render packPrice(row.openReceived)}
-                                {#if row.cards && row.cards.listed > 0}
+                                {#if row.cards}
                                     <div class="note">Listed from {formatAmount(row.cards.low)} to {formatAmount(row.cards.high)}</div>
                                     {#if row.cards.listed < getSetSize(row)}
                                         <div class="note">{row.cards.listed} of {getSetSize(row)} cards for sale</div>
+                                    {/if}
+                                    {#if row.cards.unchecked.length > 0}
+                                        <div class="note">{row.cards.unchecked.length} {row.cards.unchecked.length === 1 ? "price" : "prices"} not checked</div>
+                                    {/if}
+                                    {#if row.cards.lowered > 0}
+                                        <div class="note">{row.cards.lowered} overpriced, counted for less</div>
                                     {/if}
                                 {/if}
                             </td>
@@ -430,7 +467,9 @@
                                     {formatProfit(row.openProfit, currency)}
                                 {:else if row.status === "closed"}
                                     <span class="note">Can't be sold</span>
-                                {:else if row.cards}
+                                {:else if row.cost === null}
+                                    <span class="note">Gem price not loaded</span>
+                                {:else if row.hasCards}
                                     <span class="note">No cards for sale</span>
                                 {:else}
                                     <span class="note">Cards not loaded</span>
