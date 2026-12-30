@@ -55,6 +55,16 @@ export default {
             ],
             run_at: "document_start",
             world: "MAIN"
+        },
+        {
+            matches: [
+                "*://steamcommunity.com/tradeoffer/*"
+            ],
+            js: [
+                "scriptlets/Community/TradeOffer/tradeInventory.js"
+            ],
+            run_at: "document_start",
+            world: "MAIN"
         }
     ]
 };
