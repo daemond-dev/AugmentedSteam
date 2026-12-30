@@ -1,6 +1,7 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+import type {RecentSales} from "@Content/Modules/Market/SoldCounts";
 import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/profit";
 
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
@@ -18,9 +19,13 @@ export interface PackRow extends Pack {
     cost: number|null, // this and the ones below are in hundredths
     received: number|null, // from the highest bid
     profit: number|null,
+    listPrice: number|null, // what buyers would pay if it was put up for sale
+    listProfit: number|null,
+    isListed: boolean,
     forSale: number|null, // copies, this and the ones below are null when they aren't loaded
     wanted: number|null,
     sold: number|null, // in 24 hours
+    soldRecently: number|null, // in 30 days
     needsStatus: boolean, // nobody sells it, that can mean Steam doesn't allow it anymore
     potential: number, // profit if the highest bid was as high as the lowest listing, it can't be higher
     status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"|"closed"
@@ -40,6 +45,7 @@ export interface PackData {
     prices: Map<number, PackPrice>,
     bids: Record<string, TMarketBid>,
     sold: Record<string, number>,
+    recent: Record<string, RecentSales>,
     notFound: ReadonlySet<string>, // market hashes
     isOpen: Record<string, boolean>, // false when it can no longer be bought or sold
     sack: TMarketBid|null
@@ -72,21 +78,23 @@ export function getMarketUrl(appid: number, hash: string, isMissing: boolean): s
         : `https://steamcommunity.com/market/listings/753/${encodeURIComponent(hash)}`;
 }
 
-function getRow(pack: Pack, {prices, bids, sold, notFound, isOpen, sack}: PackData): PackRow {
+function getRow(pack: Pack, {prices, bids, sold, recent, notFound, isOpen, sack}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const hash = price?.hash ?? getPackHash(pack);
     const savedBid = bids[hash];
     const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
     const row: PackRow = {
-        ...pack, hash, cost: null, received: null, profit: null, potential: 0, status: "unknown",
+        ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listProfit: null, isListed: false, potential: 0, status: "unknown",
         forSale: bid?.forSale ?? price?.forSale ?? null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
+        soldRecently: recent[hash]?.count ?? null,
         needsStatus: false
     };
 
     // The bid is newer, the last one could have been sold since the prices were loaded
     const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
+    row.isListed = isListed;
     const isUnlisted = !isListed && (bid !== undefined || price?.value === null);
     if (!isListed && isOpen[hash] === false) {
         row.wanted = null; // Steam keeps the old bids
@@ -101,6 +109,14 @@ function getRow(pack: Pack, {prices, bids, sold, notFound, isOpen, sack}: PackDa
         return row;
     }
     row.cost = getGemsCost(pack.gems, sack.lowestListing);
+
+    // A cheaper copy sells first, and a high listing says little when people usually pay less
+    const listing = !isListed ? 0 : bid ? bid.lowestListing : Math.round((price?.value ?? 0) * 100);
+    const listPrices = [listing, recent[hash]?.median ?? 0].filter(amount => amount > 0);
+    if (listPrices.length > 0 && !isUnsure) {
+        row.listPrice = Math.min(...listPrices);
+        row.listProfit = getReceived(row.listPrice) - row.cost;
+    }
 
     if (isUnlisted && notFound.has(hash)) {
         row.status = "not-found";
@@ -123,6 +139,12 @@ function getRow(pack: Pack, {prices, bids, sold, notFound, isOpen, sack}: PackDa
     return row;
 }
 
+/** Sales are only worth a request when the pack could make a profit, or when its price isn't known without them */
+export function needsSales({status, soldRecently, profit, listProfit, isListed}: PackRow): boolean {
+    return soldRecently === null && (status === "checked" || status === "no-bids")
+        && ((profit ?? 0) > 0 || (listProfit ?? 0) > 0 || !isListed);
+}
+
 /** Best profit first, then the ones that could still make one */
 export default function getPackRows(packs: Pack[], data: PackData): PackRow[] {
     return packs
@@ -133,7 +155,7 @@ export default function getPackRows(packs: Pack[], data: PackData): PackRow[] {
             || a.name.localeCompare(b.name));
 }
 
-export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"received"|"profit";
+export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"received"|"profit"|"listProfit";
 
 /** What isn't known goes last in both directions, equal ones keep their order */
 export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {
@@ -142,6 +164,9 @@ export function sortRows(rows: PackRow[], column: SortColumn, isDescending: bool
         const [x, y] = [a[column], b[column]];
         if (x === null || y === null) {
             return Number(x === null) - Number(y === null);
+        }
+        if (column === "sold" && x === y) {
+            return direction * ((a.soldRecently ?? 0) - (b.soldRecently ?? 0)); // most packs don't sell every day
         }
         return direction * (typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y));
     });

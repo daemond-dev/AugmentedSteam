@@ -55,6 +55,6 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         if (!area?.parentElement) {
             throw new MountTargetError();
         }
-        mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {packs, country: this.context.user.storeCountry}});
+        mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {packs}});
     }
 }

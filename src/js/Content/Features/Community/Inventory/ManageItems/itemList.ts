@@ -8,7 +8,7 @@ export type SortBy = "game"|"type"|"copies";
 
 export interface ItemFilter {
     search: string,
-    type: string, // empty for all types
+    types: string[], // empty for all types
     foilOnly: boolean,
     tradableOnly: boolean,
     marketableOnly: boolean,
@@ -49,7 +49,7 @@ export function filterItems(items: InventoryItem[], filter: ItemFilter, worthMor
     const search = filter.search.trim().toLowerCase();
     const result: ListedItem[] = [];
     for (const item of items) {
-        if ((filter.type && item.type !== filter.type)
+        if ((filter.types.length > 0 && !filter.types.includes(item.type))
             || (filter.foilOnly && !item.isFoil)
             || (filter.moreAsGemsOnly && !worthMoreAsGems?.has(item.hash))
             || (search && !item.name.toLowerCase().includes(search) && !item.game.toLowerCase().includes(search))

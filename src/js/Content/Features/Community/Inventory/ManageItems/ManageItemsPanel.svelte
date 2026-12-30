@@ -20,6 +20,7 @@
     import GroupHeader from "@Content/Features/Community/Inventory/ManageItems/GroupHeader.svelte";
     import ValueTab from "@Content/Features/Community/Inventory/ManageItems/ValueTab.svelte";
     import ItemTile from "@Content/Features/Community/Inventory/ManageItems/ItemTile.svelte";
+    import TypeFilter from "@Content/Features/Community/Inventory/ManageItems/TypeFilter.svelte";
     import {
         countForTotal, filterItems, findDuplicates, getOwnedCards, groupItems, limitGroups, type ItemFilter, type SortBy
     } from "@Content/Features/Community/Inventory/ManageItems/itemList";
@@ -58,7 +59,7 @@
     let sortBy: SortBy = $state("game");
     let filter: ItemFilter = $state({
         search: "",
-        type: "",
+        types: [],
         foilOnly: false,
         tradableOnly: false,
         marketableOnly: false,
@@ -95,7 +96,7 @@
 
     $effect(() => {
         // Start from the top whenever something else is listed
-        void [tab, sortBy, filter.search, filter.type, filter.foilOnly, filter.tradableOnly, filter.marketableOnly, filter.moreAsGemsOnly];
+        void [tab, sortBy, filter.search, filter.types, filter.foilOnly, filter.tradableOnly, filter.marketableOnly, filter.moreAsGemsOnly];
         limit = PageSize;
     });
 
@@ -197,7 +198,8 @@
             const {target} = e;
             isEscapeUsed = e.key === "Escape"
                 && ((target instanceof HTMLInputElement && target.type === "search" && target.value !== "")
-                    || target instanceof HTMLSelectElement);
+                    || target instanceof HTMLSelectElement
+                    || e.defaultPrevented); // the list of types was open
             e.stopPropagation();
         });
         panel.addEventListener("keyup", e => {
@@ -284,14 +286,7 @@
                             <option value="copies">Copies</option>
                         </select>
                     </label>
-                    <label>Type
-                        <select bind:value={filter.type}>
-                            <option value="">All types</option>
-                            {#each types as [type, name] (type)}
-                                <option value={type}>{name}</option>
-                            {/each}
-                        </select>
-                    </label>
+                    <TypeFilter {types} bind:selected={filter.types} />
                     <label><input type="checkbox" bind:checked={filter.foilOnly}> Foil only</label>
                     <label><input type="checkbox" bind:checked={filter.tradableOnly}> Tradable only</label>
                     <label><input type="checkbox" bind:checked={filter.marketableOnly}> Marketable only</label>
