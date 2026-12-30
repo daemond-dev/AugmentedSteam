@@ -1,6 +1,6 @@
 <script lang="ts">
-    import Price from "@Content/Modules/Currency/Price";
     import {BidHashes, formatStep, getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
+    import {formatCardsPrice} from "@Content/Modules/Market/packPrice";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
@@ -16,11 +16,11 @@
 
     let loading: BidType|null = $state(null);
     const loaded = $derived(cards.filter(card => card.bid).length);
-    function getTotal(type: BidType): Price|null {
+    function getTotal(type: BidType): string|null {
         const amounts = cards.map(({bid}) => bid);
         const currency = amounts[0]?.currency;
         return amounts.every(bid => bid !== null && bid.currency === currency)
-            ? new Price(amounts.reduce((sum, bid) => sum + getBidPrice(bid!, type), 0) / 100, currency)
+            ? formatCardsPrice(amounts.reduce((sum, bid) => sum + getBidPrice(bid!, type), 0) / 100, cards.length, currency)
             : null;
     }
     const error = $derived(cards.find(card => card.error && !card.bid)?.error);
@@ -52,7 +52,7 @@
                     {#if loading === type && loaded < cards.length}
                         Loading bids, {loaded + 1} of {cards.length}
                     {:else}
-                        Bid lowest {type === "above" ? `${formatStep()} ` : ""}for remaining cards{total ? ` (${total.toString()})` : ""}
+                        Bid lowest {type === "above" ? `${formatStep()} ` : ""}for remaining cards{total ? ` (${total})` : ""}
                     {/if}
                 </span>
             </button>

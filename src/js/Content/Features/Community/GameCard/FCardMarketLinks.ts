@@ -22,6 +22,7 @@ import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
 import CraftableGames from "@Content/Modules/Market/CraftableGames";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
+import {formatCardsPrice} from "@Content/Modules/Market/packPrice";
 import {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
 import GemCosts, {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -206,8 +207,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             const found = hashes.map(hash => prices.get(hash) ?? 0).filter(price => price > 0);
             if (found.length > 0) {
                 // The plus is for cards nobody sells right now
-                const total = new Price(found.reduce((sum, price) => sum + price, 0)).toString();
-                (link.querySelector("span") ?? link).append(` (${total}${found.length < hashes.length ? "+" : ""})`);
+                const total = formatCardsPrice(found.reduce((sum, price) => sum + price, 0), found.length, undefined, found.length < hashes.length);
+                (link.querySelector("span") ?? link).append(` (${total})`);
             }
         }).catch(e => console.error(e));
     }
