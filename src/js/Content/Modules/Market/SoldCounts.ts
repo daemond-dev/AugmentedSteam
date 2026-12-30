@@ -1,3 +1,4 @@
+import Currencies from "@Core/Currencies";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import RequestData from "@Content/Modules/Data/RequestData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
@@ -5,6 +6,27 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_sold_counts";
 const MaxAge = 60 * 60 * 1000;
+
+const Hour = 60 * 60 * 1000;
+const Day = 24 * Hour;
+const RecentDays = 30;
+
+/** Sales of the last 30 days */
+export interface RecentSales {
+    count: number,
+    median: number|null, // in hundredths, null without sales, or when the currency isn't sure
+}
+
+interface SavedRecentSales extends RecentSales {
+    currency: string
+}
+
+interface PriceHistory {
+    success?: boolean,
+    price_prefix?: string,
+    price_suffix?: string,
+    prices?: Array<[time: string, median: number, count: string]> // by the hour in the last month, by the day before that
+}
 
 /** How many of a market item were sold in the last 24 hours. One request per item, saved for an hour. */
 export default class SoldCounts {
@@ -29,8 +51,21 @@ export default class SoldCounts {
         return result;
     }
 
+    /** Only for items whose history was loaded */
+    static async getAllRecent(appid: number): Promise<Record<string, RecentSales>> {
+        const now = Date.now();
+        const currency = CurrencyManager.storeCurrency;
+        const result: Record<string, RecentSales> = {};
+        for (const [key, {recent, expiry}] of Object.entries(await LocalStorage.get("sold_counts") ?? {})) {
+            if (recent && recent.currency === currency && key.startsWith(`${appid}/`) && expiry > now) {
+                result[key.slice(`${appid}/`.length)] = {count: recent.count, median: recent.median};
+            }
+        }
+        return result;
+    }
+
     /** A market page that's been open for a while can have an older count than what's saved */
-    static async save(appid: number, marketHash: string, count: number, loadedAt: number = Date.now()): Promise<void> {
+    static async save(appid: number, marketHash: string, count: number, loadedAt: number = Date.now(), recent?: SavedRecentSales): Promise<void> {
         const now = Date.now();
         const key = this.getKey(appid, marketHash);
         const expiry = loadedAt + MaxAge;
@@ -42,7 +77,8 @@ export default class SoldCounts {
                 Object.entries(await LocalStorage.get("sold_counts") ?? {}).filter(([, {expiry}]) => expiry > now)
             );
             if ((counts[key]?.expiry ?? 0) < expiry) {
-                counts[key] = {data: count, expiry};
+                const known = recent ?? counts[key]?.recent; // only comes with the history
+                counts[key] = {data: count, expiry, ...known ? {recent: known} : {}};
                 await LocalStorage.set("sold_counts", counts);
             }
         });
@@ -82,5 +118,55 @@ export default class SoldCounts {
         const count = Number(String(volume ?? 0).replace(/\D/g, "")); // "1,234", left out when none were sold
         await this.save(appid, marketHash, count);
         return count;
+    }
+
+    /** The sales of the last 30 days as well, for the same one request. Steam only gives them to someone who is signed in. */
+    static async loadRecent(appid: number, marketHash: string, options: {delay?: number, signal?: AbortSignal} = {}): Promise<void> {
+        await SteamQueue.run(
+            async () => {
+                await this.requestHistory(appid, marketHash);
+                return {};
+            },
+            {
+                ...options,
+                getSaved: async () => (await this.getAllRecent(appid))[marketHash] ? {} : null
+            }
+        );
+    }
+
+    private static async requestHistory(appid: number, marketHash: string): Promise<void> {
+        const url = new URL("https://steamcommunity.com/market/pricehistory/");
+        url.searchParams.set("appid", String(appid));
+        url.searchParams.set("market_hash_name", marketHash);
+
+        const {success, prices, price_prefix: prefix, price_suffix: suffix} = await RequestData.getJson<PriceHistory>(url);
+        if (!success || !Array.isArray(prices)) {
+            throw new Error("Failed to load data");
+        }
+
+        // The currency isn't named. It should be the one of the user's wallet, prices with another sign are left out.
+        const currency = CurrencyManager.storeCurrency;
+        const symbol = Currencies.find(({abbr}) => abbr === currency)?.symbol;
+        const isKnown = (prefix || suffix || "").trim() === symbol?.trim();
+
+        const now = Date.now();
+        const sales = prices.map(([time, median, count]) => ({
+            time: Date.parse(time.replace(": +0", ":00 GMT")), // "Dec 30 2026 22: +0"
+            median,
+            count: Number(count)
+        }));
+        const count = (days: number) => sales.reduce((sum, sale) => sale.time > now - days * Day ? sum + sale.count : sum, 0);
+        const recent = count(RecentDays);
+
+        let median: number|null = null;
+        let seen = 0;
+        for (const sale of sales.filter(({time}) => time > now - RecentDays * Day).sort((a, b) => a.median - b.median)) {
+            seen += sale.count;
+            if (seen * 2 >= recent) {
+                median = Math.round(sale.median * 100);
+                break;
+            }
+        }
+        await this.save(appid, marketHash, count(1), now, {count: recent, median: isKnown ? median : null, currency});
     }
 }

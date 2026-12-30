@@ -8,9 +8,9 @@
     import {formatPerCard} from "@Content/Modules/Market/packPrice";
     import {formatProfit} from "@Content/Modules/Market/profit";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
-    import SoldCounts from "@Content/Modules/Market/SoldCounts";
+    import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
     import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import getPackRows, {getMarketUrl, getPackHash, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import getPackRows, {getMarketUrl, getPackHash, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -27,21 +27,22 @@
         {key: "wanted", label: "Wanted", title: "How many copies people want to buy, at any price"},
         {key: "sold", label: "Sold in 24 hours"},
         {key: "received", label: "You receive"},
-        {key: "profit", label: "Profit"}
+        {key: "profit", label: "Profit now", title: "Sold to the highest bid"},
+        {key: "listProfit", label: "Profit if listed", title: "Put up for sale, once somebody buys it"}
     ];
 
     interface Props {
-        packs: Pack[],
-        country: string
+        packs: Pack[]
     }
 
-    let { packs, country }: Props = $props();
+    let { packs }: Props = $props();
 
     const currency = CurrencyManager.storeCurrency;
 
     let prices: Map<number, PackPrice> = $state.raw(new Map());
     let bids: Record<string, TMarketBid> = $state.raw({});
     let sold: Record<string, number> = $state.raw({});
+    let recent: Record<string, RecentSales> = $state.raw({});
     let notFound: ReadonlySet<string> = $state.raw(new Set());
     let isOpen: Record<string, boolean> = $state.raw({});
     let sack: TMarketBid|null = $state.raw(null);
@@ -56,15 +57,15 @@
     let limitedUntil: number|null = $state(null); // saved, so it's still known after a reload
     let abort: AbortController|null = $state.raw(null);
 
-    const rows = $derived(getPackRows(packs, {prices, bids, sold, notFound, isOpen, sack}));
+    const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, notFound, isOpen, sack}));
     // Only for the list, bids are loaded in the order of the rows
-    const shown = $derived(sortRows(rows.filter(({name, profit}) =>
-        name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || (profit ?? 0) > 0)
+    const shown = $derived(sortRows(rows.filter(({name, profit, listProfit}) =>
+        name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || (profit ?? 0) > 0 || (listProfit ?? 0) > 0)
     ), sortColumn, isDescending));
 
     const unpriced = $derived(packs.filter(({appid}) => !prices.has(appid)));
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
-    const withoutSales = $derived(rows.filter(({profit, sold}) => (profit ?? 0) > 0 && sold === null));
+    const withoutSales = $derived(rows.filter(needsSales));
 
     const step = $derived(unpriced.length > 0 || !sack ? "prices" : unchecked.length > 0 ? "bids" : withoutSales.length > 0 ? "sales" : null);
     const requests = $derived(step === "prices"
@@ -72,10 +73,11 @@
         : step === "bids" ? unchecked.length : withoutSales.length);
 
     async function loadSaved(): Promise<void> {
-        const [savedPrices, savedBids, savedSold, savedMissing, savedStatus, savedLimit] = await Promise.all([
+        const [savedPrices, savedBids, savedSold, savedRecent, savedMissing, savedStatus, savedLimit] = await Promise.all([
             ItemPrices.getSavedPacks(),
             MarketBids.getAllSaved(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid),
+            SoldCounts.getAllRecent(CommunityAppid),
             MarketBids.getAllMissing(CommunityAppid),
             MarketStatus.getAllSaved(CommunityAppid),
             SteamQueue.getLimitedUntil()
@@ -83,6 +85,7 @@
         prices = savedPrices;
         bids = savedBids;
         sold = savedSold;
+        recent = savedRecent;
         notFound = savedMissing;
         isOpen = savedStatus;
         limitedUntil = savedLimit;
@@ -164,14 +167,14 @@
         }
     }
 
-    /** Only for packs with a profit, it's another request for each */
+    /** Only for packs that could make a profit, it's another request for each */
     async function loadSales(signal: AbortSignal): Promise<void> {
         const missing = withoutSales;
         for (const [i, {hash}] of missing.entries()) {
             signal.throwIfAborted();
             progress = `Loading sales, request ${i + 1} of ${missing.length}`;
-            const count = await SoldCounts.getSavedOrFetch(CommunityAppid, hash, country, {delay: SalesDelay, signal});
-            sold = {...sold, [hash]: count};
+            await SoldCounts.loadRecent(CommunityAppid, hash, {delay: SalesDelay, signal});
+            [sold, recent] = await Promise.all([SoldCounts.getAllSaved(CommunityAppid), SoldCounts.getAllRecent(CommunityAppid)]);
         }
     }
 
@@ -256,7 +259,12 @@
 
 <section aria-labelledby="as-pack-profit">
     <h3 id="as-pack-profit">Profit by booster pack</h3>
-    <p>Profit is the highest bid after fees, minus the price of the gems. Prices are saved for an hour. Sales are only loaded for packs with a profit.</p>
+    <p>
+        Both profits are after fees and the price of the gems. "Profit now" is from selling to the highest bid.
+        "Profit if listed" is from putting the pack up for sale, once somebody buys it.
+        It uses the lowest listing, or the median price of the last 30 days if that's lower.
+        Prices are saved for an hour.
+    </p>
 
     <div class="bar">
         <!-- One button for all steps, the keyboard focus would be lost if it was replaced -->
@@ -325,7 +333,14 @@
                         <td class="number">{@render packPrice(row.cost)}</td>
                         <td class="number">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
                         <td class="number">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
-                        <td class="number">{row.sold?.toLocaleString("en-US") ?? ""}</td>
+                        <td class="number">
+                            {#if row.sold !== null}
+                                {row.sold.toLocaleString("en-US")}
+                                {#if row.soldRecently !== null}
+                                    <div class="note">{row.soldRecently.toLocaleString("en-US")} in 30 days</div>
+                                {/if}
+                            {/if}
+                        </td>
                         <td class="number">{@render packPrice(row.received)}</td>
                         <td class="number" class:profit={(row.profit ?? 0) > 0}>
                             {#if row.profit !== null}
@@ -342,10 +357,17 @@
                                 <span class="note" title="Steam has no market page with this name. The game may have been renamed.">Not found</span>
                             {/if}
                         </td>
+                        <td class="number" class:profit={(row.listProfit ?? 0) > 0}>
+                            {#if row.listProfit !== null && row.listPrice !== null}
+                                {formatProfit(row.listProfit, currency)}
+                                <div class="note">at {new Price(row.listPrice / 100, currency).toString()}</div>
+                                <div class="note">{formatPerCard(row.listPrice / 100, currency)}</div>
+                            {/if}
+                        </td>
                     </tr>
                 {:else}
                     <tr>
-                        <td colspan="8">
+                        <td colspan="9">
                             {#if search.trim()}
                                 No games match. Clear the search{profitableOnly ? " or untick Profitable only" : ""} to see more.
                             {:else if step}
@@ -448,7 +470,7 @@
         background: none;
         color: inherit;
         font: inherit;
-        white-space: nowrap;
+        text-align: inherit;
         vertical-align: top;
         cursor: pointer;
     }
@@ -474,6 +496,9 @@
 
     .number {
         text-align: right;
+    }
+
+    td.number {
         white-space: nowrap;
     }
 
