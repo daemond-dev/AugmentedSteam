@@ -9,6 +9,7 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import FBadgePageLink from "@Content/Features/Community/Market/FBadgePageLink";
 import FBackgroundPreviewLink from "@Content/Features/Community/Market/FBackgroundPreviewLink";
 import FMarketBid from "@Content/Features/Community/Market/FMarketBid";
+import FBuyOrders from "@Content/Features/Community/Market/FBuyOrders";
 import FGemCost from "@Content/Features/Community/Market/FGemCost";
 import FFoilGemValue from "@Content/Features/Community/Market/FFoilGemValue";
 import FReceivedPrices from "@Content/Features/Community/Market/FReceivedPrices";
@@ -169,6 +170,7 @@ export async function run(): Promise<void> {
         FBadgePageLink,
         FBackgroundPreviewLink,
         FMarketBid,
+        FBuyOrders,
         FGemCost,
         FFoilGemValue,
         FReceivedPrices

@@ -3,14 +3,16 @@
     import {__loading} from "@Strings/_strings";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 
     interface Props {
         bids: CardBids,
+        orders: GameOrders|null,
         pack: Promise<{bid: CardBid, forSale?: number}|null>
     }
 
-    let { bids, pack: packPromise }: Props = $props();
+    let { bids, orders, pack: packPromise }: Props = $props();
 </script>
 
 
@@ -39,6 +41,13 @@
         </div>
     {/if}
 {/await}
+{#if orders?.pack}
+    {@const {quantity, price, currency} = orders.pack}
+    <div class="order">
+        <span>Your booster pack buy order:</span>
+        <span>{quantity.toLocaleString("en-US")} at {formatPackPrice(price / 100, currency)}</span>
+    </div>
+{/if}
 
 
 <style>
@@ -50,6 +59,10 @@
         width: 100%;
         margin-top: 8px;
         font-size: 12px;
+    }
+
+    .order {
+        color: #a4d007;
     }
 
     button {
