@@ -1,8 +1,10 @@
+import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import RequestData from "@Content/Modules/Data/RequestData";
 import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
+const CommunityAppid = 753;
 const Day = 24 * 60 * 60 * 1000;
 const MaxAge = {
     open: Day,
@@ -38,6 +40,11 @@ export default class MarketStatus {
         );
         saved[this.getKey(appid, marketHash)] = {data: isOpen, expiry: now + (isOpen ? MaxAge.open : MaxAge.closed)};
         await LocalStorage.set("market_status", saved);
+
+        const game = parseInt(marketHash);
+        if (appid === CommunityAppid && game) {
+            await GameMarkets.save([game], isOpen);
+        }
     }
 
     /** Throws ItemNotFoundError when Steam doesn't know the name, which is saved too */

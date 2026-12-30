@@ -3,7 +3,7 @@ import Feature from "@Content/Modules/Context/Feature";
 import {mount, unmount} from "svelte";
 import SelectorMap from "@Content/SelectorMap";
 import dynamicNode from "@Content/Modules/DOM/DynamicNode";
-import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import {getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
 import Price from "@Content/Modules/Currency/Price";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
@@ -72,7 +72,7 @@ export default class FMarketBid extends Feature<CMarket> {
             target: buyButton.parentElement!,
             anchor: buyButton.nextSibling ?? undefined,
             props: {
-                onbid: () => this.#bid()
+                onbid: (type: BidType) => this.#bid(type)
             }
         }) as self_;
     }
@@ -95,24 +95,21 @@ export default class FMarketBid extends Feature<CMarket> {
         }
     }
 
-    async #getBid(): Promise<Price> {
+    async #getBid(type: BidType): Promise<Price> {
         const appid = this.context.appid;
         const marketHash = decodeURIComponent(this.context.marketHash);
         // Moving to another item doesn't reload the page, only then the order book has to be requested
-        const {amount, currency} = await MarketBids.getFromPage(appid, marketHash)
+        const bid = await MarketBids.getFromPage(appid, marketHash)
             ?? await MarketBids.fetch(appid, marketHash);
 
-        // Amounts are in hundredths, even for currencies that don't use decimals
-        const step = CurrencyManager.getCurrencyInfo(currency).format.places === 0 ? 100 : 1;
-        // Steam doesn't accept orders under $0.03, relevant when there are no other bids
-        return new Price(Math.max(amount + step, 3 * step) / 100, currency);
+        return new Price(getBidPrice(bid, type) / 100, bid.currency);
     }
 
-    async #bid(): Promise<void> {
+    async #bid(type: BidType): Promise<void> {
         const marketHash = this.context.marketHash;
         let price: string;
         try {
-            price = (await this.#getBid()).toString();
+            price = (await this.#getBid(type)).toString();
         } catch (e) {
             console.error(e);
             throw e instanceof RateLimitError

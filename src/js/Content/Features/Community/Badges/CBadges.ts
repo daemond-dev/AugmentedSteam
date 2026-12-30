@@ -13,6 +13,7 @@ import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
 import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
 import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
 export default class CBadges extends Context {
@@ -111,5 +112,6 @@ export async function run(): Promise<void> {
         FCardExchangeLinks,
         FBadgeSortAndFilter,
         FBadgeCalculations,
+        FMarketStatus,
     ]);
 }

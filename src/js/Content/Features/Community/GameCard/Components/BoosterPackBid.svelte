@@ -1,25 +1,33 @@
 <script lang="ts">
     import {L} from "@Core/Localization/Localization";
     import {__loading} from "@Strings/_strings";
-    import Price from "@Content/Modules/Currency/Price";
+    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 
     interface Props {
         bids: CardBids,
-        pack: Promise<CardBid|null>
+        pack: Promise<{bid: CardBid, forSale?: number}|null>
     }
 
     let { bids, pack: packPromise }: Props = $props();
 </script>
 
 
-{#await packPromise then pack}
-    {#if pack}
+{#await packPromise then item}
+    {#if item}
+        {@const {bid: pack} = item}
+        {@const forSale = pack.bid?.forSale ?? item.forSale}
+        {#if forSale !== undefined}
+            <div>
+                <span>Booster packs for sale:</span>
+                <span>{forSale.toLocaleString("en-US")}</span>
+            </div>
+        {/if}
         <div>
             <span>Highest booster pack bid:</span>
             {#if pack.bid}
-                <span>{pack.bid.amount > 0 ? new Price(pack.bid.amount / 100, pack.bid.currency).toString() : "No bids"}</span>
+                <span>{pack.bid.amount > 0 ? formatPackPrice(pack.bid.amount / 100, pack.bid.currency) : "No bids"}</span>
             {:else if pack.loading}
                 <span>{L(__loading)}</span>
             {:else}

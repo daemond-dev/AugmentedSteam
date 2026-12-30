@@ -1,8 +1,8 @@
 <script lang="ts">
-    import Price from "@Content/Modules/Currency/Price";
     import type {PackCraft} from "@Content/Features/Community/GameCard/FCardMarketLinks";
     import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
     import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import {getGemsCost} from "@Content/Modules/Market/profit";
 
     interface Props {
@@ -20,8 +20,7 @@
         if (!sack || sack.lowestListing <= 0) {
             return `${formatGems(gems)} gems · ${formatGems(gems / CardsPerBooster)}/card`;
         }
-        const cost = getGemsCost(gems, sack.lowestListing) / 100;
-        return `${new Price(cost, sack.currency).toString()} · ${new Price(cost / CardsPerBooster, sack.currency).toString()}/card`;
+        return formatPackPrice(getGemsCost(gems, sack.lowestListing) / 100, sack.currency);
     }
 </script>
 

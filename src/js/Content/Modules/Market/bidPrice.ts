@@ -1,0 +1,29 @@
+import Price from "@Content/Modules/Currency/Price";
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+
+/** "lowest" is the same as the highest bid, "above" is one step over it */
+export type BidType = "lowest"|"above";
+
+/** Hash of the page to buy several items, FMultibuyBids fills in the bids when it's there */
+export const BidHashes: Record<BidType, string> = {
+    lowest: "#as-bid-lowest",
+    above: "#as-bid-above"
+};
+
+/** In hundredths, even for currencies that don't use decimals */
+function getStep(currency: string): number {
+    return CurrencyManager.getCurrencyInfo(currency).format.places === 0 ? 100 : 1;
+}
+
+/** In hundredths, like the bids themselves */
+export function getBidPrice({amount, currency}: TMarketBid, type: BidType): number {
+    const step = getStep(currency);
+    // Steam doesn't accept orders under $0.03, relevant when there are no other bids
+    return Math.max(amount + (type === "above" ? step : 0), 3 * step);
+}
+
+/** "+$0.01" */
+export function formatStep(currency: string = CurrencyManager.storeCurrency): string {
+    return `+${new Price(getStep(currency) / 100, currency).toString()}`;
+}

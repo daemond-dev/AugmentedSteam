@@ -1,6 +1,7 @@
 <script lang="ts">
     import type Price from "@Content/Modules/Currency/Price";
     import {CardsPerBooster, type TBoosterCost} from "@Content/Modules/Market/GemCosts";
+    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
 
     interface Props {
         booster: TBoosterCost,
@@ -26,7 +27,7 @@
         ? `6,000 gems divided by the ${booster.setSize} cards ${booster.isCertain ? "in the set" : "found on the market"}.`
         : `A booster pack costs ${booster.gems.toLocaleString("en-US")} gems and holds ${CardsPerBooster} random cards. This is the average for one card.`}>
         {isBooster && booster.isCertain ? "Gem cost" : "Estimated gem cost"}: {gems.toLocaleString("en-US")} gems
-        {#await price then value}{#if value}({value.toString()}){/if}{:catch}{/await}
+        {#await price then value}{#if value}({isBooster ? formatPackPrice(value.value, value.currency) : value.toString()}){/if}{:catch}{/await}
     </div>
     {#await profit then value}
         {#if value}

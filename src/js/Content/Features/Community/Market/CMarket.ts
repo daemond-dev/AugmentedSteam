@@ -154,6 +154,7 @@ export default class CMarket extends Context {
  * @contentScript
  * @match *://steamcommunity.com/market
  * @match *://steamcommunity.com/market/*
+ * @exclude *://steamcommunity.com/market/multibuy*
  */
 export async function run(): Promise<void> {
     const params = await bootstrapReact();

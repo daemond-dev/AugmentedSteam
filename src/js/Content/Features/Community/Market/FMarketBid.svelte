@@ -1,6 +1,8 @@
 <script lang="ts">
+    import {formatStep, type BidType} from "@Content/Modules/Market/bidPrice";
+
     interface Props {
-        onbid: () => Promise<void>
+        onbid: (type: BidType) => Promise<void>
     }
 
     let { onbid }: Props = $props();
@@ -13,11 +15,11 @@
         return node?.isConnected ?? true; // not set until the first render
     }
 
-    async function handleClick(): Promise<void> {
+    async function handleClick(type: BidType): Promise<void> {
         loading = true;
         error = null;
         try {
-            await onbid();
+            await onbid(type);
         } catch (e) {
             console.error(e);
             error = e instanceof Error ? e.message : String(e);
@@ -28,7 +30,10 @@
 
 
 <div bind:this={node}>
-    <button type="button" onclick={handleClick} disabled={loading}>Bid Lowest</button>
+    <button type="button" onclick={() => handleClick("lowest")} disabled={loading}
+            title="Fills in the same price as the highest bid. Bids that were there first are filled first.">Bid Lowest</button>
+    <button type="button" onclick={() => handleClick("above")} disabled={loading}
+            title="Fills in a price just above the highest bid, so yours is filled first.">Bid Lowest {formatStep()}</button>
     {#if error}
         <p role="alert">{error}</p>
     {/if}

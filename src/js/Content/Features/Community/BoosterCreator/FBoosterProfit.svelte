@@ -5,6 +5,7 @@
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import {formatPerCard} from "@Content/Modules/Market/packPrice";
     import {formatProfit} from "@Content/Modules/Market/profit";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
@@ -246,6 +247,13 @@
 </script>
 
 
+{#snippet packPrice(amount: number|null)}
+    {#if amount !== null}
+        {new Price(amount / 100, currency).toString()}
+        <div class="note">{formatPerCard(amount / 100, currency)}</div>
+    {/if}
+{/snippet}
+
 <section aria-labelledby="as-pack-profit">
     <h3 id="as-pack-profit">Profit by booster pack</h3>
     <p>Profit is the highest bid after fees, minus the price of the gems. Prices are saved for an hour. Sales are only loaded for packs with a profit.</p>
@@ -314,11 +322,11 @@
                             </div>
                         </td>
                         <td class="number">{row.gems.toLocaleString("en-US")}</td>
-                        <td class="number">{row.cost === null ? "" : new Price(row.cost / 100, currency).toString()}</td>
+                        <td class="number">{@render packPrice(row.cost)}</td>
                         <td class="number">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
                         <td class="number">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
                         <td class="number">{row.sold?.toLocaleString("en-US") ?? ""}</td>
-                        <td class="number">{row.received === null ? "" : new Price(row.received / 100, currency).toString()}</td>
+                        <td class="number">{@render packPrice(row.received)}</td>
                         <td class="number" class:profit={(row.profit ?? 0) > 0}>
                             {#if row.profit !== null}
                                 {formatProfit(row.profit, currency)}

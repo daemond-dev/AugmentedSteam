@@ -1,3 +1,4 @@
+import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
@@ -78,6 +79,9 @@ export default class ItemPrices {
             }
             await LocalStorage.set("item_prices", saved);
         });
+
+        // Anything that's for sale can be sold
+        await GameMarkets.save(assets.map(({strHash}) => parseInt(strHash)).filter(appid => appid > 0), true);
     }
 
     private static parse(assets: TMarketSearchAsset[]): ItemPriceMap {
