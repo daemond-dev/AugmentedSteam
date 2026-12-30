@@ -664,7 +664,8 @@
         }
 
         for (;;) {
-            const {bottom, height} = page.getBoundingClientRect();
+            // Not the page itself, its height is 0 where the items float
+            const {bottom, height} = (page.lastElementChild ?? page).getBoundingClientRect();
             if ((page.as_filled > 0 && height === 0) || bottom > window.innerHeight * 2.5) {
                 return;
             }
