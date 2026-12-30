@@ -1,20 +1,18 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
-import {getReceived} from "@Content/Modules/Market/profit";
 import {ItemType} from "@Background/Modules/Inventory/_types";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_card_values";
+const LoadLockName = "as_load_card_values";
 const MaxAge = 60 * 60 * 1000;
 const MaxGames = 40; // per request, keeps the address short
 
-/** What the normal cards of a game sell for at their lowest listings, in hundredths */
-export interface CardValue {
-    average: number, // after fees
-    low: number,
-    high: number,
-    listed: number // different cards that are for sale, none means nothing can be said
+/** A normal card with its lowest listing */
+export interface PricedCard {
+    hash: string,
+    price: number // in hundredths
 }
 
 export interface CardGame {
@@ -22,16 +20,16 @@ export interface CardGame {
     setSize: number
 }
 
-/** The average card of a game, saved for an hour. As many games share a request as their cards fit in one. */
+/** The cards of a game that are for sale, saved for an hour. As many games share a request as their cards fit in one. */
 export default class CardValues {
 
-    static async getSaved(): Promise<Map<number, CardValue>> {
+    static async getSaved(): Promise<Map<number, PricedCard[]>> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
-        const result: Map<number, CardValue> = new Map();
-        for (const [appid, {expiry, currency: savedCurrency, ...value}] of Object.entries(await LocalStorage.get("card_values") ?? {})) {
-            if (expiry > now && savedCurrency === currency) {
-                result.set(Number(appid), value);
+        const result: Map<number, PricedCard[]> = new Map();
+        for (const [appid, saved] of Object.entries(await LocalStorage.get("card_values") ?? {})) {
+            if (saved.expiry > now && saved.currency === currency && saved.cards) {
+                result.set(Number(appid), saved.cards);
             }
         }
         return result;
@@ -55,6 +53,17 @@ export default class CardValues {
 
     /** One request for a batch, another one only if there are more cards than expected */
     static async load(games: CardGame[], options: {delay?: number, signal?: AbortSignal}): Promise<void> {
+        // Held until they're saved, so another tab doesn't load the same ones
+        await navigator.locks.request(LoadLockName, {signal: options.signal}, async () => {
+            const saved = await this.getSaved();
+            const missing = games.filter(({appid}) => !saved.has(appid));
+            if (missing.length > 0) {
+                await this.request(missing, options);
+            }
+        });
+    }
+
+    private static async request(games: CardGame[], options: {delay?: number, signal?: AbortSignal}): Promise<void> {
         const appids = games.map(({appid}) => appid);
         const search = {appids, types: [ItemType.TradingCard], isFoil: false, count: MaxResultsPerPage};
         const results: TMarketSearchAsset[] = [];
@@ -93,13 +102,8 @@ export default class CardValues {
                 Object.entries(await LocalStorage.get("card_values") ?? {}).filter(([, {expiry}]) => expiry > now)
             );
             for (const [appid, cards] of prices) {
-                const amounts = [...cards.values()];
-                const listed = amounts.length;
                 saved[appid] = {
-                    average: listed ? amounts.reduce((sum, amount) => sum + getReceived(amount), 0) / listed : 0,
-                    low: listed ? Math.min(...amounts) : 0,
-                    high: listed ? Math.max(...amounts) : 0,
-                    listed,
+                    cards: Array.from(cards, ([hash, price]) => ({hash, price})),
                     currency,
                     expiry: now + MaxAge
                 };

@@ -8,6 +8,7 @@ import {ItemType} from "@Background/Modules/Inventory/_types";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_gem_items";
+const LoadLockName = "as_load_gem_items";
 const MaxAge = 60 * 60 * 1000;
 const CommunityAppid = 753;
 export const GamesPerSearch = 60;
@@ -74,6 +75,14 @@ export default class GemItems {
      * @param onrequest Called before each request with the number of games that are left
      */
     static async loadCheapest(appids: number[], maxPrice: number, options: Options, onrequest: (left: number) => void): Promise<void> {
+        // Held until they're saved, so another tab doesn't load the same ones
+        await navigator.locks.request(LoadLockName, {signal: options.signal}, async () => {
+            const saved = await this.getSaved();
+            await this.requestCheapest(appids.filter(appid => !saved.has(appid)), maxPrice, options, onrequest);
+        });
+    }
+
+    private static async requestCheapest(appids: number[], maxPrice: number, options: Options, onrequest: (left: number) => void): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
         let left = appids;
         let start = 0;

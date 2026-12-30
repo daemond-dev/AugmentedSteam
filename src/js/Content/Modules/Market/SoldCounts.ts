@@ -10,11 +10,13 @@ const MaxAge = 60 * 60 * 1000;
 const Hour = 60 * 60 * 1000;
 const Day = 24 * Hour;
 const RecentDays = 30;
+const UsualDays = 90;
 
 /** Sales of the last 30 days */
 export interface RecentSales {
     count: number,
     median: number|null, // in hundredths, null without sales, or when the currency isn't sure
+    usual?: number|null // the lower one of the medians of 30 and 90 days, a short rise in price doesn't count. Missing in older saved ones.
 }
 
 interface SavedRecentSales extends RecentSales {
@@ -58,7 +60,7 @@ export default class SoldCounts {
         const result: Record<string, RecentSales> = {};
         for (const [key, {recent, expiry}] of Object.entries(await LocalStorage.get("sold_counts") ?? {})) {
             if (recent && recent.currency === currency && key.startsWith(`${appid}/`) && expiry > now) {
-                result[key.slice(`${appid}/`.length)] = {count: recent.count, median: recent.median};
+                result[key.slice(`${appid}/`.length)] = {count: recent.count, median: recent.median, usual: recent.usual};
             }
         }
         return result;
@@ -156,17 +158,24 @@ export default class SoldCounts {
             count: Number(count)
         }));
         const count = (days: number) => sales.reduce((sum, sale) => sale.time > now - days * Day ? sum + sale.count : sum, 0);
-        const recent = count(RecentDays);
-
-        let median: number|null = null;
-        let seen = 0;
-        for (const sale of sales.filter(({time}) => time > now - RecentDays * Day).sort((a, b) => a.median - b.median)) {
-            seen += sale.count;
-            if (seen * 2 >= recent) {
-                median = Math.round(sale.median * 100);
-                break;
+        const getMedian = (days: number): number|null => {
+            const total = count(days);
+            let seen = 0;
+            for (const sale of sales.filter(({time}) => time > now - days * Day).sort((a, b) => a.median - b.median)) {
+                seen += sale.count;
+                if (seen * 2 >= total) {
+                    return Math.round(sale.median * 100);
+                }
             }
-        }
-        await this.save(appid, marketHash, count(1), now, {count: recent, median: isKnown ? median : null, currency});
+            return null;
+        };
+        const median = isKnown ? getMedian(RecentDays) : null;
+        const longMedian = isKnown ? getMedian(UsualDays) : null;
+        await this.save(appid, marketHash, count(1), now, {
+            count: count(RecentDays),
+            median,
+            usual: median !== null && longMedian !== null ? Math.min(median, longMedian) : longMedian,
+            currency
+        });
     }
 }

@@ -22,7 +22,8 @@
 
     const currency = CurrencyManager.storeCurrency;
 
-    let sack: TMarketBid|null = $state.raw(null);
+    let sack: TMarketBid|null = $state.raw(null); // stays when it expires, so the results stay too
+    let isSackCurrent: boolean = $state(false);
     let items: Map<number, GemItem> = $state.raw(new Map());
     let gems: Record<string, number> = $state.raw({});
     let failed: ReadonlySet<string> = $state.raw(new Set()); // Steam didn't say, not asked again until a reload
@@ -36,13 +37,16 @@
     const shown = $derived(rows.filter(({name, isCheaper}) =>
         name.toLowerCase().includes(search.trim().toLowerCase()) && (!cheaperOnly || isCheaper)
     ));
-    const unpriced = $derived(rows.filter(({status}) => status === "unpriced"));
+    const unpriced = $derived(rows.filter(({appid, status}) => status === "unpriced" && !items.has(appid)));
     const unchecked = $derived(rows.filter(({status, hash}) => status === "unchecked" && !failed.has(hash!)));
     const tooFew = $derived(rows.filter(({status}) => status === "too-few").length);
 
-    const step = $derived(!sack || unpriced.length > 0 ? "prices" : unchecked.length > 0 ? "gem values" : null);
-    const requests = $derived(step === "prices"
-        ? Math.ceil(unpriced.length / GamesPerSearch) * SearchesPerBatch + (sack ? 0 : 1)
+    // How many prices are needed depends on the price of gems, unless none of the games were checked yet
+    const isSackFirst = $derived(!isSackCurrent && (unpriced.length === 0 || Object.keys(gems).length > 0));
+
+    const step = $derived(isSackFirst ? "gem price" : !isSackCurrent || unpriced.length > 0 ? "prices" : unchecked.length > 0 ? "gem values" : null);
+    const requests = $derived(step === "gem price" ? 1 : step === "prices"
+        ? Math.ceil(unpriced.length / GamesPerSearch) * SearchesPerBatch + (isSackCurrent ? 0 : 1)
         : unchecked.length + Math.ceil(unchecked.length / TypesPerPage));
 
     async function loadSaved(): Promise<void> {
@@ -53,17 +57,22 @@
         ]);
         items = savedItems;
         gems = savedGems;
-        sack = savedSack?.currency === currency ? savedSack : null;
+        isSackCurrent = savedSack?.currency === currency;
+        sack = isSackCurrent ? savedSack : sack;
+    }
+
+    async function loadSack(signal: AbortSignal, report: (text: string) => void): Promise<void> {
+        report("Loading the price of gems");
+        const loaded = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {currency, delay: RequestDelay, signal});
+        if (loaded.currency !== currency) {
+            throw new Error(`The gem price isn't in ${currency}`);
+        }
+        await loadSaved();
     }
 
     async function loadPrices(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        if (!sack) {
-            report("Loading the price of gems");
-            const loaded = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {currency, delay: RequestDelay, signal});
-            if (loaded.currency !== currency) {
-                throw new Error(`The gem price isn't in ${currency}`);
-            }
-            await loadSaved();
+        if (!isSackCurrent) {
+            await loadSack(signal, report);
         }
 
         const missing = unpriced;
@@ -100,7 +109,7 @@
     }
 
     async function load(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        await (step === "prices" ? loadPrices : loadGems)(signal, report);
+        await (step === "gem price" ? loadSack : step === "prices" ? loadPrices : loadGems)(signal, report);
     }
 
     async function onloaded(): Promise<void> {
@@ -141,6 +150,7 @@
         A Sack of Gems costs {format(sack.lowestListing)}.
         Items over {format(getMaxPrice(UsualMaxGems, sack))}, the price of {UsualMaxGems} gems, aren't checked.
     {/if}
+    You can turn an item into gems right after buying it, only selling and trading it has to wait.
     Prices are saved for an hour. Gem values are saved for good, so the first time takes the longest.
 </p>
 
@@ -220,7 +230,7 @@
     </button>
 {/if}
 
-{#if tooFew > 0}
+{#if cheaperOnly && tooFew > 0}
     <p class="note">{tooFew.toLocaleString("en-US")} {tooFew === 1 ? "game is" : "games are"} left out. Their items give too few gems at any price.</p>
 {/if}
 

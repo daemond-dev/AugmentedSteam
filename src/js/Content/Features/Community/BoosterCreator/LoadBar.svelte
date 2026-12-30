@@ -42,7 +42,7 @@
                 error = "The extension was reloaded or updated. Reload this page to go on.";
             } else if (!controller.signal.aborted && !(e instanceof RateLimitError)) { // that has its own message
                 console.error(e);
-                error = `Couldn't load all ${loading}. Wait a minute, then try again.`;
+                error = `Couldn't load ${requests === 1 ? "the" : "all"} ${loading}. Wait a minute, then try again.`;
             }
         }
         await refresh();
