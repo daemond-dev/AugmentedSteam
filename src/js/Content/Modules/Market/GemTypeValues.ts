@@ -20,10 +20,10 @@ export default class GemTypeValues {
     }
 
     /** null when Steam didn't say, it's asked again after a while */
-    static async get(type: TGemType): Promise<number|null> {
+    static async get(type: TGemType, options: {delay?: number, signal?: AbortSignal} = {}): Promise<number|null> {
         const key = `${type.appid}/${type.itemType}/${type.border}`;
         const saved = await this.getSaved(key)
-            ?? await SteamQueue.run(() => this.load(type, key), {getSaved: () => this.getSaved(key)});
+            ?? await SteamQueue.run(() => this.load(type, key), {...options, getSaved: () => this.getSaved(key)});
         return saved.value;
     }
 

@@ -6,7 +6,7 @@ import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 // All amounts are in hundredths
 
 const GemsPerSack = 1000;
-const LowestPrice = 3; // the market doesn't allow less
+export const LowestPrice = 3; // the market doesn't allow less
 
 /** Steam's fees aren't known for currencies without decimals. The currency itself is missing when it couldn't be loaded. */
 export function hasKnownFees(currency: string|undefined): boolean {

@@ -16,6 +16,9 @@ export default class CacheApi implements MessageHandlerInterface{
             "gem_values",
             "gem_type_values",
             "set_prices",
+            "card_values",
+            "gem_items",
+            "item_gems",
             "sold_counts",
             "missing_items",
             // @ts-expect-error

@@ -15,6 +15,7 @@ import BuyOrdersError from "@Content/Features/Community/GameCard/Components/BuyO
 import GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
+import CardValues from "@Content/Modules/Market/CardValues";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
 import MarketSearch, {type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -311,6 +312,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             };
             await LocalStorage.set("set_prices", saved);
             await ItemPrices.saveFromSearch(results);
+            await CardValues.saveFromSearch([this.context.appid], results);
         } catch (e) {
             console.error(e); // the prices can still be shown
         }

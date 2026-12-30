@@ -1,4 +1,6 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
+import type {CardValue} from "@Content/Modules/Market/CardValues";
+import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import type {RecentSales} from "@Content/Modules/Market/SoldCounts";
@@ -21,6 +23,14 @@ export interface PackRow extends Pack {
     profit: number|null,
     listPrice: number|null, // what buyers would pay if it was put up for sale
     listProfit: number|null,
+    bid: number|null, // the highest one, somebody who bids the same is next in line
+    listReceived: number|null, // from the usual price
+    flipProfit: number|null, // bought at the highest bid and put up for sale
+    openCost: number|null, // the cheaper one of crafting and buying
+    isBought: boolean, // that's buying
+    cards: CardValue|null,
+    openReceived: number|null, // from three average cards
+    openProfit: number|null,
     isListed: boolean,
     forSale: number|null, // copies, this and the ones below are null when they aren't loaded
     wanted: number|null,
@@ -46,6 +56,7 @@ export interface PackData {
     bids: Record<string, TMarketBid>,
     sold: Record<string, number>,
     recent: Record<string, RecentSales>,
+    cards: Map<number, CardValue>,
     notFound: ReadonlySet<string>, // market hashes
     isOpen: Record<string, boolean>, // false when it can no longer be bought or sold
     sack: TMarketBid|null
@@ -78,13 +89,14 @@ export function getMarketUrl(appid: number, hash: string, isMissing: boolean): s
         : `https://steamcommunity.com/market/listings/753/${encodeURIComponent(hash)}`;
 }
 
-function getRow(pack: Pack, {prices, bids, sold, recent, notFound, isOpen, sack}: PackData): PackRow {
+function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, sack}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const hash = price?.hash ?? getPackHash(pack);
     const savedBid = bids[hash];
     const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
     const row: PackRow = {
-        ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listProfit: null, isListed: false, potential: 0, status: "unknown",
+        ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listProfit: null, bid: null, listReceived: null,
+        flipProfit: null, openCost: null, isBought: false, cards: null, openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
         forSale: bid?.forSale ?? price?.forSale ?? null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
@@ -115,7 +127,23 @@ function getRow(pack: Pack, {prices, bids, sold, recent, notFound, isOpen, sack}
     const listPrices = [listing, recent[hash]?.median ?? 0].filter(amount => amount > 0);
     if (listPrices.length > 0 && !isUnsure) {
         row.listPrice = Math.min(...listPrices);
-        row.listProfit = getReceived(row.listPrice) - row.cost;
+        row.listReceived = getReceived(row.listPrice);
+        row.listProfit = row.listReceived - row.cost;
+    }
+
+    if (bid && bid.amount > 0 && !isUnsure) {
+        row.bid = bid.amount;
+        if (row.listReceived !== null) {
+            row.flipProfit = row.listReceived - bid.amount;
+        }
+    }
+
+    row.isBought = listing > 0 && listing < row.cost;
+    row.openCost = row.isBought ? listing : row.cost;
+    row.cards = cards.get(pack.appid) ?? null;
+    if (row.cards && row.cards.listed > 0) {
+        row.openReceived = Math.round(row.cards.average * CardsPerBooster);
+        row.openProfit = row.openReceived - row.openCost;
     }
 
     if (isUnlisted && notFound.has(hash)) {
@@ -155,7 +183,13 @@ export default function getPackRows(packs: Pack[], data: PackData): PackRow[] {
             || a.name.localeCompare(b.name));
 }
 
-export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"received"|"profit"|"listProfit";
+/** Steam charges by the number of cards, so the price says how many there are */
+export function getSetSize({gems}: Pack): number {
+    return Math.max(1, Math.round(GemsPerSet / gems));
+}
+
+export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"received"|"profit"|"listProfit"
+    |"bid"|"listPrice"|"listReceived"|"flipProfit"|"openCost"|"openReceived"|"openProfit";
 
 /** What isn't known goes last in both directions, equal ones keep their order */
 export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {
