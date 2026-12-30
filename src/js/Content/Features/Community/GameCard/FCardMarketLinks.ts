@@ -11,6 +11,8 @@ import BidRemaining from "@Content/Features/Community/GameCard/Components/BidRem
 import MarketNote from "@Content/Features/Community/GameCard/Components/MarketNote.svelte";
 import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
 import MissingCardBids from "@Content/Features/Community/GameCard/Components/MissingCardBids.svelte";
+import BuyOrdersError from "@Content/Features/Community/GameCard/Components/BuyOrdersError.svelte";
+import GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
@@ -69,6 +71,10 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             console.error(e);
             return "unknown";
         });
+        const orders = CommunityUtils.userIsOwner(this.context.user) ? new GameOrders(this.context.user.steamId, this.context.appid) : null;
+        if (orders) {
+            this.#loadOrders(orders, status);
+        }
         const tasks = document.querySelector(".badge_detail_tasks");
         if (tasks) {
             mount(MarketNote, {target: tasks, anchor: tasks.firstChild ?? undefined, props: {status}});
@@ -111,9 +117,12 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             if (index === 0) {
                 mount(MissingCardBids, {target, anchor, props: {bids}});
             }
-            mount(BoosterPackBid, {target, props: {bids, pack}}); // on its own line, both show the same bid
+            mount(BoosterPackBid, {target, props: {bids, orders, pack}}); // on its own line, both show the same bid
             if (index === 0) {
                 mount(BoosterPackCraftNote, {target, props: {craft}});
+                if (orders) {
+                    mount(BuyOrdersError, {target, props: {orders}});
+                }
             }
         }
 
@@ -137,6 +146,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     assets,
                     status,
                     bids,
+                    orders,
                     isMissing: isUnowned,
                     onprice: (price: Price) => {
                         if (isUnowned && badgeCompletion) {
@@ -147,6 +157,19 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 }
             });
         }
+    }
+
+    /** The prices come first. A closed market has no orders. */
+    async #loadOrders(orders: GameOrders, status: Promise<GameMarketStatus>): Promise<void> {
+        if (await status === "closed") {
+            return;
+        }
+        await orders.load();
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") {
+                orders.refresh().catch(e => console.error(e));
+            }
+        });
     }
 
     /** Some of these links lead to Steam's image server, which sends the browser back here. That loses the hash. */

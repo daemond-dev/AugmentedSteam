@@ -2,6 +2,7 @@ import browser, {type Storage as ns} from "webextension-polyfill";
 import Storage, {type StorageSchema} from "./Storage";
 import type {TLogin} from "@Background/Modules/Community/_types";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 
 // FIXME exports are confusing, figure out better export scheme
@@ -60,6 +61,12 @@ export interface LocalStorageSchema extends StorageSchema {
         forSale?: number,
         wanted?: number
     }>>,
+    buy_orders: { // the active ones
+        steamId: string,
+        orders: TBuyOrder[],
+        expiry: number
+    },
+    buy_orders_changed: number, // when the user last placed or cancelled one, or one was filled
     card_sets: Record<number, {
         size: number|null,
         isCertain: boolean,

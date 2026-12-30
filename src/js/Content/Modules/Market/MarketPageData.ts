@@ -1,4 +1,5 @@
 import SteamFacade from "@Content/Facades/SteamFacade";
+import type {SteamBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import type {TReactQueryData} from "@Content/Features/_types";
 
 /** Data that came with the market page. Only covers the item the page was opened on, not items opened from it */
@@ -8,7 +9,7 @@ export default class MarketPageData {
 
     private static load(): Promise<TReactQueryData["queries"]> {
         return this.#queries ??= SteamFacade.global("SSR.renderContext.queryData")
-            .then(data => (JSON.parse(data) as TReactQueryData).queries)
+            .then(data => (JSON.parse(data ?? "null") as TReactQueryData|null)?.queries ?? [])
             .catch(e => {
                 console.error(e);
                 return [];
@@ -37,6 +38,36 @@ export default class MarketPageData {
         );
         id = orderbook?.state["data"].eCurrency ?? id;
         return id ? {id, isWallet: isSignedIn} : null;
+    }
+
+    /** When Steam made this page. The browser can show an older copy of it. */
+    static async getLoadedAt(): Promise<number> {
+        const times = (await this.load()).map(({state}) => Number(state?.["dataUpdatedAt"]) || 0);
+        return Math.min(Math.max(0, ...times) || Date.now(), Date.now());
+    }
+
+    /** From Steam's own list of buy orders. Null on other pages, and when the list has more than one page. */
+    static async getAllBuyOrders(): Promise<SteamBuyOrder[]|null> {
+        for (const {queryKey, state} of await this.load()) {
+            const data = state?.data;
+            if (queryKey[0] === "buyorders" && queryKey[1]?.bCountOnly === false && data?.eResult === 1
+                && Array.isArray(data.rgItems) && data.rgItems.length === data.cTotal) {
+                return data.rgItems.map(({order}: {order: SteamBuyOrder}) => order);
+            }
+        }
+        return null;
+    }
+
+    /** The user's orders for the item this page was opened on */
+    static async getItemBuyOrders(): Promise<{appid: number, marketHash: string, orders: SteamBuyOrder[]}|null> {
+        for (const json of await SteamFacade.global<string[]|undefined>("SSR.loaderData") ?? []) {
+            const data = JSON.parse(json);
+            const {appid, strItemName} = data?.listingQuery ?? {};
+            if (appid && strItemName && Array.isArray(data.myOrders?.rgBuyOrders)) {
+                return {appid, marketHash: strItemName, orders: data.myOrders.rgBuyOrders};
+            }
+        }
+        return null;
     }
 
     static async get<T>(

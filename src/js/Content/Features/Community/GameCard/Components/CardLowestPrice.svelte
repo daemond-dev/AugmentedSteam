@@ -4,6 +4,7 @@
     import {onMount} from "svelte";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+    import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
     import CardHighestBid from "@Content/Features/Community/GameCard/Components/CardHighestBid.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
@@ -16,6 +17,7 @@
         assets: Promise<TMarketSearchAsset[]|null>,
         status: Promise<GameMarketStatus>,
         bids: CardBids,
+        orders: GameOrders|null,
         isMissing: boolean,
         onprice: (price: Price) => void
     }
@@ -27,6 +29,7 @@
         assets,
         status,
         bids,
+        orders,
         isMissing,
         onprice
     }: Props = $props();
@@ -37,6 +40,8 @@
     let uriPath: string|null = $state(null);
     let listed: number|undefined = $state();
     let card: CardBid|null = $state(null);
+    let isFound: boolean = $state(false); // the listings are loaded, whether this card has one or not
+    const order = $derived.by(() => isFound && orders ? orders.getCard(card?.marketHash ?? null, cardName, foil) : null);
 
     onMount(() => {
         promise = (async () => {
@@ -66,6 +71,7 @@
                     card = bids.add(marketHash, isMissing);
                 }
             }
+            isFound = true;
         })();
     })
 </script>
@@ -94,6 +100,9 @@
         <span class="for-sale"><span>For sale:</span> {forSale.toLocaleString("en-US")}</span>
     {/if}
 {/if}
+{#if order}
+    <span class="order"><span>Your buy order:</span> {order.quantity.toLocaleString("en-US")} at {new Price(order.price / 100, order.currency).toString()}</span>
+{/if}
 
 
 <style>
@@ -104,7 +113,12 @@
         font-size: 12px;
     }
 
-    .for-sale > span {
+    .order {
+        color: #a4d007;
+    }
+
+    .for-sale > span,
+    .order > span {
         padding: 0 2px;
         margin-top: 2px;
     }
