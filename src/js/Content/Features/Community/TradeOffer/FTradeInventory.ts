@@ -26,13 +26,15 @@ export default class FTradeInventory extends Feature<CTradeOffer> {
 
         // Both sides stop sending requests when Steam limits either of them
         const getUntil = () => Number(localStorage.getItem(LimitedKey) ?? 0);
-        const shared = await LocalStorage.get("steam_cooldown") ?? 0;
-        if (shared > getUntil()) {
-            localStorage.setItem(LimitedKey, String(shared));
-        }
         document.addEventListener("as_trade_limited", () => {
             LocalStorage.set("steam_cooldown", getUntil());
         });
+        const shared = await LocalStorage.get("steam_cooldown") ?? 0;
+        if (shared > getUntil()) {
+            localStorage.setItem(LimitedKey, String(shared));
+        } else if (getUntil() > Math.max(shared, Date.now())) {
+            await LocalStorage.set("steam_cooldown", getUntil()); // the page's first request can be limited before this runs
+        }
 
         let anchor: Element = inventories;
         while (anchor.parentElement !== target) {
