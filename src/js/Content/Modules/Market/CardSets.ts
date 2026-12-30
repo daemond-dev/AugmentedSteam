@@ -11,15 +11,18 @@ export const MaxSize = 15;
 
 /*
  * Steam sale events that have cards but no store page, trading forum or booster packs
- * https://github.com/JustArchiNET/ArchiSteamFarm/blob/ae8224b734199a203b7e09e9d7ce62115806ea01/ArchiSteamFarm/Steam/Cards/CardsFarmer.cs#L61
+ * https://github.com/JustArchiNET/ArchiSteamFarm/blob/1a1a11393d03682d5f1272510be0e80746b87071/ArchiSteamFarm/Steam/Cards/CardsFarmer.cs#L60
  */
 export const SaleAppids: readonly number[] = [
     267420, 303700, 335590, 368020, 425280,
     480730, 566020, 639900, 762800, 876740,
     991980, 1195670, 1343890, 1465680, 1658760,
     1797760, 2021850, 2243720, 2459330, 2640280,
-    2861690
+    2861690, 2861720, 3558920, 3558940, 4761370
 ];
+
+/** Its cards could still be traded when this was added, so its badge page keeps the market links */
+const WinterSale2026 = 5612210;
 
 export interface TCardSet {
     size: number|null, // null when it couldn't be determined
@@ -83,7 +86,7 @@ export default class CardSets {
 
     /** The list only has events that are over, newer ones are saved from the user's inventory */
     static async isSaleEvent(appid: number): Promise<boolean> {
-        return SaleAppids.includes(appid) || ((await LocalStorage.get("sale_events"))?.includes(appid) ?? false);
+        return SaleAppids.includes(appid) || appid === WinterSale2026 || ((await LocalStorage.get("sale_events"))?.includes(appid) ?? false);
     }
 
     /** @param marketHash An item of that game, counted even if it isn't for sale */

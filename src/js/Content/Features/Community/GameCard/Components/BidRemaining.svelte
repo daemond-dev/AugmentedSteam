@@ -1,39 +1,102 @@
 <script lang="ts">
-    import Price from "@Content/Modules/Currency/Price";
     import {BidHashes, formatStep, getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
+    import {formatCardsPrice} from "@Content/Modules/Market/packPrice";
+    import Price from "@Content/Modules/Currency/Price";
+    import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+    import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
-    import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import {onMount, tick} from "svelte";
     import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
 
     interface Props {
-        url: string, // Steam's page to buy the remaining cards
-        cards: CardBid[],
+        link: HTMLAnchorElement, // Steam's own, to buy the remaining cards
+        hashes: string[],
+        assets: Promise<TMarketSearchAsset[]|null>,
         bids: CardBids,
+        orders: GameOrders|null,
+        ordersLoaded: Promise<void>, // also when it failed
         status: Promise<GameMarketStatus>
     }
 
-    let { url, cards, bids, status: statusPromise }: Props = $props();
+    let { link, hashes, assets, bids, orders, ordersLoaded, status: statusPromise }: Props = $props();
+
+    // svelte-ignore state_referenced_locally
+    const url = link.href;
+    // svelte-ignore state_referenced_locally
+    const label = link.querySelector("span") ?? link;
+    // svelte-ignore state_referenced_locally
+    const allCards = hashes.map(hash => bids.add(hash, false));
+    const total = document.createTextNode("");
+    label.append(total);
+
+    let prices: Map<string, number> = $state.raw(new Map());
+    // A card with a buy order is on its way already
+    const cards = $derived(allCards.filter(({marketHash}) => !orders?.has(marketHash)));
+    const ordered = $derived(allCards.length - cards.length);
 
     let loading: BidType|null = $state(null);
     const loaded = $derived(cards.filter(card => card.bid).length);
-    function getTotal(type: BidType): Price|null {
+    function getTotal(type: BidType): string|null {
         const amounts = cards.map(({bid}) => bid);
         const currency = amounts[0]?.currency;
         return amounts.every(bid => bid !== null && bid.currency === currency)
-            ? new Price(amounts.reduce((sum, bid) => sum + getBidPrice(bid!, type), 0) / 100, currency)
+            ? formatCardsPrice(amounts.reduce((sum, bid) => sum + getBidPrice(bid!, type), 0) / 100, cards.length, currency)
             : null;
     }
+    function getUrl(): string {
+        const result = new URL(url);
+        const names = result.searchParams.getAll("items[]");
+        const quantities = result.searchParams.getAll("qty[]");
+        result.searchParams.delete("qty[]");
+        for (const [i, name] of names.entries()) {
+            result.searchParams.append("qty[]", orders?.has(name) ? "0" : quantities[i] ?? "1");
+        }
+        return result.href;
+    }
+
+    $effect(() => {
+        const found = cards.map(({marketHash}) => prices.get(marketHash) ?? 0).filter(price => price > 0);
+        // The plus is for cards nobody sells right now
+        total.data = found.length > 0
+            ? ` (${formatCardsPrice(found.reduce((sum, price) => sum + price, 0), found.length, undefined, found.length < cards.length)})`
+            : "";
+        link.href = ordered > 0 ? getUrl() : url;
+        link.style.display = cards.length > 0 ? "" : "none";
+    });
+
+    onMount(() => {
+        assets.then(list => {
+            prices = new Map(list?.map(({strHash, strMinSellSubtotal}) => [strHash, Price.parseFromString(strMinSellSubtotal)?.value ?? 0]));
+        }).catch(e => console.error(e));
+
+        let isLoaded = false;
+        ordersLoaded.finally(() => isLoaded = true);
+        const onclick = async(event: MouseEvent) => {
+            if (!isLoaded) { // it could still have cards with a buy order
+                event.preventDefault();
+                await ordersLoaded;
+                await tick();
+                if (cards.length > 0) {
+                    window.location.href = link.href;
+                }
+            }
+        };
+        link.addEventListener("click", onclick);
+        return () => link.removeEventListener("click", onclick);
+    });
+
     const error = $derived(cards.find(card => card.error && !card.bid)?.error);
 
     async function handleClick(type: BidType): Promise<void> {
         loading = type;
         try {
+            await ordersLoaded;
             await bids.loadFresh(cards);
         } finally {
             loading = null;
         }
-        if (loaded === cards.length) {
-            window.location.href = url + BidHashes[type];
+        if (cards.length > 0 && loaded === cards.length) {
+            window.location.href = getUrl() + BidHashes[type];
         }
     }
 </script>
@@ -41,8 +104,8 @@
 
 {#await statusPromise then status}
     {#if status !== "closed"}
-        {#each ["lowest", "above"] as const as type (type)}
-            {@const total = getTotal(type)}
+        {#each cards.length > 0 ? ["lowest", "above"] as const : [] as type (type)}
+            {@const price = getTotal(type)}
             <button type="button"
                     class="btn_grey_grey btn_medium"
                     disabled={loading !== null}
@@ -52,11 +115,20 @@
                     {#if loading === type && loaded < cards.length}
                         Loading bids, {loaded + 1} of {cards.length}
                     {:else}
-                        Bid lowest {type === "above" ? `${formatStep()} ` : ""}for remaining cards{total ? ` (${total.toString()})` : ""}
+                        Bid lowest {type === "above" ? `${formatStep()} ` : ""}for remaining cards{price ? ` (${price})` : ""}
                     {/if}
                 </span>
             </button>
         {/each}
+        {#if ordered > 0}
+            <span class="note">
+                {#if cards.length === 0}
+                    You have a buy order for every remaining card.
+                {:else}
+                    Leaves out {ordered} {ordered === 1 ? "card" : "cards"} you have a buy order for.
+                {/if}
+            </span>
+        {/if}
         {#if error}
             <span class="error" role="alert">{error}</span>
         {/if}
@@ -67,6 +139,12 @@
 <style>
     button {
         margin-left: 6px;
+    }
+
+    .note {
+        display: block;
+        margin: 6px;
+        font-size: 12px;
     }
 
     .error {

@@ -6,15 +6,17 @@
     import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import LocalStorage from "@Core/Storage/LocalStorage";
     import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
 
     interface Props {
         getGames: () => Promise<BadgeGame[]>,
-        onmark: (closed: Set<number>) => void,
+        onmark: (closed: Set<number>) => number,
+        onhide: (isHidden: boolean) => void,
         onpage: (handler: () => void) => void
     }
 
-    let {getGames, onmark, onpage}: Props = $props();
+    let {getGames, onmark, onhide, onpage}: Props = $props();
 
     const CommunityAppid = 753;
     const GamesPerSearch = 30;
@@ -24,6 +26,8 @@
     let markets: Map<number, boolean> = $state.raw(new Map());
     let unlisted: Set<number> = $state.raw(new Set()); // no booster packs for sale
     let missing: Set<string> = $state.raw(new Set());
+    let marked: number = $state(0); // badges, a game can have a normal and a foil one
+    let isHidden: boolean = $state(true);
     let isLoaded: boolean = $state(false);
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
@@ -41,19 +45,30 @@
         return `${appid}-${name} Booster Pack`;
     }
 
+    function getMarkedText(): string {
+        const isOne = marked === 1;
+        const badges = `${marked} ${isOne ? "badge" : "badges"}`;
+        return isHidden
+            ? `${badges} ${isOne ? "is" : "are"} hidden. ${isOne ? "Its" : "Their"} cards can't be bought or sold on the market.`
+            : `${badges} on this page ${isOne ? "has" : "have"} cards that can't be bought or sold on the market.`;
+    }
+
     async function refresh(): Promise<void> {
-        const [list, saved, packs, notFound] = await Promise.all([
+        const [list, saved, packs, notFound, isShown] = await Promise.all([
             getGames(),
             GameMarkets.getSaved(),
             ItemPrices.getSavedPacks(),
-            MarketBids.getAllMissing(CommunityAppid)
+            MarketBids.getAllMissing(CommunityAppid),
+            LocalStorage.get("show_closed_badges")
         ]);
         games = list;
         markets = saved;
         unlisted = new Set(Array.from(packs).filter(([, {value}]) => value === null).map(([appid]) => appid));
         missing = new Set(notFound);
+        isHidden = !isShown;
         isLoaded = true;
-        onmark(new Set(closed.map(({appid}) => appid)));
+        onhide(isHidden);
+        marked = onmark(new Set(closed.map(({appid}) => appid)));
     }
 
     async function load(): Promise<void> {
@@ -104,6 +119,12 @@
         progress = "Stopping";
     }
 
+    async function toggle(): Promise<void> {
+        isHidden = !isHidden;
+        onhide(isHidden);
+        await LocalStorage.set("show_closed_badges", !isHidden);
+    }
+
     onMount(() => {
         const update = () => {
             if (!abort) {
@@ -123,14 +144,15 @@
 </script>
 
 
-{#if isLoaded && games.length > 0}
+{#if isLoaded && (games.length > 0 || marked > 0)}
     <div class="bar">
         {#if progress}
             <span role="status">{progress}</span>
             <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
         {:else}
-            {#if closed.length > 0}
-                <span>{closed.length} {closed.length === 1 ? "game" : "games"} here can't be bought or sold on the market.</span>
+            {#if marked > 0}
+                <span>{getMarkedText()}</span>
+                <SmallSteamButton onclick={toggle}>{isHidden ? "Show" : "Hide"} {marked === 1 ? "it" : "them"}</SmallSteamButton>
             {:else if unknown.length === 0}
                 <span>All games here can be bought and sold on the market.</span>
             {/if}
