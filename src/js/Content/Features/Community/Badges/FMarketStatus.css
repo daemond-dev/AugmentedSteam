@@ -1,3 +1,7 @@
+.as-hide-closed .badge_row.as-closed-badge {
+    display: none !important;
+}
+
 .as-closed-market {
     box-sizing: border-box;
     width: fit-content;

@@ -1,14 +1,12 @@
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const Day = 24 * 60 * 60 * 1000;
-const MaxAge = {
-    open: 7 * Day,
-    closed: 30 * Day // these rarely come back
-};
+const MaxAge = 7 * Day; // of the open ones, closed markets don't come back
 
 /**
  * Games whose cards and booster packs can or can't be bought and sold. Steam closes the market for all of a game's
  * items at once, so one item answers it for the game. Filled from what other features load, this sends nothing.
+ * Closed ones are kept for good, unless something of the game is seen for sale.
  */
 export default class GameMarkets {
 
@@ -20,12 +18,12 @@ export default class GameMarkets {
         // Packs that were checked before games were saved
         for (const [key, {data, expiry}] of Object.entries(await LocalStorage.get("market_status") ?? {})) {
             const appid = Number(key.match(/^753\/(\d+)-/)?.[1]);
-            if (appid && expiry > now) {
+            if (appid && (!data || expiry > now)) {
                 result.set(appid, data || result.get(appid) === true);
             }
         }
         for (const [appid, {data, expiry}] of Object.entries(await LocalStorage.get("game_markets") ?? {})) {
-            if (expiry > now) {
+            if (!data || expiry > now) {
                 result.set(Number(appid), data);
             }
         }
@@ -40,12 +38,20 @@ export default class GameMarkets {
         await navigator.locks.request("as_game_markets", async () => {
             const now = Date.now();
             const saved = Object.fromEntries(
-                Object.entries(await LocalStorage.get("game_markets") ?? {}).filter(([, {expiry}]) => expiry > now)
+                Object.entries(await LocalStorage.get("game_markets") ?? {}).filter(([, {data, expiry}]) => !data || expiry > now)
             );
+            const reopened = new Set(isOpen ? Array.from(games).filter(appid => saved[appid]?.data === false) : []);
             for (const appid of games) {
-                saved[appid] = {data: isOpen, expiry: now + (isOpen ? MaxAge.open : MaxAge.closed)};
+                saved[appid] = {data: isOpen, expiry: now + MaxAge};
             }
             await LocalStorage.set("game_markets", saved);
+
+            if (reopened.size > 0) { // or it's closed again once the open one expires
+                await LocalStorage.set("market_status", Object.fromEntries(
+                    Object.entries(await LocalStorage.get("market_status") ?? {})
+                        .filter(([key, {data}]) => data || !reopened.has(Number(key.match(/^753\/(\d+)-/)?.[1])))
+                ));
+            }
         });
     }
 }

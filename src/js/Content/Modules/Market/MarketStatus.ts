@@ -6,10 +6,7 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 const CommunityAppid = 753;
 const Day = 24 * 60 * 60 * 1000;
-const MaxAge = {
-    open: Day,
-    closed: 30 * Day // these rarely come back
-};
+const MaxAge = Day; // of the open ones, closed ones are kept for good
 
 /**
  * Whether an item can still be bought and sold. Steam keeps the old bids of items that can't, so a bid doesn't say it.
@@ -26,7 +23,7 @@ export default class MarketStatus {
         const now = Date.now();
         const result: Record<string, boolean> = {};
         for (const [key, {data, expiry}] of Object.entries(await LocalStorage.get("market_status") ?? {})) {
-            if (key.startsWith(`${appid}/`) && expiry > now) {
+            if (key.startsWith(`${appid}/`) && (!data || expiry > now)) {
                 result[key.slice(`${appid}/`.length)] = data;
             }
         }
@@ -36,9 +33,9 @@ export default class MarketStatus {
     private static async save(appid: number, marketHash: string, isOpen: boolean): Promise<void> {
         const now = Date.now();
         const saved = Object.fromEntries(
-            Object.entries(await LocalStorage.get("market_status") ?? {}).filter(([, {expiry}]) => expiry > now)
+            Object.entries(await LocalStorage.get("market_status") ?? {}).filter(([, {data, expiry}]) => !data || expiry > now)
         );
-        saved[this.getKey(appid, marketHash)] = {data: isOpen, expiry: now + (isOpen ? MaxAge.open : MaxAge.closed)};
+        saved[this.getKey(appid, marketHash)] = {data: isOpen, expiry: now + MaxAge};
         await LocalStorage.set("market_status", saved);
 
         const game = parseInt(marketHash);
