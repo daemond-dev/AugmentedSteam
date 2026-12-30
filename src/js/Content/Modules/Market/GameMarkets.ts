@@ -40,17 +40,17 @@ export default class GameMarkets {
             const saved = Object.fromEntries(
                 Object.entries(await LocalStorage.get("game_markets") ?? {}).filter(([, {data, expiry}]) => !data || expiry > now)
             );
-            const reopened = new Set(isOpen ? Array.from(games).filter(appid => saved[appid]?.data === false) : []);
             for (const appid of games) {
                 saved[appid] = {data: isOpen, expiry: now + MaxAge};
             }
             await LocalStorage.set("game_markets", saved);
 
-            if (reopened.size > 0) { // or it's closed again once the open one expires
-                await LocalStorage.set("market_status", Object.fromEntries(
-                    Object.entries(await LocalStorage.get("market_status") ?? {})
-                        .filter(([key, {data}]) => data || !reopened.has(Number(key.match(/^753\/(\d+)-/)?.[1])))
-                ));
+            if (isOpen) { // or they're closed again once the open one expires
+                const packs = Object.entries(await LocalStorage.get("market_status") ?? {});
+                const kept = packs.filter(([key, {data}]) => data || !games.has(Number(key.match(/^753\/(\d+)-/)?.[1])));
+                if (kept.length < packs.length) {
+                    await LocalStorage.set("market_status", Object.fromEntries(kept));
+                }
             }
         });
     }
