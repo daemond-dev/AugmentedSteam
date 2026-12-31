@@ -5,6 +5,7 @@ import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import type {CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
+import type {OwnListing, OwnOrder} from "@Content/Modules/Market/OwnAccounts";
 import type {PriceStep, TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {isSellingLess, MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 import {isBidProfit, isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
@@ -16,14 +17,16 @@ export const PacksChanged = "as_packsChanged";
 export interface PackAccount {
     steamId: string,
     name: string, // can be empty
-    availableAt: string|null
+    availableAt: string|null,
+    readyAt?: number|null // see Pack
 }
 
 export interface Pack {
     appid: number,
     name: string,
     gems: number,
-    availableAt: string|null, // when it was crafted in the last 24 hours
+    availableAt: string|null, // Steam's text when it was crafted in the last 24 hours. Null when it can be crafted.
+    readyAt?: number|null, // when it can be crafted again, or could since when that's in the past
     isMine: boolean, // the account that's signed in can craft it
     others: PackAccount[] // the user's other accounts that can
 }
@@ -74,6 +77,11 @@ export interface PackRow extends Pack {
     openBidLimit: number|null, // the most a buy order can pay and still leave something after three average cards are sold
     canBidToOpen: boolean, // a bid one step over the highest is within that
     crafters: number, // accounts that can craft it today
+    bidSteps: PriceStep[]|null, // what's wanted at the best prices, without the user's own buy orders. Null when it isn't known.
+    ownBids: OwnOrder[], // buy orders of the user's accounts at the highest bid, it's likely one of them. Nobody can sell to themselves, and between accounts it only costs fees.
+    otherBid: number|null, // the best one that isn't the user's. 0 for none, null when it isn't known.
+    otherProfit: number|null, // from selling to that one
+    ownListings: OwnListing[], // what the user's accounts have for sale already
     topCopies: number|null, // how many the highest bid wants
     profitForAll: number|null, // every account crafts one and sells it to the bids, each copy to the best bid that's left. Null when the bids aren't known that far.
     nextBid: number|null, // the bid the second copy sells to when it's a lower one
@@ -112,6 +120,8 @@ export interface PackData {
     sack: TMarketBid|null,
     cardTimes?: ReadonlyMap<number, number>, // when a game's cards were loaded
     results?: PackChecks,
+    ownOrders?: ReadonlyMap<string, OwnOrder[]>, // this and the next one by market hash
+    ownListings?: ReadonlyMap<string, OwnListing[]>,
     gemBasis?: GemBasis // which price of the sack the gems are counted at, its lowest listing when missing
 }
 
@@ -133,6 +143,20 @@ export function getReceivedFor(steps: PriceStep[], copies: number): number|null 
     return null;
 }
 
+/**
+ * The prices people bid without the user's own orders, those are somewhere in the counts.
+ * Only as far as the steps are known. An answer without steps still says enough when it has as many copies as the user ordered.
+ */
+function getOtherSteps({amount, wanted, bidSteps}: TMarketBid, own: OwnOrder[]): PriceStep[]|null {
+    const ordered = (price: number) => own.reduce((sum, order) => sum + (order.price === price ? order.quantity : 0), 0);
+    if (bidSteps) {
+        return bidSteps
+            .map(([price, copies]): PriceStep => [price, copies - ordered(price)])
+            .filter(([, copies]) => copies > 0);
+    }
+    return wanted !== undefined && amount > 0 && ordered(amount) >= wanted ? [] : null;
+}
+
 /** Steam puts the names on the page as HTML */
 function decode(name: string): string {
     return name.includes("&")
@@ -148,13 +172,17 @@ export function getPacks(data: BoosterData): Pack[] {
         .filter(({gems}) => gems > 0);
 }
 
-/** One list, a game that several accounts have is only there once */
-export function mergePacks(own: Pack[], accounts: CraftAccount[]): Pack[] {
+/**
+ * One list, a game that several accounts have is only there once.
+ * A pack of another account can be crafted again when its time has passed. The own ones are what Steam's form on the page says.
+ */
+export function mergePacks(own: Pack[], accounts: CraftAccount[], now: number): Pack[] {
     const packs = new Map(own.map(pack => [pack.appid, pack]));
     for (const {steamId, name, packs: theirs} of accounts) {
-        for (const {availableAt, ...pack} of theirs) {
+        for (const {availableAt: text, readyAt, ...pack} of theirs) {
+            const availableAt = readyAt && readyAt <= now ? null : text;
             const known = packs.get(pack.appid) ?? {...pack, availableAt: null, isMine: false, others: []};
-            packs.set(pack.appid, {...known, others: [...known.others, {steamId, name, availableAt}]});
+            packs.set(pack.appid, {...known, others: [...known.others, {steamId, name, availableAt, readyAt}]});
         }
     }
     return Array.from(packs.values());
@@ -177,7 +205,7 @@ export function isPackOpen(appid: number, hash: string, {isOpen, games}: Pick<Pa
     return isOpen[hash] ?? (games.get(appid) === false ? false : undefined);
 }
 
-function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results, gemBasis = "listing"}: PackData): PackRow {
+function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results, ownOrders, ownListings, gemBasis = "listing"}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const checks = results?.[pack.appid] ?? [];
     const hash = price?.hash ?? getPackHash(pack);
@@ -209,6 +237,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         lastCheck: checks[checks.length - 1] ?? null,
         openBid: null, openBidLimit: null, canBidToOpen: false,
         crafters: Number(pack.isMine && pack.availableAt === null) + pack.others.filter(({availableAt}) => availableAt === null).length,
+        bidSteps: null, ownBids: [], otherBid: null, otherProfit: null, ownListings: ownListings?.get(hash) ?? [],
         topCopies: null, profitForAll: null, nextBid: null,
         usualPrice: null, listing: null, buyProfit: null, nextListing: null, isCheap: false, canBuyToSell: false, listingCopies: null, isSellingLess: false, fewListed: false, listingRatio: null
     };
@@ -317,6 +346,12 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
             row.received = getReceived(bid.amount);
             // The highest bid often wants one copy. The second account's pack sells to the next one.
             const steps = bid.bidSteps;
+            const own = (ownOrders?.get(hash) ?? []).filter(({currency}) => currency === bid.currency);
+            row.ownBids = own.filter(({price}) => price === bid.amount);
+            row.bidSteps = getOtherSteps(bid, own);
+            row.otherBid = row.ownBids.length === 0 ? bid.amount
+                : row.bidSteps?.[0]?.[0] ?? (row.bidSteps && (bid.wanted ?? 0) <= own.reduce((sum, {quantity}) => sum + quantity, 0) ? 0 : null);
+            row.otherProfit = row.otherBid ? getPackProfit(pack.gems, {...bid, amount: row.otherBid}, sack, gemBasis) : null;
             if (steps?.[0]?.[0] === bid.amount) {
                 row.topCopies = steps[0][1];
                 if (row.crafters > 1) {
@@ -335,6 +370,11 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         row.status = row.potential > 0 ? "unchecked" : "no-profit";
     }
     return row;
+}
+
+/** From selling to the highest bid. One of the user's own accounts isn't a buyer, so then it's from the best bid of somebody else. */
+export function getBidProfit({profit, otherProfit, ownBids}: PackRow): number|null {
+    return ownBids.length > 0 ? otherProfit : profit;
 }
 
 /** Sales are only worth a request when the pack could make a profit, or when its price isn't known without them */

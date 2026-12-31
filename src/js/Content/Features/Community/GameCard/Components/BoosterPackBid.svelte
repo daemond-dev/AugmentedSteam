@@ -2,6 +2,7 @@
     import {L} from "@Core/Localization/Localization";
     import {__loading} from "@Strings/_strings";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
+    import OtherAccountOrders from "@Content/Features/Community/GameCard/Components/OtherAccountOrders.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
@@ -39,6 +40,9 @@
                 <span role="alert">{pack.error}</span>
             {/if}
         </div>
+        {#if orders}
+            <OtherAccountOrders orders={orders.getOthers(pack.marketHash)} bid={pack.bid} isPack />
+        {/if}
     {/if}
 {/await}
 {#if orders?.pack}

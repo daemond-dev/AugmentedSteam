@@ -1,4 +1,5 @@
 <script lang="ts">
+    import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
     import {BidHashes, formatStep, getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
     import {formatCardsPrice} from "@Content/Modules/Market/packPrice";
     import Price from "@Content/Modules/Currency/Price";
@@ -34,6 +35,16 @@
     const cards = $derived(allCards.filter(({marketHash}) => !orders?.had(marketHash)));
     const ordered = $derived(allCards.filter(({marketHash}) => orders?.has(marketHash)).length);
     const ended = $derived(orders?.isLoaded ? allCards.length - cards.length - ordered : 0); // filled or cancelled
+
+    // The other account's orders for these cards. A higher bid goes over its own.
+    const competing = $derived.by(() => {
+        const labels: Map<string, number> = new Map();
+        for (const other of cards.flatMap(({marketHash}) => orders?.getOthers(marketHash) ?? [])) {
+            const label = getAccountLabel(other);
+            labels.set(label, (labels.get(label) ?? 0) + 1);
+        }
+        return Array.from(labels);
+    });
 
     let loading: BidType|null = $state(null);
     const loaded = $derived(cards.filter(card => card.bid).length);
@@ -120,6 +131,11 @@
                     {/if}
                 </span>
             </button>
+        {/each}
+        {#each competing as [label, count] (label)}
+            <span class="note competing">
+                {label} had a buy order for {count} of these cards. A higher bid from this account raises the price for both.
+            </span>
         {/each}
         {#if ordered > 0}
             <span class="note">

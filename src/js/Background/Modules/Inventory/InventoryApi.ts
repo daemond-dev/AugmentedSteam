@@ -13,7 +13,7 @@ import {EAction} from "@Background/EAction";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Errors from "@Core/Errors/Errors";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
-import summarizeInventory from "@Background/Modules/Inventory/summarizeInventory";
+import summarizeInventory, {getListedItems} from "@Background/Modules/Inventory/summarizeInventory";
 import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
 import {Unrecognized} from "@Background/background";
 
@@ -88,6 +88,7 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
 
             await this.saveCounts(summary);
             await this.saveSaleEvents(summary);
+            await this.saveListed(steamId, data).catch(e => console.error(e)); // the items work without it
             try {
                 await LocalStorage.set("inventory", summary);
             } catch (e) {
@@ -107,6 +108,12 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         // The database empties a store when its time is up, these stay until the items are loaded again
         await IndexedDB.setStoreExpiry("inv", CountsAge);
         await LocalStorage.set("inventory_counts", {steamId, retryAfter: 0});
+    }
+
+    /** The same reply marks what's up for sale. Kept for each account, so that two of them don't list the same thing unnoticed. */
+    private async saveListed(steamId: string, data: InventoryData): Promise<void> {
+        const saved = await LocalStorage.get("listed_items");
+        await LocalStorage.set("listed_items", {...saved, [steamId]: {loadedAt: Date.now(), items: getListedItems(data)}});
     }
 
     /** Keeps market pages from showing a gem cost for sale cards that aren't in SaleAppids yet */

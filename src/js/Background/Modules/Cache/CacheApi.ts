@@ -1,6 +1,7 @@
 import IndexedDB from "@Background/Db/IndexedDB";
 import type MessageHandlerInterface from "@Background/MessageHandlerInterface";
 import LocalStorage from "@Core/Storage/LocalStorage";
+import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
 import {EAction} from "@Background/EAction";
 import {Unrecognized} from "@Background/background";
 
@@ -29,9 +30,14 @@ export default class CacheApi implements MessageHandlerInterface{
                 "missing_items",
                 "craftable_games",
                 "craftable_packs",
+                "buy_orders",
+                "buy_orders_others",
+                "listed_items",
                 "badge_levels_others"
             );
         }
+        await keepOrdersOfOthers(); // before they're removed, what this account ordered matters to the next one
+
         await LocalStorage.remove(
             "currency",
             "wallet_currency",

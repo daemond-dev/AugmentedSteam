@@ -1,6 +1,7 @@
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
+import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 export interface TBuyOrder {
@@ -66,8 +67,10 @@ export default class BuyOrders {
     private static async save(steamId: string, orders: TBuyOrder[], loadedAt: number): Promise<void> {
         await this.change(async () => {
             const changedAt = await LocalStorage.get("buy_orders_changed") ?? 0;
+            await keepOrdersOfOthers(steamId);
             await LocalStorage.set("buy_orders", {
                 steamId,
+                loadedAt,
                 orders: orders.filter(({quantity}) => quantity > 0),
                 expiry: changedAt >= loadedAt ? 0 : loadedAt + MaxAge
             });

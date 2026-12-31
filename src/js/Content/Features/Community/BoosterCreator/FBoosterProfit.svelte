@@ -3,7 +3,10 @@
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
-    import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
+    import CraftPlan from "@Content/Features/Community/BoosterCreator/CraftPlan.svelte";
+    import {getAccountLabel, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
+    import OwnAccounts, {type OwnListing, type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
+    import {formatReadyTime} from "@Content/Modules/Market/readyTime";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
@@ -21,7 +24,7 @@
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import SoldCounts, {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
-    import getPackRows, {getListNote, getMarketUrl, getPackHash, getSetSize, getStaleRows, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import getPackRows, {getBidProfit, getListNote, getMarketUrl, getPackHash, getSetSize, getStaleRows, mergePacks, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -118,20 +121,15 @@
         switchTo: (steamId: string, appid: number) => void
     }
 
-    /** As Steam's own form counts them */
-    interface GemBalance {
-        tradable: number,
-        untradable: number
-    }
-
     interface Props {
-        packs: Pack[],
+        own: Pack[], // what the account that's signed in can craft
+        others: CraftAccount[], // as they were saved at their last visit
         accounts: Account[], // the one that's signed in comes first, empty when there are no others
         steamId: string|null, // of the account that's signed in
-        getGems: () => Promise<GemBalance|null> // read from the page again, it changes when a pack is made
+        readPage: () => Promise<{packs: Pack[], gems: GemBalance|null}> // both change when a pack is made
     }
 
-    let { packs: allPacks, accounts, steamId, getGems }: Props = $props();
+    let { own, others, accounts, steamId, readPage }: Props = $props();
 
     const appAccounts = (window as Window & {appAccounts?: AppAccounts}).appAccounts;
 
@@ -151,6 +149,11 @@
     let now: number = $state(Date.now()); // for the age of what's saved
     let unreadable: ReadonlySet<string> = $state.raw(new Set()); // market hashes whose sales failed to load, tried again after a reload
     let held = $state.raw<GemBalance|null>(null);
+    // svelte-ignore state_referenced_locally
+    let ownPacks: Pack[] = $state.raw(own);
+    const allPacks = $derived(mergePacks(ownPacks, others, now)); // a pack of the other account can be ready by now
+    let ownOrders: ReadonlyMap<string, OwnOrder[]> = $state.raw(new Map()); // of all accounts, up to a day old
+    let ownListings: ReadonlyMap<string, OwnListing[]> = $state.raw(new Map());
     let orders: ReadonlyMap<string, TBuyOrder> = $state.raw(new Map()); // the user's own buy orders for packs, from the saved list
     let bidding: number|null = $state(null); // the game whose current bid is loading
     let bidNote = $state.raw<{appid: number, text: string, isError: boolean}|null>(null);
@@ -189,8 +192,9 @@
     const basis: GemBasis = $derived(view === "flip" || (sack && getSackPrice(sack, gemBasis) === null) ? "listing" : gemBasis);
     const columns = $derived.by(() => view === "flip" ? FlipColumns : view === "open" ? OpenColumns : getCraftColumns(basis));
 
-    const packData = $derived({prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results});
+    const packData = $derived({prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results, ownOrders, ownListings});
     const rows = $derived(getPackRows(packs, {...packData, gemBasis: basis}));
+    const allRows = $derived(!account ? rows : getPackRows(allPacks, {...packData, gemBasis: basis})); // the plan is for all accounts
     // What's saved as a result is always counted at the lowest sack listing, so results of different days compare
     const listingRows = $derived(basis === "listing" ? rows : getPackRows(packs, packData));
     const isBeforeOnly = $derived(profitableBefore && view !== "open");
@@ -290,8 +294,9 @@
         ].filter(Boolean).join(", ");
     }
 
-    function isProfitable({profit, listProfit, flipProfit, buyProfit, openProfit, canBidToOpen}: PackRow): boolean {
-        return (view === "open" && canBidToOpen) || (view === "flip" ? [flipProfit, buyProfit] : view === "open" ? [openProfit] : [profit, listProfit]).some(amount => (amount ?? 0) > 0);
+    function isProfitable(row: PackRow): boolean {
+        const {listProfit, flipProfit, buyProfit, openProfit, canBidToOpen} = row;
+        return (view === "open" && canBidToOpen) || (view === "flip" ? [flipProfit, buyProfit] : view === "open" ? [openProfit] : [getBidProfit(row), listProfit]).some(amount => (amount ?? 0) > 0);
     }
 
     function pickView(key: View): void {
@@ -307,7 +312,7 @@
 
     async function loadSaved(): Promise<void> {
         // Prices, bids and cards of up to a day ago, the list shows the age of the older ones. An order only uses current ones, see bidToOpen.
-        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus, savedGames, savedResults, savedOrders, gems] = await Promise.all([
+        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus, savedGames, savedResults, savedOrders, page, savedOwnOrders, savedListings] = await Promise.all([
             ItemPrices.getKeptPacks(),
             MarketBids.getAllKept(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid),
@@ -318,9 +323,19 @@
             GameMarkets.getSaved(),
             PackResults.getAll(),
             steamId ? BuyOrders.getSaved(steamId) : null,
-            getGems().catch(() => null)
+            readPage().catch(e => {
+                console.error(e);
+                return null;
+            }),
+            steamId ? OwnAccounts.getOrders(steamId) : new Map<string, OwnOrder[]>(),
+            steamId ? OwnAccounts.getListings(steamId) : new Map<string, OwnListing[]>()
         ]);
-        held = gems;
+        if (page) {
+            ownPacks = page.packs;
+        }
+        held = page?.gems ?? null;
+        ownOrders = savedOwnOrders;
+        ownListings = savedListings;
         orders = new Map((savedOrders ?? [])
             .filter(order => order.appid === CommunityAppid && order.quantity > 0 && order.currency === currency)
             .map(order => [order.marketHash, order]));
@@ -352,6 +367,7 @@
         // Sales are kept for a shorter time than a result. When they're gone the profit if listed is too, the saved one stays.
         const isNew = (amount: number|null, saved: number|null) => amount !== null && amount !== saved;
         const checked = listingRows
+            .map(row => ({...row, profit: getBidProfit(row)})) // a buy order of the user's own isn't a sale
             .filter(({status, bidAt}) => (status === "checked" || status === "no-bids") && bidAt !== null && Math.abs(bidAt - loadedAt) < FreshAge)
             .filter(({bidAt, lastCheck, profit, listProfit, flipProfit}) => !lastCheck || lastCheck.at < bidAt!
                 || (lastCheck.at === bidAt && (lastCheck.now !== profit || isNew(listProfit, lastCheck.listed) || isNew(flipProfit, lastCheck.flip))))
@@ -631,6 +647,11 @@
         select.focus({preventScroll: true});
     }
 
+    /** Steam's own text says when a pack can be crafted again. One that was made on this page doesn't have it. */
+    function getReadyNote({availableAt, readyAt}: {availableAt: string|null, readyAt?: number|null}): string {
+        return availableAt ? ` Available again ${availableAt}.` : readyAt && readyAt > now ? ` Available again by ${formatReadyTime(readyAt)}.` : "";
+    }
+
     function getCrafters({isMine, others}: PackRow): string {
         const names = [...isMine ? [accounts[0]!] : [], ...others].map(getAccountLabel);
         return names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
@@ -668,6 +689,49 @@
     {/if}
 {/snippet}
 
+<!-- What the user's accounts already have for sale and want to buy, from the last time each of them was signed in -->
+{#snippet listings(row: PackRow)}
+    {#each row.ownListings as {steamId, name, copies, loadedAt} (steamId)}
+        <div class="note own">{getAccountLabel({steamId, name})} had {copies.toLocaleString("en-US")} for sale {formatAge(loadedAt, now)}</div>
+    {/each}
+    {#if row.ownListings.length > 1}
+        <div class="note own">Your accounts compete here. The cheaper copy sells first.</div>
+    {/if}
+{/snippet}
+
+{#snippet order({steamId, name, quantity, price, loadedAt}: OwnOrder)}
+    {@const age = formatAge(loadedAt, now)}
+    {age}, {getAccountLabel({steamId, name})} had a buy order for {quantity.toLocaleString("en-US")} at {formatPackPrice(price / 100, currency)}.
+{/snippet}
+
+{#snippet ownBid(row: PackRow)}
+    {#if row.ownBids.length > 0}
+        <div class="note own">
+            The highest bid may be your own.
+            {#each row.ownBids as own (own.steamId)}{@render order(own)}{/each}
+        </div>
+        <div class="note own" class:profit={(row.otherProfit ?? 0) > 0}>
+            {#if row.otherBid === null}
+                The bids of other people aren't known.
+            {:else if row.otherBid === 0}
+                Nobody else wants it.
+            {:else if row.otherProfit !== null}
+                {formatProfit(row.otherProfit, currency)} at the best other bid, {formatPackPrice(row.otherBid / 100, currency)}.
+            {/if}
+        </div>
+    {/if}
+{/snippet}
+
+<!-- For the views where the user would place an order. The one of this account is shown apart from these. -->
+{#snippet otherOrders(row: PackRow)}
+    {#each (ownOrders.get(row.hash) ?? []).filter(own => own.steamId !== steamId && own.currency === currency) as own (own.steamId)}
+        <div class="note own">
+            {@render order(own)}
+            {own.price >= (bids[row.hash]?.amount ?? 0) ? "A higher bid from this account raises the price for both." : ""}
+        </div>
+    {/each}
+{/snippet}
+
 {#snippet forSale(row: PackRow)}
     {row.forSale?.toLocaleString("en-US") ?? ""}
     {#if row.stockDays !== null && row.forSale}
@@ -685,11 +749,12 @@
             Lowest listing is {row.listingRatio.toFixed(1)} times the usual price
         </div>
     {/if}
+    {@render listings(row)}
 {/snippet}
 
 <!-- With two accounts the second pack sells to the next bid, the highest one often wants a single copy -->
 {#snippet copies(row: PackRow)}
-    {#if row.crafters > 1 && row.profit !== null}
+    {#if row.crafters > 1 && row.profit !== null && row.ownBids.length === 0}
         {#if row.wanted !== null && row.wanted < row.crafters}
             <div class="note copies">Only {row.wanted} wanted, {row.crafters} accounts can craft it</div>
         {:else if row.profitForAll !== null && row.nextBid !== null}
@@ -788,6 +853,9 @@
                 {/each}
             </select>
         </label>
+        {#each others as other (other.steamId)}
+            <p class="note seen">The packs of {getAccountLabel(other)} are from {formatAge(other.savedAt, now)}, when it last had this page open.</p>
+        {/each}
     {/if}
 
     {#if wasGemsOpened}
@@ -877,6 +945,11 @@
         </p>
     {/if}
 
+    {#if view === "craft" && accounts.length > 0 && sack}
+        <CraftPlan rows={allRows} {accounts} {others} {held} {sack} {currency} {now} {step} {basis} canSwitch={id => appAccounts?.steamIds.includes(id) ?? false}
+                   switchTo={(id, appid) => appAccounts?.switchTo(id, appid)} {pick} />
+    {/if}
+
     <div class="bar">
         <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
@@ -922,12 +995,12 @@
                                 <div>
                                     <button type="button" class="game" title={row.isMine ? "Select this game in the form above" : undefined} onclick={() => pick(row)}>{row.name}</button>
                                     {#if row.availableAt !== null}
-                                        <span class="note">Crafted already{accounts.length > 0 ? ` on ${getAccountLabel(accounts[0]!)}` : ""}.{row.availableAt ? ` Available again ${row.availableAt}.` : ""}</span>
+                                        <span class="note">Crafted already{accounts.length > 0 ? ` on ${getAccountLabel(accounts[0]!)}` : ""}.{getReadyNote(row)}{row.readyAt && row.readyAt <= now ? " That time has passed. Reload this page to craft it." : ""}</span>
                                     {/if}
                                     {#if accounts.length > 0}
                                         <div class="note">Craft with {getCrafters(row)}</div>
                                         {#each row.others.filter(({availableAt}) => availableAt !== null) as other (other.steamId)}
-                                            <div class="note">Crafted already on {getAccountLabel(other)}.{other.availableAt ? ` Available again ${other.availableAt}.` : ""}</div>
+                                            <div class="note">Crafted already on {getAccountLabel(other)}.{getReadyNote(other)}</div>
                                         {/each}
                                     {/if}
                                     {#if view !== "open" && getEarlierProfits(row) > 0}
@@ -966,6 +1039,7 @@
                                     {@render packPrice(row.bid)}
                                     {@render age("Bid", row.bidAt)}
                                 {/if}
+                                {@render otherOrders(row)}
                             </td>
                             <td class="number" data-label="Usual price">
                                 {#if row.listPrice !== null}
@@ -1025,7 +1099,7 @@
                                     {@const hasOldCards = isOld(row.cardsAt, now)}
                                     {@const isMissing = row.openBid === null && notFound.has(row.hash)}
                                     {@render packPrice(row.openBidLimit)}
-                                    {@const order = orders.get(row.hash)}
+                                    {@const ownOrder = orders.get(row.hash)}
                                     <div class="note">
                                         {isMissing ? "No market page with this name. The game may have been renamed." : row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatPackPrice(row.openBid / 100, currency)}` : "No bids"}
                                     </div>
@@ -1037,8 +1111,9 @@
                                     {:else if row.sold !== null}
                                         <div class="note">{row.sold.toLocaleString("en-US")} sold in 24 hours</div>
                                     {/if}
-                                    {#if order}
-                                        <div class="note order">Your buy order: {order.quantity.toLocaleString("en-US")} at {formatPackPrice(order.price / 100, currency)}</div>
+                                    {@render otherOrders(row)}
+                                    {#if ownOrder}
+                                        <div class="note order">Your buy order: {ownOrder.quantity.toLocaleString("en-US")} at {formatPackPrice(ownOrder.price / 100, currency)}</div>
                                     {:else if row.canBidToOpen}
                                         <div class="bid-buttons">
                                             {#each ["lowest", "above"] as const as type (type)}
@@ -1050,7 +1125,7 @@
                                             {/each}
                                         </div>
                                     {/if}
-                                    {#if !order && row.canBidToOpen && hasOldCards}
+                                    {#if !ownOrder && row.canBidToOpen && hasOldCards}
                                         <div class="note bid-note">The card prices are over an hour old. Load them again before you bid.</div>
                                     {/if}
                                     {#if !isMissing && !row.canBidToOpen && (row.openBid === null || isOld(row.bidAt, now))}
@@ -1089,7 +1164,7 @@
                             <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
                             <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
                             <td class="number" data-label="You receive">{@render packPrice(row.received)}</td>
-                            <td class="number" data-label={GemLabels[basis].profit} class:profit={(row.profit ?? 0) > 0}>
+                            <td class="number" data-label={GemLabels[basis].profit} class:profit={(row.profit ?? 0) > 0 && row.ownBids.length === 0}>
                                 {#if row.profit !== null}
                                     {formatProfit(row.profit, currency)}
                                 {:else if row.status === "unchecked"}
@@ -1108,6 +1183,7 @@
                                 {:else if row.status === "no-profit"}
                                     {@render age("Price", row.priceAt)}
                                 {/if}
+                                {@render ownBid(row)}
                                 {@render copies(row)}
                             </td>
                             <td class="number" data-label="Profit if listed" class:profit={(row.listProfit ?? 0) > 0}>
@@ -1353,7 +1429,7 @@
         color: #acb2b8;
     }
 
-    .profit {
+    .profit, .note.profit {
         color: #a4d007;
     }
 
@@ -1362,12 +1438,12 @@
     }
 
     /* Whole sentences in a column of numbers, they'd make it as wide as the sentence */
-    .thin, .copies, .under, .bid-note {
+    .thin, .copies, .under, .bid-note, .own {
         white-space: normal;
     }
 
     @media (min-width: 950px) {
-        .thin, .copies, .under, .bid-note {
+        .thin, .copies, .under, .bid-note, .own {
             min-width: 170px;
             max-width: 240px;
             margin-left: auto;
@@ -1376,7 +1452,7 @@
 
     /* On a phone the app shows a row as a grid of three narrow parts, this takes two of them */
     @media (max-width: 949px) {
-        td:has(.copies, .under, .bid-buttons, .bid-note) {
+        td:has(.copies, .under, .bid-buttons, .bid-note, .own) {
             grid-column: span 2;
         }
     }

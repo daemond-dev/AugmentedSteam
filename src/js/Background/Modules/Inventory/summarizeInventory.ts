@@ -35,6 +35,24 @@ function createItem(description: Description): InventoryItem {
     };
 }
 
+/** Up for sale on the market. Steam's own inventory page marks these. */
+function isListed({sealed, sealed_type}: Description): boolean {
+    return Boolean(sealed) && Number(sealed_type) === 1;
+}
+
+/** Copies by market hash */
+export function getListedItems({assets, descriptions}: InventoryData): Record<string, number> {
+    const hashes = new Map(descriptions.filter(isListed).map(d => [`${d.classid}_${d.instanceid}`, d.market_hash_name]));
+    const items: Record<string, number> = {};
+    for (const {classid, instanceid, amount} of assets) {
+        const hash = hashes.get(`${classid}_${instanceid}`);
+        if (hash) {
+            items[hash] = (items[hash] ?? 0) + (Number(amount) || 1);
+        }
+    }
+    return items;
+}
+
 /** Steam sends about 1.5 kB per item. This keeps what's needed, with copies of the same item together. */
 export default function summarizeInventory({assets, descriptions}: InventoryData): InventoryItem[] {
     const descriptionByClass = new Map(descriptions.map(d => [`${d.classid}_${d.instanceid}`, d]));
@@ -46,8 +64,7 @@ export default function summarizeInventory({assets, descriptions}: InventoryData
         if (!description?.market_hash_name) {
             continue;
         }
-        // Already up for sale, so it can't be sold again or turned into gems. Steam's own inventory page marks these.
-        if (description.sealed && Number(description.sealed_type) === 1) {
+        if (isListed(description)) { // it can't be sold again or turned into gems
             continue;
         }
 

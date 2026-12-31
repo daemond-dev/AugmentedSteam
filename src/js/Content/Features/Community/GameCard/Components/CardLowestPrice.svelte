@@ -6,6 +6,7 @@
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
+    import OtherAccountOrders from "@Content/Features/Community/GameCard/Components/OtherAccountOrders.svelte";
     import CardHighestBid from "@Content/Features/Community/GameCard/Components/CardHighestBid.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
@@ -87,6 +88,9 @@
 {/if}
 {#if order}
     <span class="order"><span>Your buy order:</span> {order.quantity.toLocaleString("en-US")} at {new Price(order.price / 100, order.currency).toString()}</span>
+{/if}
+{#if card && orders}
+    <OtherAccountOrders orders={orders.getOthers(card.marketHash)} bid={card.bid} />
 {/if}
 
 

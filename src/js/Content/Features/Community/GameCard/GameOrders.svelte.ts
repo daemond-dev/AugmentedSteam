@@ -1,4 +1,5 @@
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import OwnAccounts, {type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
 import {getLoadError} from "@Content/Modules/Market/loadError";
 
 const CommunityAppid = 753;
@@ -37,6 +38,7 @@ export default class GameOrders {
     #orders: TBuyOrder[] = $state.raw([]);
     #seen: ReadonlySet<string> = $state.raw(new Set());
     #isLoaded: boolean = $state(false);
+    #others: ReadonlyMap<string, OwnOrder[]> = $state.raw(new Map());
     readonly #pageTime: number = getPageTime();
 
     readonly #steamId: string;
@@ -55,6 +57,7 @@ export default class GameOrders {
     async load(): Promise<void> {
         this.loading = true;
         this.error = null;
+        await this.#loadOthers();
         try {
             await this.#addPlaced();
             this.#set(await this.#getOrders());
@@ -101,6 +104,7 @@ export default class GameOrders {
 
     /** What changed in other tabs. Sends nothing. */
     async refresh(): Promise<void> {
+        await this.#loadOthers();
         await this.#addPlaced();
         // After a failed load an old list would look like the current one
         const saved = this.#isLoaded ? await BuyOrders.getLatest(this.#steamId) : await BuyOrders.getSaved(this.#steamId);
@@ -109,6 +113,21 @@ export default class GameOrders {
             this.#isLoaded = true;
             this.error = null;
         }
+    }
+
+    /** What the user's other accounts want to buy, saved when each was signed in. Sends nothing, and the page works without it. */
+    async #loadOthers(): Promise<void> {
+        try {
+            this.#others = new Map(Array.from(await OwnAccounts.getOrders(this.#steamId), ([hash, orders]) => (
+                [hash, orders.filter(({steamId}) => steamId !== this.#steamId)] as const
+            )).filter(([hash, orders]) => orders.length > 0 && hash.startsWith(`${this.#appid}-`)));
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    getOthers(marketHash: string): OwnOrder[] {
+        return this.#others.get(marketHash) ?? [];
     }
 
     async #addPlaced(): Promise<void> {

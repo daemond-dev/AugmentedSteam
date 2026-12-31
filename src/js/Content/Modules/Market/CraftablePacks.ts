@@ -1,4 +1,5 @@
 import type {Pack, PackAccount} from "@Content/Features/Community/BoosterCreator/packList";
+import parseReadyTime from "@Content/Modules/Market/readyTime";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_craftable_packs";
@@ -7,7 +8,15 @@ const Day = 24 * 60 * 60 * 1000;
 export interface CraftAccount {
     steamId: string,
     name: string,
-    packs: Array<Pick<Pack, "appid"|"name"|"gems"|"availableAt">>
+    savedAt: number, // when it last had the page open, or made a pack there
+    gems: GemBalance|null, // null when an older version saved it
+    packs: Array<Pick<Pack, "appid"|"name"|"gems"|"availableAt"|"readyAt">>
+}
+
+/** As Steam's own form counts them */
+export interface GemBalance {
+    tradable: number,
+    untradable: number
 }
 
 /** The name on Steam's own page, empty when the page doesn't have it */
@@ -28,34 +37,54 @@ export function getAccountLabel({steamId, name}: Pick<PackAccount, "steamId"|"na
 /** Booster packs Steam lets each account craft. Only its Booster Pack Creator page has them, so it's from the last visit there. */
 export default class CraftablePacks {
 
-    /** @returns the name it's saved with, an older one when the page didn't have it */
-    static async save(steamId: string, name: string, packs: Pack[]): Promise<string> {
+    /**
+     * @returns the name it's saved with, an older one when the page didn't have it, and the packs with the time they can be crafted again
+     */
+    static async save(steamId: string, name: string, packs: Pack[], gems: GemBalance|null): Promise<{name: string, packs: Pack[]}> {
         return navigator.locks.request(LockName, async () => {
             const saved = await LocalStorage.get("craftable_packs");
-            const known = name || saved?.[steamId]?.name || "";
+            const before = saved?.[steamId];
+            const known = name || before?.name || "";
+            const now = Date.now();
+            const older = new Map(before?.packs.map(pack => [pack.appid, pack]));
+            const current = packs.map((pack): Pack => ({...pack, readyAt: this.getReadyTime(pack, older.get(pack.appid), now)}));
             await LocalStorage.set("craftable_packs", {
                 ...saved,
                 [steamId]: {
                     name: known,
-                    savedAt: Date.now(),
-                    packs: packs.map(({appid, name, gems, availableAt}) => ({appid, name, gems, availableAt}))
+                    savedAt: now,
+                    ...gems ? {gems} : {},
+                    packs: current.map(({appid, name, gems, availableAt, readyAt}) => ({appid, name, gems, availableAt, readyAt}))
                 }
             });
             await LocalStorage.remove("craftable_games"); // the older version, only of one account
-            return known;
+            return {name: known, packs: current};
         });
     }
 
-    /** Of the accounts that were used in this browser before */
+    /** A past time stays for a pack that wasn't crafted again since. One that can't be read is a day after the pack was first seen without it. */
+    private static getReadyTime({availableAt}: Pack, before: Pick<Pack, "availableAt"|"readyAt">|undefined, now: number): number|null {
+        const older = before?.readyAt ?? null;
+        if (availableAt === null) {
+            return older !== null && older <= now ? older : null;
+        }
+        return parseReadyTime(availableAt, now)
+            ?? (older !== null && older > now && (availableAt === "" || before?.availableAt === availableAt) ? older : now + Day);
+    }
+
+    /** Of the accounts that were used in this browser before. Whether a pack can be crafted by now is up to mergePacks. */
     static async getOthers(steamId: string): Promise<CraftAccount[]> {
-        const now = Date.now();
         return Object.entries(await LocalStorage.get("craftable_packs") ?? {})
             .filter(([id, {packs}]) => id !== steamId && packs.length > 0)
-            .map(([id, {name, savedAt, packs}]) => ({
+            .map(([id, {name, savedAt, gems, packs}]) => ({
                 steamId: id,
                 name,
-                // A pack can be crafted again after a day
-                packs: savedAt > now - Day ? packs : packs.map(pack => ({...pack, availableAt: null}))
+                savedAt,
+                gems: gems ?? null,
+                // An older version only saved Steam's text
+                packs: packs.map(pack => pack.availableAt !== null && !pack.readyAt
+                    ? {...pack, readyAt: parseReadyTime(pack.availableAt, savedAt) ?? savedAt + Day}
+                    : pack)
             }));
     }
 
