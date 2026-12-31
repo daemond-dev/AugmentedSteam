@@ -11,11 +11,15 @@ const Hour = 60 * 60 * 1000;
 const Day = 24 * Hour;
 const RecentDays = 30;
 const UsualDays = 90;
+const LastCopies = 5;
+export const MinSales = 3; // in 90 days, fewer say little about the price
 
-/** Sales of the last 30 days */
+/** Past sales, the count and the median are of the last 30 days */
 export interface RecentSales {
     count: number,
     median: number|null, // in hundredths, null without sales, or when the currency isn't sure
+    longCount: number, // in 90 days
+    expected: number|null, // what the next buyer should pay: also not more than the last few did. Null with too few sales.
     usual?: number|null // the lower one of the medians of 30 and 90 days, a short rise in price doesn't count. Missing in older saved ones.
 }
 
@@ -59,8 +63,9 @@ export default class SoldCounts {
         const currency = CurrencyManager.storeCurrency;
         const result: Record<string, RecentSales> = {};
         for (const [key, {recent, expiry}] of Object.entries(await LocalStorage.get("sold_counts") ?? {})) {
-            if (recent && recent.currency === currency && key.startsWith(`${appid}/`) && expiry > now) {
-                result[key.slice(`${appid}/`.length)] = {count: recent.count, median: recent.median, usual: recent.usual};
+            // Older saved ones have no count of 90 days
+            if (recent?.longCount !== undefined && recent.currency === currency && key.startsWith(`${appid}/`) && expiry > now) {
+                result[key.slice(`${appid}/`.length)] = {count: recent.count, median: recent.median, longCount: recent.longCount, expected: recent.expected ?? null, usual: recent.usual};
             }
         }
         return result;
@@ -159,10 +164,10 @@ export default class SoldCounts {
             count: Number(count)
         }));
         const count = (days: number) => sales.reduce((sum, sale) => sale.time > now - days * Day ? sum + sale.count : sum, 0);
-        const getMedian = (days: number): number|null => {
-            const total = count(days);
+        const getMedianOf = (part: typeof sales): number|null => {
+            const total = part.reduce((sum, sale) => sum + sale.count, 0);
             let seen = 0;
-            for (const sale of sales.filter(({time}) => time > now - days * Day).sort((a, b) => a.median - b.median)) {
+            for (const sale of [...part].sort((a, b) => a.median - b.median)) {
                 seen += sale.count;
                 if (seen * 2 >= total) {
                     return Math.round(sale.median * 100);
@@ -170,9 +175,25 @@ export default class SoldCounts {
             }
             return null;
         };
+        const getMedian = (days: number) => getMedianOf(sales.filter(({time}) => time > now - days * Day));
+
+        const last: typeof sales = [];
+        let missing = LastCopies;
+        for (const sale of sales.filter(({time}) => time > now - UsualDays * Day).sort((a, b) => b.time - a.time)) {
+            if (missing <= 0) {
+                break;
+            }
+            last.push({...sale, count: Math.min(sale.count, missing)});
+            missing -= sale.count;
+        }
+
+        const longCount = count(UsualDays);
         const median = isKnown ? getMedian(RecentDays) : null;
         const longMedian = isKnown ? getMedian(UsualDays) : null;
+        const medians = [median, longMedian, isKnown ? getMedianOf(last) : null].filter(amount => amount !== null);
         await this.save(appid, marketHash, count(1), now, {
+            longCount,
+            expected: longCount >= MinSales && medians.length > 0 ? Math.min(...medians) : null,
             count: count(RecentDays),
             median,
             usual: median !== null && longMedian !== null ? Math.min(median, longMedian) : longMedian,

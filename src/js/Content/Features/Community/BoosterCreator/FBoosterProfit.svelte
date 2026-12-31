@@ -13,8 +13,8 @@
     import {formatProfit} from "@Content/Modules/Market/profit";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
-    import getPackRows, {getMarketUrl, getPackHash, getSetSize, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import SoldCounts, {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
+    import getPackRows, {getListNote, getMarketUrl, getPackHash, getSetSize, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -57,7 +57,7 @@
         {key: "wanted", label: "Wanted", title: "How many copies people want to buy, at any price"},
         {key: "sold", label: "Sold in 24 hours"},
         {key: "bid", label: "Highest bid"},
-        {key: "listPrice", label: "Usual price", title: "The lowest listing, or the median price of the last 30 days if that's lower"},
+        {key: "listPrice", label: "Usual price", title: "What people recently paid, or the lowest listing if that's lower"},
         {key: "listReceived", label: "You receive"},
         {key: "flipProfit", label: "Profit"}
     ];
@@ -311,15 +311,15 @@
         return new Price(amount / 100, currency).toString();
     }
 
-    function getFlipNote({status, bid, listPrice}: PackRow): string {
-        switch (status) {
+    function getFlipNote(row: PackRow): string {
+        switch (row.status) {
             case "closed": return "Can't be sold";
             case "not-found": return "Not found";
             case "no-profit": return "Bids not checked";
             case "unchecked": return "Bids not loaded";
             case "unknown": return "";
         }
-        return bid === null ? "No bids" : listPrice === null ? "None for sale" : "";
+        return row.bid === null ? "No bids" : getListNote(row, true);
     }
 
     /** Steam's form listens to its own list */
@@ -364,7 +364,11 @@
     {#if row.sold !== null}
         {row.sold.toLocaleString("en-US")}
         {#if row.soldRecently !== null}
-            <div class="note">{row.soldRecently.toLocaleString("en-US")} in 30 days</div>
+            {#if row.soldRecently > 0 || row.soldLong === null}
+                <div class="note">{row.soldRecently.toLocaleString("en-US")} in 30 days</div>
+            {:else}
+                <div class="note">{row.soldLong.toLocaleString("en-US")} in 90 days</div>
+            {/if}
         {/if}
     {/if}
 {/snippet}
@@ -388,6 +392,8 @@
     <p>
         {#if view === "flip"}
             The profit is from buying a pack at the highest bid and selling it at its usual price, after fees.
+            The usual price is what people recently paid, or the lowest listing if that's lower.
+            It stays empty with fewer than {MinSales} sales in 90 days.
             Your order waits until somebody sells to you.
             Steam doesn't let you sell a pack from the market again for 7 days.
             Bids are only loaded for packs that could also make a profit when crafted.
@@ -400,7 +406,8 @@
         {:else}
             Both profits are after fees and the price of the gems. "Profit now" is from selling to the highest bid.
             "Profit if listed" is from putting the pack up for sale, once somebody buys it.
-            It uses the lowest listing, or the median price of the last 30 days if that's lower.
+            It uses what people recently paid, or the lowest listing if that's lower.
+            A pack with fewer than {MinSales} sales in 90 days gets no price, whatever it's listed for.
         {/if}
         Prices are saved for an hour.
     </p>
@@ -529,6 +536,8 @@
                                     {formatProfit(row.listProfit, currency)}
                                     <div class="note">at {new Price(row.listPrice / 100, currency).toString()}</div>
                                     <div class="note">{formatPerCard(row.listPrice / 100, currency)}</div>
+                                {:else}
+                                    <span class="note">{getListNote(row, false)}</span>
                                 {/if}
                             </td>
                         {/if}

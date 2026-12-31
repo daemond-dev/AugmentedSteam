@@ -4,7 +4,7 @@ import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
-import type {RecentSales} from "@Content/Modules/Market/SoldCounts";
+import {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/profit";
 
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
@@ -22,7 +22,8 @@ export interface PackRow extends Pack {
     cost: number|null, // this and the ones below are in hundredths
     received: number|null, // from the highest bid
     profit: number|null,
-    listPrice: number|null, // what buyers would pay if it was put up for sale
+    listPrice: number|null, // what buyers would pay if it was put up for sale, not known without its sales
+    listLimit: number|null, // received from the lowest listing, it can only be less. Infinity when nobody sells it.
     listProfit: number|null,
     bid: number|null, // the highest one, somebody who bids the same is next in line
     listReceived: number|null, // from the usual price
@@ -39,6 +40,7 @@ export interface PackRow extends Pack {
     wanted: number|null,
     sold: number|null, // in 24 hours
     soldRecently: number|null, // in 30 days
+    soldLong: number|null, // in 90 days
     needsStatus: boolean, // nobody sells it, that can mean Steam doesn't allow it anymore
     potential: number, // profit if the highest bid was as high as the lowest listing, it can't be higher
     status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"|"closed"
@@ -105,12 +107,13 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const savedBid = bids[hash];
     const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
     const row: PackRow = {
-        ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listProfit: null, bid: null, listReceived: null,
+        ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listLimit: null, listProfit: null, bid: null, listReceived: null,
         flipProfit: null, openCost: null, isBought: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
         forSale: bid?.forSale ?? price?.forSale ?? null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
         soldRecently: recent[hash]?.count ?? null,
+        soldLong: recent[hash]?.longCount ?? null,
         needsStatus: false
     };
 
@@ -132,11 +135,14 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     }
     row.cost = getGemsCost(pack.gems, sack.lowestListing);
 
-    // A cheaper copy sells first, and a high listing says little when people usually pay less
+    // A cheaper copy sells first. Anybody can ask for a high price, so a listing alone says nothing about what people pay.
     const listing = !isListed ? 0 : bid ? bid.lowestListing : Math.round((price?.value ?? 0) * 100);
-    const listPrices = [listing, recent[hash]?.median ?? 0].filter(amount => amount > 0);
-    if (listPrices.length > 0 && !isUnsure) {
-        row.listPrice = Math.min(...listPrices);
+    const expected = recent[hash]?.expected ?? null;
+    if ((isListed || isUnlisted) && !isUnsure) {
+        row.listLimit = listing > 0 ? getReceived(listing) : Infinity;
+    }
+    if (expected !== null && !isUnsure) {
+        row.listPrice = listing > 0 ? Math.min(listing, expected) : expected;
         row.listReceived = getReceived(row.listPrice);
         row.listProfit = row.listReceived - row.cost;
     }
@@ -181,9 +187,33 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
 }
 
 /** Sales are only worth a request when the pack could make a profit, or when its price isn't known without them */
-export function needsSales({status, soldRecently, profit, listProfit, flipProfit, isListed}: PackRow, isFlipping: boolean): boolean {
+export function needsSales(row: PackRow, isFlipping: boolean): boolean {
+    const {status, soldRecently, profit} = row;
     return soldRecently === null && (status === "checked" || status === "no-bids")
-        && ((profit ?? 0) > 0 || (listProfit ?? 0) > 0 || (isFlipping && (flipProfit ?? 0) > 0) || !isListed);
+        && ((profit ?? 0) > 0 || canProfit(row, false) || (isFlipping && canProfit(row, true)));
+}
+
+/** Whether putting it up for sale could make a profit, at the lowest listing */
+function canProfit({listLimit, cost, bid}: PackRow, isFlipping: boolean): boolean {
+    const paid = isFlipping ? bid : cost;
+    return listLimit !== null && paid !== null && listLimit > paid;
+}
+
+/** Why there's no profit from putting it up for sale */
+export function getListNote(row: PackRow, isFlipping: boolean): string {
+    if (row.listLimit === null) {
+        return "";
+    }
+    if (!canProfit(row, isFlipping)) {
+        return "No profit";
+    }
+    if (row.soldLong === null) {
+        return "Sales not loaded";
+    }
+    if (row.soldLong < MinSales) {
+        return `${row.soldLong > 0 ? `Only ${row.soldLong}` : "None"} sold in 90 days`;
+    }
+    return "Currency of the sales unknown";
 }
 
 /** Best profit first, then the ones that could still make one */
