@@ -223,18 +223,22 @@
         : staleBids);
     const oldPrices = $derived(view === "open" ? staleCosts.filter(({isListingFromBid}) => !isListingFromBid) : stalePrices);
     // Sales are the requests Steam allows fewest of. A pack with an old bid gets a newer bid first, it may not need them after that.
-    const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !isOld(row.bidAt, now) && !unreadable.has(row.hash)));
+    const missingSales = $derived(rows.filter(row => needsSales(row, view === "flip")));
+    const withoutSales = $derived(missingSales.filter(({bidAt, hash}) => !isOld(bidAt, now) && !unreadable.has(hash)));
     const cardBatches = $derived(CardValues.getBatches(rows
         .filter(row => !row.hasCards && row.status !== "closed")
         .map(row => ({appid: row.appid, setSize: getSetSize(row)}))));
 
     // The same goes for cards, old prices are loaded again before any of their sales
-    const cardsToCheck = $derived(sortRows(rows, "openProfit", true)
+    const withDearCards = $derived(sortRows(rows, "openProfit", true).filter(({cardsToCheck}) => cardsToCheck.length > 0));
+    const cardsToCheck = $derived(withDearCards
         .filter(row => !isOld(row.cardsAt, now))
         .flatMap(row => row.cardsToCheck)
         .filter(hash => !unreadable.has(hash)));
 
-    const step = $derived.by(() => unpriced.length > 0 || !sack || isSackOld ? "prices"
+    // Every text that points to the button uses this name for what it loads
+    const step = $derived.by(() => unpriced.length > 0 ? "prices"
+        : !sack || isSackOld ? "gem price"
         : view === "open" && cardBatches.length > 0 ? "cards"
         : view === "open" && cardsToCheck.length > 0 ? "card sales"
         : view === "open" && staleCardBatches.length > 0 ? "newer cards"
@@ -243,6 +247,7 @@
         : oldBids.length > 0 ? "newer bids" : oldPrices.length > 0 ? "newer prices" : null);
     const requests = $derived(step === "prices"
         ? Math.ceil(unpriced.length / PacksPerSearch) + (sack && !isSackOld ? 0 : 1)
+        : step === "gem price" ? 1
         : step === "cards" ? cardBatches.length : step === "card sales" ? cardsToCheck.length : step === "bids" ? unchecked.length
         : step === "newer cards" ? staleCardBatches.length : step === "newer bids" ? oldBids.length
         : step === "newer prices" ? Math.ceil(oldPrices.length / PacksPerSearch) : withoutSales.length);
@@ -250,10 +255,11 @@
     // One request can have the prices of many packs, so the button gives both numbers
     const what = $derived.by(() => {
         switch (step) {
-            case "prices": return unpriced.length > 0 ? `prices for ${countOf(unpriced.length, "pack")}` : "gem price";
+            case "prices": return `prices for ${countOf(unpriced.length, "pack")}`;
+            case "gem price": return step;
             case "cards": return `cards for ${countOf(cardBatches.flat().length, "pack")}`;
             case "newer cards": return `newer cards for ${countOf(staleCardBatches.flat().length, "pack")}`;
-            case "card sales": return `sales for ${countOf(cardsToCheck.length, "card")}`;
+            case "card sales": return `card sales for ${countOf(cardsToCheck.length, "card")}`;
             case "bids": return `bids for ${countOf(unchecked.length, "pack")}`;
             case "newer bids": return `newer bids for ${countOf(oldBids.length, "pack")}`;
             case "newer prices": return `newer prices for ${countOf(oldPrices.length, "pack")}`;
@@ -265,20 +271,37 @@
     const hasShared = $derived(!account && rows.some(({isMine, others}) => Number(isMine) + others.length > 1));
     const leftOut = $derived.by(() => {
         const saved = rows.filter(({appid, status}) => status !== "closed" && prices.has(appid)).length;
+        const closed = rows.filter(({status}) => status === "closed").length;
+        const oldBid = missingSales.filter(({bidAt}) => isOld(bidAt, now)).length;
+        const failed = missingSales.filter(({bidAt, hash}) => !isOld(bidAt, now) && unreadable.has(hash)).length;
+        const oldCards = withDearCards.filter(({cardsAt}) => isOld(cardsAt, now)).length;
+        const failedCards = withDearCards.filter(({cardsAt}) => !isOld(cardsAt, now))
+            .flatMap(({cardsToCheck}) => cardsToCheck).filter(hash => unreadable.has(hash)).length;
+        const verb = (amount: number) => amount === 1 ? "is" : "are";
+        const closedNote = closed > 0 ? `${countOf(closed, "pack")} that can no longer be sold ${verb(closed)} left out.` : "";
         const reasons: Record<string, string[]> = {
             "prices": [
-                saved > 0 && unpriced.length > 0 ? `${countOf(saved, "pack")} with a saved price ${saved === 1 ? "is" : "are"} left out.` : "",
-                unpriced.length > 0 && (!sack || isSackOld) ? "One of the requests is for the gem price." : ""
+                saved > 0 ? `${countOf(saved, "pack")} with a saved price ${verb(saved)} left out.` : "",
+                closedNote,
+                !sack || isSackOld ? "One of the requests is for the gem price." : ""
             ],
-            "bids": ["Packs with a saved bid are left out, and so are packs that can't make a profit at their lowest listing."],
-            "sales": ["Packs with saved sales are left out, and so are packs that can't make a profit."],
-            "cards": ["Packs with saved card prices are left out."],
-            "card sales": ["Only cards listed far above the rest of their set are checked."],
+            "bids": ["Packs with a saved bid are left out, and so are packs that can't make a profit at their lowest listing.", closedNote],
+            "sales": [
+                "Packs with saved sales are left out, and so are packs that can't make a profit.",
+                oldBid > 0 ? `${countOf(oldBid, "pack")} with a bid older than an hour ${oldBid === 1 ? "needs" : "need"} a newer bid first.` : "",
+                failed > 0 ? `${countOf(failed, "pack")} whose sales failed to load ${verb(failed)} left out until you reload this page.` : ""
+            ],
+            "cards": ["Packs with saved card prices are left out.", closedNote],
+            "card sales": [
+                "Only cards listed far above the rest of their set are checked.",
+                oldCards > 0 ? `${countOf(oldCards, "pack")} with card prices older than an hour ${oldCards === 1 ? "needs" : "need"} newer ones first.` : "",
+                failedCards > 0 ? `${countOf(failedCards, "card")} whose sales failed to load ${verb(failedCards)} left out until you reload this page.` : ""
+            ],
             "newer bids": ["Only bids older than an hour are loaded again."],
             "newer prices": ["Only prices older than an hour are loaded again."],
             "newer cards": ["Only card prices older than an hour are loaded again."]
         };
-        const isShared = hasShared && step !== "card sales" && what !== "gem price";
+        const isShared = hasShared && step !== "card sales" && step !== "gem price";
         return [...reasons[step ?? ""] ?? [], isShared ? "A game that several accounts can craft counts once." : ""].filter(Boolean).join(" ");
     });
 
@@ -557,7 +580,8 @@
 
     async function load(signal: AbortSignal, report: (text: string) => void): Promise<void> {
         switch (step) {
-            case "prices": return loadPrices(signal, report);
+            case "prices":
+            case "gem price": return loadPrices(signal, report);
             case "bids": return loadBids(signal, report);
             case "cards": return loadCards(signal, report);
             case "card sales": return loadCardSales(signal, report);
@@ -983,7 +1007,7 @@
     {/if}
 
     <LoadBar {step} {what} {requests} {leftOut} delay={step === "sales" || step === "card sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
-             note={view !== "open" && step === "prices" && unchecked.length > 0 ? "Bids can be loaded once all prices are." : ""} />
+             note={view === "open" || unchecked.length === 0 ? "" : step === "prices" ? "Bids can be loaded once all prices are." : step === "gem price" ? "Bids can be loaded once the gem price is." : ""} />
 
     {#if sack && isSackOld}
         <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}. The costs use it until you load it again.</p>

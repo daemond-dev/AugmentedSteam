@@ -223,8 +223,10 @@
 
 {#if pack}
     <section aria-label="Market prices for {pack.name}">
-        <a href={link} target="_blank">{isMissing ? "Search the market for this game" : "View on the market"}</a>
-        <a href={getBadgeUrl(pack.appid)} target="_blank">View badge</a>
+        <div class="links">
+            <a href={link} target="_blank">{isMissing ? "Search the market for this game" : "View on the market"}</a>
+            <a href={getBadgeUrl(pack.appid)} target="_blank">View badge</a>
+        </div>
         {#if isMissing}
             <p>This pack wasn't found on the market. The game may have been renamed.</p>
         {:else if isClosed}
@@ -299,8 +301,11 @@
         color: #66c0f4;
     }
 
-    a + a {
-        margin-left: 16px;
+    /* A link that moves to the next line starts under the first one */
+    .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
     }
 
     a:hover {
