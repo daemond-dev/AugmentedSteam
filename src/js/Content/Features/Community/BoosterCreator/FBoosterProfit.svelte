@@ -126,7 +126,7 @@
     let limit: number = $state(choices.limit);
     let account: string = $state(isKnown(choices.account) ? choices.account : ""); // all of them when it's empty
     $effect(() => saveChoices(ChoicesKey, {view, search, profitableOnly, sortColumn, isDescending, limit, account}));
-    let notMine: number|null = $state(null); // the game that was picked, but only another account can craft
+    let notMine: number|null = $state(null); // the game that was picked, but only another account can craft now
 
     const packs = $derived(!account ? allPacks : allPacks.filter(({isMine, others}) =>
         account === accounts[0]!.steamId ? isMine : others.some(({steamId}) => steamId === account)));
@@ -277,7 +277,11 @@
             try {
                 await SoldCounts.loadRecent(CommunityAppid, hash, {delay: SalesDelay, signal});
             } catch (e) {
-                if (signal.aborted || e instanceof RateLimitError || failed.length + 1 === MaxFailures || hashes.length === 1) {
+                if (signal.aborted || e instanceof RateLimitError || failed.length + 1 === MaxFailures) {
+                    throw e;
+                }
+                if (hashes.length === 1) {
+                    unreadable = new Set([...unreadable, hash]); // or every click would ask for it again
                     throw e;
                 }
                 console.error(e);
@@ -289,6 +293,7 @@
             [sold, recent] = await Promise.all([SoldCounts.getAllSaved(CommunityAppid), SoldCounts.getAllRecent(CommunityAppid)]);
         }
         if (failed.length > 0) {
+            unreadable = new Set([...unreadable, ...failed]);
             throw new Error("Failed to load the last sales");
         }
     }
@@ -345,8 +350,9 @@
     }
 
     /** Steam's form listens to its own list */
-    function pick({appid, isMine}: PackRow): void {
-        notMine = isMine ? null : appid;
+    function pick({appid, isMine, availableAt, others}: PackRow): void {
+        const isForOthers = !isMine || (availableAt !== null && others.some(other => other.availableAt === null));
+        notMine = isForOthers ? appid : null;
         if (!isMine) {
             return;
         }
@@ -498,7 +504,7 @@
                                 <div>
                                     <button type="button" class="game" title={row.isMine ? "Select this game in the form above" : undefined} onclick={() => pick(row)}>{row.name}</button>
                                     {#if row.availableAt !== null}
-                                        <span class="note">Crafted already.{row.availableAt ? ` Available again ${row.availableAt}.` : ""}</span>
+                                        <span class="note">Crafted already{accounts.length > 0 ? ` on ${getAccountLabel(accounts[0]!)}` : ""}.{row.availableAt ? ` Available again ${row.availableAt}.` : ""}</span>
                                     {/if}
                                     {#if accounts.length > 0}
                                         <div class="note">Craft with {getCrafters(row)}</div>
@@ -508,8 +514,10 @@
                                     {/if}
                                     {#if notMine === row.appid}
                                         <div class="not-mine" role="status">
-                                            The account you're signed in to can't craft this pack.
-                                            {#each row.others as other (other.steamId)}
+                                            {row.isMine
+                                                ? "The account you're signed in to crafted this pack already."
+                                                : "The account you're signed in to can't craft this pack."}
+                                            {#each row.others.filter(other => !row.isMine || other.availableAt === null) as other (other.steamId)}
                                                 {#if appAccounts?.steamIds.includes(other.steamId)}
                                                     <div>
                                                         <button type="button" class="btn_grey_grey btn_medium" onclick={() => appAccounts.switchTo(other.steamId, row.appid)}>
@@ -610,7 +618,9 @@
                 {:else}
                     <tr>
                         <td colspan={columns.length}>
-                            {#if search.trim()}
+                            {#if packs.length === 0}
+                                {getAccountLabel(accounts.find(({steamId}) => steamId === account) ?? accounts[0]!)} has no booster packs to craft. Pick another account to see more.
+                            {:else if search.trim()}
                                 No games match. Clear the search{profitableOnly ? " or untick Profitable only" : ""} to see more.
                             {:else if step}
                                 No profit found yet. Load {step} to check more packs.

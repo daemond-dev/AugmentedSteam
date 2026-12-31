@@ -1,6 +1,7 @@
 import type {InventoryItem} from "@Background/Modules/Inventory/_types";
 import RequestData from "@Content/Modules/Data/RequestData";
 import RefusedError from "@Content/Modules/Market/RefusedError";
+import SignedOutError from "@Content/Modules/Market/SignedOutError";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import type UserInterface from "@Content/Modules/User/UserInterface";
 import {HTTPError} from "@Core/Errors/Errors";
@@ -29,7 +30,7 @@ export default class ItemActions {
 
     private static getSessionId(user: UserInterface): string {
         if (!user.sessionId) {
-            throw new RefusedError("You're signed out. Sign in, then reload this page.");
+            throw new SignedOutError();
         }
         return user.sessionId;
     }

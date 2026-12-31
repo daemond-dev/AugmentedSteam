@@ -353,7 +353,7 @@
                 {/if}
 
                 <div class="summary">
-                    {listed.length.toLocaleString("en-US")} different items, {totalCopies.toLocaleString("en-US")} counting copies
+                    {listed.length.toLocaleString("en-US")} different {listed.length === 1 ? "item" : "items"}, {totalCopies.toLocaleString("en-US")} counting copies
                 </div>
 
                 {#each limitGroups(groups, limit) as group (group.key)}

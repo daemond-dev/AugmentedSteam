@@ -125,6 +125,8 @@
             <span class="note">
                 {#if cards.length + ended === 0}
                     You have a buy order for every remaining card.
+                {:else if cards.length === 0}
+                    You have a buy order for {ordered} remaining {ordered === 1 ? "card" : "cards"}.
                 {:else}
                     Leaves out {ordered} {ordered === 1 ? "card" : "cards"} you have a buy order for.
                 {/if}

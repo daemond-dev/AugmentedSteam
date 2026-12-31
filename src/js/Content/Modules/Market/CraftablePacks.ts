@@ -24,18 +24,21 @@ export function getAccountLabel({steamId, name}: Pick<PackAccount, "steamId"|"na
 /** Booster packs Steam lets each account craft. Only its Booster Pack Creator page has them, so it's from the last visit there. */
 export default class CraftablePacks {
 
-    static async save(steamId: string, name: string, packs: Pack[]): Promise<void> {
-        await navigator.locks.request(LockName, async () => {
+    /** @returns the name it's saved with, an older one when the page didn't have it */
+    static async save(steamId: string, name: string, packs: Pack[]): Promise<string> {
+        return navigator.locks.request(LockName, async () => {
             const saved = await LocalStorage.get("craftable_packs");
+            const known = name || saved?.[steamId]?.name || "";
             await LocalStorage.set("craftable_packs", {
                 ...saved,
                 [steamId]: {
-                    name: name || saved?.[steamId]?.name || "",
+                    name: known,
                     savedAt: Date.now(),
                     packs: packs.map(({appid, name, gems, availableAt}) => ({appid, name, gems, availableAt}))
                 }
             });
             await LocalStorage.remove("craftable_games"); // the older version, only of one account
+            return known;
         });
     }
 

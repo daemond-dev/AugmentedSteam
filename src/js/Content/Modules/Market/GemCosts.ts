@@ -31,7 +31,7 @@ export default class GemCosts {
     static async getPrice(gems: number): Promise<Price|null> {
         const sack = await this.getSack();
         return sack.lowestListing > 0
-            ? new Price(sack.lowestListing / 100 * gems / GemsPerSack, sack.currency)
+            ? new Price(Math.round(sack.lowestListing * gems / GemsPerSack) / 100, sack.currency) // rounded like getGemsCost
             : null;
     }
 
