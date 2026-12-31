@@ -106,7 +106,7 @@
         row.name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || isProfitable(row))
     ), sortColumn, isDescending));
 
-    const unpriced = $derived(packs.filter(({appid}) => !prices.has(appid)));
+    const unpriced = $derived(rows.filter(({appid, status}) => status !== "closed" && !prices.has(appid)));
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
     const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !unreadable.has(row.hash)));
     const cardBatches = $derived(CardValues.getBatches(rows
@@ -368,7 +368,7 @@
 
     {#if wasGemsOpened}
         <div hidden={view !== "gems"}>
-            <GemItemList {packs} />
+            <GemItemList packs={packs.filter(({appid}) => games.get(appid) !== false)} />
         </div>
     {/if}
 
@@ -399,6 +399,17 @@
     <div class="bar">
         <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
+        <!-- In place of the column names on a phone -->
+        <div class="sort-by">
+            <select aria-label="Sort by" value={sortColumn} onchange={e => sortBy(e.currentTarget.value as SortColumn)}>
+                {#each columns as {key, label} (key)}
+                    <option value={key}>Sort by {label.toLowerCase()}</option>
+                {/each}
+            </select>
+            <button type="button" class="btn_grey_grey btn_medium" onclick={() => sortBy(sortColumn)}>
+                <span>{sortColumn === "name" ? (isDescending ? "Z to A" : "A to Z") : isDescending ? "Highest first" : "Lowest first"}</span>
+            </button>
+        </div>
     </div>
 
     <div class="scroll">
@@ -480,15 +491,13 @@
                                 {/if}
                             </td>
                         {:else}
-                            <td class="number">{row.gems.toLocaleString("en-US")}</td>
-                            <td class="number">{@render packPrice(row.cost)}</td>
-                            <td class="number">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
-                            <td class="number">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
-                            <td class="number">
-                                {@render sales(row)}
-                            </td>
-                            <td class="number">{@render packPrice(row.received)}</td>
-                            <td class="number" class:profit={(row.profit ?? 0) > 0}>
+                            <td class="number" data-label="Gems">{row.gems.toLocaleString("en-US")}</td>
+                            <td class="number" data-label="Cost">{@render packPrice(row.cost)}</td>
+                            <td class="number" data-label="For sale">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
+                            <td class="number" data-label="You receive">{@render packPrice(row.received)}</td>
+                            <td class="number" data-label="Profit now" class:profit={(row.profit ?? 0) > 0}>
                                 {#if row.profit !== null}
                                     {formatProfit(row.profit, currency)}
                                 {:else if row.status === "unchecked"}
@@ -503,7 +512,7 @@
                                     <span class="note" title="Steam has no market page with this name. The game may have been renamed.">Not found</span>
                                 {/if}
                             </td>
-                            <td class="number" class:profit={(row.listProfit ?? 0) > 0}>
+                            <td class="number" data-label="Profit if listed" class:profit={(row.listProfit ?? 0) > 0}>
                                 {#if row.listProfit !== null && row.listPrice !== null}
                                     {formatProfit(row.listProfit, currency)}
                                     <div class="note">at {new Price(row.listPrice / 100, currency).toString()}</div>
@@ -597,6 +606,22 @@
 
     input[type="search"] {
         width: 220px;
+        padding: 6px 8px;
+        border: 1px solid #000000;
+        border-radius: 3px;
+        background: #1b1d22;
+        color: #dfe3e6;
+        font: inherit;
+    }
+
+    .sort-by {
+        display: none;
+        gap: 8px;
+    }
+
+    .sort-by select {
+        flex: 1;
+        min-width: 0;
         padding: 6px 8px;
         border: 1px solid #000000;
         border-radius: 3px;
