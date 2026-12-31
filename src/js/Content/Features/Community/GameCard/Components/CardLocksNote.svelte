@@ -9,9 +9,9 @@
     let { locks }: Props = $props();
 
     const totals = $derived(locks.totals);
-    // Items loaded later can have copies this page doesn't count yet
+    // Items loaded later can have copies this page doesn't count yet, or miss ones it still counts. Loading them again changes nothing.
     const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > performance.timeOrigin);
-    const canLoad = $derived(!locks.summary || totals.unchecked > 0 || (totals.hasGone && !isPageOlder) || totals.hasUnread);
+    const canLoad = $derived(!locks.summary || ((totals.unchecked > 0 || totals.hasGone) && !isPageOlder) || totals.hasUnread);
 </script>
 
 
@@ -24,17 +24,21 @@
         {:else if !totals.isPending}
             <div>
                 {#if totals.locked > 0}
-                    {totals.locked.toLocaleString("en-US")} of your cards on this page {totals.locked === 1 ? "is" : "are"} trade locked.
-                    {totals.hasDates ? "Steam gives no time zone for the unlock time, so a card can unlock up to about a day before the date shown." : ""}
+                    {totals.isMinimum ? "At least " : ""}{totals.locked.toLocaleString("en-US")} of your cards on this page {totals.locked === 1 ? "is" : "are"} trade locked.
                 {:else if totals.unchecked === 0 && !totals.hasGone}
-                    None of your cards on this page were trade locked when your items were loaded.
+                    None of your saved copies of these cards are trade locked now.
+                {/if}
+                {#if totals.hasDates}
+                    Steam gives no time zone for the unlock time, so a card can unlock up to about a day before the date shown.
                 {/if}
                 {#if totals.unchecked > 0}
                     {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card isn't" : "cards aren't"} in your saved items. {totals.unchecked === 1 ? "It hasn't" : "They haven't"} been checked for trade locks.
                 {/if}
                 {#if totals.hasGone}
                     Some cards have fewer copies on this page than in your saved items.
-                    {isPageOlder ? "Reload this page to update it." : ""}
+                {/if}
+                {#if isPageOlder && (totals.unchecked > 0 || totals.hasGone)}
+                    Reload this page to update it.
                 {/if}
                 {#if totals.hasUnread}
                     Load your items again to see the missing dates.
@@ -47,7 +51,7 @@
                 {#if locks.loading}
                     Loading your items…
                 {:else}
-                    Load items ({locks.requests === null ? "1 request for every 2,000 items" : `${locks.requests} ${locks.requests === 1 ? "request" : "requests"}`})
+                    Load items ({locks.requests === null ? "1 request for every 2,000 items" : `about ${locks.requests} ${locks.requests === 1 ? "request" : "requests"}`})
                 {/if}
             </button>
         {/if}

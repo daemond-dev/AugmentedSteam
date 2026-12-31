@@ -22,9 +22,10 @@ export interface CardStatus {
     locks: CardLock[], // the earliest first
     unchecked: number, // copies on the page that aren't in the saved items. Nothing says if they can be traded.
     listed: number, // up for sale when the items were loaded, the page may count these too
-    gone: { // the page has fewer copies than the saved items, and nobody knows which ones are left
-        saved: number,
-        locked: number
+    locked: number, // copies on the page that are locked for certain
+    isMinimum: boolean, // there can be more of them
+    gone: { // some saved copies are locked and the page has fewer copies, nobody knows which ones are left
+        saved: number
     }|null
 }
 
@@ -65,8 +66,12 @@ export default class CardLocks {
         const saved = await LocalStorage.get("inventory");
         if (saved?.steamId === this.#steamId) {
             // The ones loaded here can be newer, when they were too many to save
-            if (saved.loadedAt >= (this.summary?.loadedAt ?? 0)) {
+            const loadedAt = this.summary?.loadedAt ?? 0;
+            if (saved.loadedAt >= loadedAt) {
                 this.summary = saved;
+                if (saved.loadedAt > loadedAt) {
+                    this.error = null; // of a load before these
+                }
             }
         } else {
             this.isTooLarge = !saved && (await LocalStorage.get("inventory_counts"))?.steamId === this.#steamId;
@@ -141,10 +146,6 @@ export default class CardLocks {
         const saved = assets.reduce((sum, asset) => sum + asset.amount, 0);
         const locked = assets.filter(asset => isTradeLocked(asset, this.#now));
         const lockedCopies = locked.reduce((sum, asset) => sum + asset.amount, 0);
-        if (copies < saved) {
-            return {locks: [], unchecked: 0, listed: 0, gone: lockedCopies > 0 ? {saved, locked: lockedCopies} : null};
-        }
-
         // Together by day, that's all that is shown
         const locks: Map<string, CardLock> = new Map();
         for (const {tradableAt, amount} of locked) {
@@ -152,12 +153,16 @@ export default class CardLocks {
             const lock = locks.get(key);
             locks.set(key, {until: tradableAt ?? null, copies: (lock?.copies ?? 0) + amount});
         }
-        const unchecked = copies - saved;
+        const missing = Math.max(0, saved - copies);
+        const unchecked = Math.max(0, copies - saved);
+        const certain = Math.max(0, lockedCopies - missing); // the missing ones can all be locked ones, made into a badge or gems
         return {
             locks: Array.from(locks.values()).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity)),
             unchecked,
             listed: unchecked > 0 ? this.#getListed(name) : 0,
-            gone: null
+            locked: certain,
+            isMinimum: certain < Math.min(copies, lockedCopies),
+            gone: missing > 0 && lockedCopies > 0 ? {saved} : null
         };
     }
 
@@ -167,7 +172,8 @@ export default class CardLocks {
         const locks = known.flatMap(status => status.locks);
         return {
             isPending: known.length < statuses.length,
-            locked: locks.reduce((sum, {copies}) => sum + copies, 0),
+            locked: known.reduce((sum, {locked}) => sum + locked, 0),
+            isMinimum: known.some(({isMinimum}) => isMinimum),
             unchecked: known.reduce((sum, {unchecked}) => sum + unchecked, 0),
             hasGone: known.some(({gone}) => gone !== null),
             hasDates: locks.some(({until}) => until !== null),
@@ -177,9 +183,14 @@ export default class CardLocks {
         };
     });
 
-    /** Of all items, for the number of requests. Null when nothing is saved. */
+    /** About how many a load takes, items can have come or gone since the last one. Null when nothing is saved. */
     get requests(): number|null {
-        const count = this.summary?.items.reduce((sum, {assets}) => sum + assets.length, 0);
-        return count === undefined ? null : Math.max(1, Math.ceil(count / 2000));
+        if (!this.summary) {
+            return null;
+        }
+        // Older saved items don't have the count. What's up for sale is in Steam's reply too, but not in the items.
+        const count = this.summary.assetCount ?? this.summary.items.reduce((sum, {assets}) => sum + assets.length, 0)
+            + Object.values(this.#listed).reduce((sum, copies) => sum + copies, 0);
+        return Math.max(1, Math.ceil(count / 2000));
     }
 }

@@ -81,10 +81,11 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
     private async load(steamId: string): Promise<InventorySummary> {
         this.removedAssets.clear();
         const data = await this.loadInventory(steamId, ContextId.CommunityItems);
+        const assetCount = data.assets.length;
 
         return await navigator.locks.request(LockName, async () => {
             data.assets = data.assets.filter(({assetid}) => !this.removedAssets.has(assetid));
-            const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now()};
+            const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now(), assetCount};
 
             await this.saveCounts(summary);
             await this.saveSaleEvents(summary);

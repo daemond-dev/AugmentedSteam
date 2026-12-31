@@ -20,11 +20,8 @@
 
 {#if status}
     {#each status.locks as {until, copies} (until)}
-        <div class="as-lock">{copies.toLocaleString("en-US")} trade locked{until === null ? ", date not known" : ` until ${format(until)}`}</div>
+        <div class="as-lock">{copies.toLocaleString("en-US")}{status.gone ? ` of ${status.gone.saved.toLocaleString("en-US")} saved copies` : ""} trade locked{until === null ? ", date not known" : " until "}{#if until !== null}<span>{format(until)}</span>{/if}</div>
     {/each}
-    {#if status.gone}
-        <div class="as-lock">{status.gone.locked.toLocaleString("en-US")} of {status.gone.saved.toLocaleString("en-US")} were trade locked when your items were loaded.</div>
-    {/if}
     {#if status.unchecked > 0}
         <div class="as-unchecked">{status.unchecked.toLocaleString("en-US")} not checked{status.listed > 0 ? `. You had ${status.listed.toLocaleString("en-US")} listed for sale.` : ""}</div>
     {/if}
@@ -40,6 +37,10 @@
         font-size: 12px;
         line-height: 1.3;
         text-align: left;
+    }
+
+    span {
+        white-space: nowrap;
     }
 
     .as-lock {

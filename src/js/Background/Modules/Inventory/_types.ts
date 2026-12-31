@@ -95,7 +95,8 @@ export const enum ItemType {
 export interface InventorySummary {
     steamId: string,
     loadedAt: number,
-    items: InventoryItem[]
+    items: InventoryItem[],
+    assetCount?: number // of all items in Steam's reply, also those left out of the items here. Missing in older saved items.
 }
 
 export interface ItemCountsResponse {
