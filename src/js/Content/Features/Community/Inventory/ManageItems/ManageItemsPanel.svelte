@@ -30,6 +30,7 @@
     import {onMount, tick} from "svelte";
 
     const PageSize = 200;
+    const MaxAge = 60 * 60 * 1000; // items can also be sold or traded on another device
 
     interface Props {
         user: UserInterface,
@@ -161,13 +162,32 @@
         }
     }
 
+    // Items can be traded or used for a badge on other pages. The list was saved before this one opened, or before the user came back.
+    let returnedAt = Date.now();
+
+    async function loadItems(refresh: boolean): Promise<void> {
+        const old = items;
+        summary = await InventoryApiFacade.getItems(refresh);
+        selection = withoutMissing(selection, old, summary.items);
+    }
+
+    async function checkItems(): Promise<void> {
+        const loadedAt = summary?.loadedAt ?? 0;
+        if (loadedAt < returnedAt || loadedAt < Date.now() - MaxAge) {
+            try {
+                await loadItems(true);
+            } catch (e) {
+                console.error(e);
+                throw new Error(getErrorMessage(e));
+            }
+        }
+    }
+
     async function load(refresh: boolean): Promise<void> {
         isLoading = true;
         error = null;
         try {
-            const old = items;
-            summary = await InventoryApiFacade.getItems(refresh);
-            selection = withoutMissing(selection, old, summary.items);
+            await loadItems(refresh);
             await loadSaved();
         } catch (e) {
             console.error(e);
@@ -227,10 +247,17 @@
             }
         };
         document.addEventListener("visibilitychange", handler);
+        const returned = () => {
+            returnedAt = Date.now();
+        };
+        window.addEventListener("focus", returned);
+        document.addEventListener("visibilitychange", returned);
         const timer = setInterval(() => dropExpiredPrices().catch(e => console.error(e)), 60 * 1000);
         return () => {
             clearInterval(timer);
             document.removeEventListener("visibilitychange", handler);
+            document.removeEventListener("visibilitychange", returned);
+            window.removeEventListener("focus", returned);
             returnKeyboard();
         };
     });
@@ -266,6 +293,7 @@
         {#if summary}
             {#if action}
                 <BulkReview {user} {action} {items} {selection} {setSizes} {prices} {isLoading} bind:isBusy bind:this={review}
+                            oncheck={checkItems}
                             onprices={loaded => prices = loaded}
                             oncopies={(hash, copies) => select([[hash, copies]])}
                             ongone={({item, assetId}) => {

@@ -33,6 +33,7 @@
         prices: ItemPriceMap,
         isBusy: boolean,
         isLoading: boolean, // the items themselves
+        oncheck: () => Promise<void>, // loads the items again when some could be gone, fails with a message for the user
         onprices: (prices: ItemPriceMap) => void,
         oncopies: (hash: string, copies: number) => void,
         ongone: (job: Job) => void, // sold, used up, or Steam's reply is missing
@@ -40,7 +41,7 @@
     }
 
     let {
-        user, action, items, selection, setSizes, prices, isBusy = $bindable(), isLoading, onprices, oncopies, ongone, onback
+        user, action, items, selection, setSizes, prices, isBusy = $bindable(), isLoading, oncheck, onprices, oncopies, ongone, onback
     }: Props = $props();
 
     // The computer can sleep and a phone can pause a page halfway, prices are too old when it wakes up
@@ -217,6 +218,21 @@
         gemValues = await ItemActions.getSavedGemValues();
     }
 
+    /** With a copy traded away or used for a badge, this could use up the last one */
+    async function checkItems(jobs: Job[]): Promise<void> {
+        const hashes = new Set(jobs.map(({item}) => item.hash));
+        const before = selection;
+        progress = "Checking that you still have these items";
+        try {
+            await oncheck();
+        } catch (e) {
+            throw new OutdatedError(e instanceof Error ? e.message : "");
+        }
+        if (Array.from(hashes).some(hash => selection.get(hash) !== before.get(hash))) {
+            throw new OutdatedError("You don't have some of these items any more. Check the list, then try again.");
+        }
+    }
+
     /** Prices last an hour, the review can stay open for longer */
     async function checkPrices(jobs: Job[]): Promise<void> {
         const hashes = new Set(jobs.map(({item}) => item.hash));
@@ -304,6 +320,8 @@
         unconfirmed = 0;
 
         return perform("run", async signal => {
+            await checkItems(jobs);
+            signal.throwIfAborted();
             if (action === "sell") {
                 await checkPrices(jobs);
             }
