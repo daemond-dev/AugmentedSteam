@@ -297,6 +297,7 @@
     dd span {
         margin-left: 8px;
         color: #acb2b8;
+        white-space: nowrap;
     }
 
     p {
