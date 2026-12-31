@@ -20,7 +20,7 @@ import ItemPrices from "@Content/Modules/Market/ItemPrices";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
-import CraftableGames from "@Content/Modules/Market/CraftableGames";
+import CraftablePacks from "@Content/Modules/Market/CraftablePacks";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
 import {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
@@ -253,7 +253,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
         return {
             gems: Math.round(GemsPerSet / setSize),
-            isListed: await CraftableGames.includes(user.steamId, appid) !== false,
+            isListed: await CraftablePacks.includes(user.steamId, appid) !== false,
             sack: this.fetchSack(assets)
         };
     }

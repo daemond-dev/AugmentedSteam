@@ -3,6 +3,7 @@
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
+    import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
@@ -73,11 +74,25 @@
 
     const ChoicesKey = "as_booster_profit";
 
-    interface Props {
-        packs: Pack[]
+    interface Account {
+        steamId: string,
+        name: string
     }
 
-    let { packs }: Props = $props();
+    /** The phone app can change the account by itself, the browser can't */
+    interface AppAccounts {
+        steamIds: string[],
+        switchTo: (steamId: string, appid: number) => void
+    }
+
+    interface Props {
+        packs: Pack[],
+        accounts: Account[] // the one that's signed in comes first, empty when there are no others
+    }
+
+    let { packs: allPacks, accounts }: Props = $props();
+
+    const appAccounts = (window as Window & {appAccounts?: AppAccounts}).appAccounts;
 
     const currency = CurrencyManager.storeCurrency;
 
@@ -98,8 +113,10 @@
         profitableOnly: false,
         sortColumn: "profit" as SortColumn,
         isDescending: true,
-        limit: PageSize
+        limit: PageSize,
+        account: ""
     });
+    const isKnown = (id: string) => accounts.some(({steamId}) => steamId === id);
     let view: View = $state(choices.view);
     let wasGemsOpened: boolean = $state(choices.view === "gems"); // loading goes on when another one is picked
     let search: string = $state(choices.search);
@@ -107,7 +124,12 @@
     let sortColumn: SortColumn = $state(choices.sortColumn);
     let isDescending: boolean = $state(choices.isDescending);
     let limit: number = $state(choices.limit);
-    $effect(() => saveChoices(ChoicesKey, {view, search, profitableOnly, sortColumn, isDescending, limit}));
+    let account: string = $state(isKnown(choices.account) ? choices.account : ""); // all of them when it's empty
+    $effect(() => saveChoices(ChoicesKey, {view, search, profitableOnly, sortColumn, isDescending, limit, account}));
+    let notMine: number|null = $state(null); // the game that was picked, but only another account can craft
+
+    const packs = $derived(!account ? allPacks : allPacks.filter(({isMine, others}) =>
+        account === accounts[0]!.steamId ? isMine : others.some(({steamId}) => steamId === account)));
     let isLoading: boolean = $state(false);
 
     const columns = $derived.by(() => view === "flip" ? FlipColumns : view === "open" ? OpenColumns : CraftColumns);
@@ -323,7 +345,11 @@
     }
 
     /** Steam's form listens to its own list */
-    function pick({appid}: PackRow): void {
+    function pick({appid, isMine}: PackRow): void {
+        notMine = isMine ? null : appid;
+        if (!isMine) {
+            return;
+        }
         const select = document.querySelector<HTMLSelectElement>("#booster_game_selector");
         if (!select) {
             return;
@@ -332,6 +358,11 @@
         select.dispatchEvent(new Event("change", {bubbles: true}));
         select.scrollIntoView({block: "center"});
         select.focus({preventScroll: true});
+    }
+
+    function getCrafters({isMine, others}: PackRow): string {
+        const names = [...isMine ? [accounts[0]!] : [], ...others].map(getAccountLabel);
+        return names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
     }
 
     onMount(() => {
@@ -381,6 +412,18 @@
             <label><input type="radio" name="as-profit-view" value={key} checked={view === key} onchange={() => pickView(key)}> {label}</label>
         {/each}
     </fieldset>
+
+    {#if accounts.length > 0}
+        <label class="account">
+            Account
+            <select bind:value={account} onchange={() => limit = PageSize}>
+                <option value="">All {accounts.length} accounts</option>
+                {#each accounts as {steamId, name}, i (steamId)}
+                    <option value={steamId}>{getAccountLabel({steamId, name})}{i === 0 ? " (signed in)" : ""}</option>
+                {/each}
+            </select>
+        </label>
+    {/if}
 
     {#if wasGemsOpened}
         <div hidden={view !== "gems"}>
@@ -453,9 +496,29 @@
                                 <a class="market btn_grey_grey btn_small_thin" href={getMarketUrl(row.appid, row.hash, row.status === "not-found")}
                                    target="_blank" rel="noopener" aria-label="Market page of {row.name}'s booster pack"><span>Market</span></a>
                                 <div>
-                                    <button type="button" class="game" title="Select this game in the form above" onclick={() => pick(row)}>{row.name}</button>
+                                    <button type="button" class="game" title={row.isMine ? "Select this game in the form above" : undefined} onclick={() => pick(row)}>{row.name}</button>
                                     {#if row.availableAt !== null}
                                         <span class="note">Crafted already.{row.availableAt ? ` Available again ${row.availableAt}.` : ""}</span>
+                                    {/if}
+                                    {#if accounts.length > 0}
+                                        <div class="note">Craft with {getCrafters(row)}</div>
+                                        {#each row.others.filter(({availableAt}) => availableAt !== null) as other (other.steamId)}
+                                            <div class="note">Crafted already on {getAccountLabel(other)}.{other.availableAt ? ` Available again ${other.availableAt}.` : ""}</div>
+                                        {/each}
+                                    {/if}
+                                    {#if notMine === row.appid}
+                                        <div class="not-mine" role="status">
+                                            The account you're signed in to can't craft this pack.
+                                            {#each row.others as other (other.steamId)}
+                                                {#if appAccounts?.steamIds.includes(other.steamId)}
+                                                    <button type="button" class="btn_grey_grey btn_medium" onclick={() => appAccounts.switchTo(other.steamId, row.appid)}>
+                                                        <span>Switch to {getAccountLabel(other)}</span>
+                                                    </button>
+                                                {:else}
+                                                    <div>Sign in to {getAccountLabel(other)} to craft it.</div>
+                                                {/if}
+                                            {/each}
+                                        </div>
                                     {/if}
                                 </div>
                             </div>
@@ -633,6 +696,34 @@
         background: #1b1d22;
         color: #dfe3e6;
         font: inherit;
+    }
+
+    .account {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+        color: #acb2b8;
+    }
+
+    .account select {
+        max-width: 100%;
+        padding: 6px 8px;
+        border: 1px solid #000000;
+        border-radius: 3px;
+        background: #1b1d22;
+        color: #dfe3e6;
+        font: inherit;
+    }
+
+    .not-mine {
+        margin: 4px 0;
+        color: #ffffff;
+    }
+
+    .not-mine button {
+        margin-top: 6px;
     }
 
     .sort-by {

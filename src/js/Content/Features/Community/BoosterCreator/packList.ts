@@ -1,6 +1,7 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
 import getCardAverage, {type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
+import type {CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -10,11 +11,19 @@ import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/p
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
 export const PacksChanged = "as_packsChanged";
 
+export interface PackAccount {
+    steamId: string,
+    name: string, // can be empty
+    availableAt: string|null
+}
+
 export interface Pack {
     appid: number,
     name: string,
     gems: number,
-    availableAt: string|null // when it was crafted in the last 24 hours
+    availableAt: string|null, // when it was crafted in the last 24 hours
+    isMine: boolean, // the account that's signed in can craft it
+    others: PackAccount[] // the user's other accounts that can
 }
 
 export interface PackRow extends Pack {
@@ -78,9 +87,21 @@ function decode(name: string): string {
 export function getPacks(data: BoosterData): Pack[] {
     return Object.values(data)
         .map(({appid, name, price, unavailable, available_at_time}) => (
-            {appid: Number(appid), name: decode(name), gems: Number(price), availableAt: unavailable ? available_at_time ?? "" : null}
+            {appid: Number(appid), name: decode(name), gems: Number(price), availableAt: unavailable ? available_at_time ?? "" : null, isMine: true, others: []}
         ))
         .filter(({gems}) => gems > 0);
+}
+
+/** One list, a game that several accounts have is only there once */
+export function mergePacks(own: Pack[], accounts: CraftAccount[]): Pack[] {
+    const packs = new Map(own.map(pack => [pack.appid, pack]));
+    for (const {steamId, name, packs: theirs} of accounts) {
+        for (const {availableAt, ...pack} of theirs) {
+            const known = packs.get(pack.appid) ?? {...pack, availableAt: null, isMine: false, others: []};
+            packs.set(pack.appid, {...known, others: [...known.others, {steamId, name, availableAt}]});
+        }
+    }
+    return Array.from(packs.values());
 }
 
 /** Wrong for renamed games, the pack keeps the old name */

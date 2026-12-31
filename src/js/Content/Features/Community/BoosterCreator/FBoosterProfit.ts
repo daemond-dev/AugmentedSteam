@@ -2,12 +2,12 @@ import {mount} from "svelte";
 import self_ from "./FBoosterProfit.svelte";
 import type CBoosterCreator from "@Content/Features/Community/BoosterCreator/CBoosterCreator";
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
-import {getPacks} from "@Content/Features/Community/BoosterCreator/packList";
+import {getPacks, mergePacks} from "@Content/Features/Community/BoosterCreator/packList";
 import SteamFacade from "@Content/Facades/SteamFacade";
 import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import CardSets from "@Content/Modules/Market/CardSets";
-import CraftableGames from "@Content/Modules/Market/CraftableGames";
+import CraftablePacks, {getAccountName, type CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import {hasKnownFees} from "@Content/Modules/Market/profit";
 import {MountTargetError} from "@Core/Errors/Errors";
@@ -26,9 +26,9 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
             throw new Error("Booster data not found");
         }
 
-        const packs = getPacks(data);
+        const own = getPacks(data);
         const sizes: Map<number, number> = new Map();
-        for (const {appid, gems} of packs) {
+        for (const {appid, gems} of own) {
             const size = Math.round(GemsPerSet / gems);
             if (Math.round(GemsPerSet / size) === gems) {
                 sizes.set(appid, size);
@@ -36,12 +36,20 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         }
         await CardSets.saveFromBadges(sizes).catch(e => console.error(e));
 
-        // Badge pages don't say which packs can be crafted
-        if (this.context.user.isSignedIn) {
-            await CraftableGames.save(this.context.user.steamId, packs.map(({appid}) => appid))
-                .catch(e => console.error(e));
+        // Badge pages don't say which packs can be crafted, and Steam doesn't know about the user's other accounts
+        const {user} = this.context;
+        const name = getAccountName();
+        let others: CraftAccount[] = [];
+        if (user.isSignedIn) {
+            try {
+                await CraftablePacks.save(user.steamId, name, own);
+                others = await CraftablePacks.getOthers(user.steamId);
+            } catch (e) {
+                console.error(e); // the list works without them
+            }
         }
 
+        const packs = mergePacks(own, others);
         if (packs.length === 0) {
             this.message("No booster packs to list");
             return;
@@ -55,6 +63,9 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         if (!area?.parentElement) {
             throw new MountTargetError();
         }
-        mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {packs}});
+        mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {
+            packs,
+            accounts: others.length > 0 ? [{steamId: user.steamId, name}, ...others.map(({steamId, name}) => ({steamId, name}))] : []
+        }});
     }
 }
