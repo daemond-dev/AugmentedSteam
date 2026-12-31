@@ -66,6 +66,10 @@ export interface LocalStorageSchema extends StorageSchema {
         orders: TBuyOrder[],
         expiry: number
     },
+    buy_orders_placed: { // also the ones that were filled or cancelled since
+        steamId: string,
+        times: Record<string, number> // by market hash, of Steam items
+    },
     buy_orders_changed: number, // when the user last placed or cancelled one, or one was filled
     card_sets: Record<number, {
         size: number|null,

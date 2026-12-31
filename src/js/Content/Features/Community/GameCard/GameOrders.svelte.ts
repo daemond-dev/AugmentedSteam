@@ -90,6 +90,9 @@ export default class GameOrders {
 
     /** What changed in other tabs. Sends nothing. */
     async refresh(): Promise<void> {
+        const placed = await BuyOrders.getPlacedSince(this.#steamId, performance.timeOrigin);
+        this.#seen = new Set([...this.#seen, ...placed]);
+
         // After a failed load an old list would look like the current one
         const saved = this.#isLoaded ? await BuyOrders.getLatest(this.#steamId) : await BuyOrders.getSaved(this.#steamId);
         if (saved) {

@@ -22,6 +22,7 @@ export default class CacheApi implements MessageHandlerInterface{
             "inventory",
             "market_bids",
             "buy_orders",
+            "buy_orders_placed",
             "item_prices",
             "set_prices",
             "card_values",
