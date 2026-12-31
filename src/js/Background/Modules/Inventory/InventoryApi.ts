@@ -13,13 +13,13 @@ import {EAction} from "@Background/EAction";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Errors from "@Core/Errors/Errors";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
-import summarizeInventory from "@Background/Modules/Inventory/summarizeInventory";
+import summarizeInventory, {getListedItems} from "@Background/Modules/Inventory/summarizeInventory";
 import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
 import {Unrecognized} from "@Background/background";
 
 const LockName = "as_inventory";
 const PageDelay = 4000;
-const RetryDelay = 30 * 60 * 1000;
+const CountsAge = 10 * 365 * 24 * 60 * 60; // in seconds
 
 export default class InventoryApi extends Api implements MessageHandlerInterface {
 
@@ -81,15 +81,17 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
     private async load(steamId: string): Promise<InventorySummary> {
         this.removedAssets.clear();
         const data = await this.loadInventory(steamId, ContextId.CommunityItems);
+        const assetCount = data.assets.length;
 
         return await navigator.locks.request(LockName, async () => {
             data.assets = data.assets.filter(({assetid}) => !this.removedAssets.has(assetid));
-            const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now()};
+            const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now(), assetCount};
 
             await this.saveCounts(summary);
             await this.saveSaleEvents(summary);
+            await this.saveListed(steamId, data).catch(e => console.error(e)); // the items work without it
             try {
-                await LocalStorage.set("inventory", summary);
+                await this.saveItems(summary);
             } catch (e) {
                 // Too large to save, it can still be shown
                 console.error(e);
@@ -99,13 +101,32 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         });
     }
 
+    private async saveItems(summary: InventorySummary): Promise<void> {
+        try {
+            await LocalStorage.set("inventory", summary);
+        } catch (e) {
+            if (!await LocalStorage.get("kept_items")) {
+                throw e;
+            }
+            await LocalStorage.remove("kept_items"); // these come first, the items of the other accounts can be loaded again
+            await LocalStorage.set("inventory", summary);
+        }
+    }
+
     private async saveCounts({steamId, items}: InventorySummary): Promise<void> {
         await IndexedDB.replaceAll("inv", items.map(item => [
             item.hash,
             item.assets.reduce((sum, asset) => sum + asset.amount, 0)
         ]));
-        await IndexedDB.setStoreExpiry("inv", 60*60);
+        // The database empties a store when its time is up, these stay until the items are loaded again
+        await IndexedDB.setStoreExpiry("inv", CountsAge);
         await LocalStorage.set("inventory_counts", {steamId, retryAfter: 0});
+    }
+
+    /** The same reply marks what's up for sale. Kept for each account, so that two of them don't list the same thing unnoticed. */
+    private async saveListed(steamId: string, data: InventoryData): Promise<void> {
+        const saved = await LocalStorage.get("listed_items");
+        await LocalStorage.set("listed_items", {...saved, [steamId]: {loadedAt: Date.now(), items: getListedItems(data)}});
     }
 
     /** Keeps market pages from showing a gem cost for sale cards that aren't in SaleAppids yet */
@@ -159,10 +180,21 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         return this.loadOnce(login.steamId);
     }
 
-    private async removeAsset(steamId: string, id: string): Promise<void> {
+    /** @param hash Of the item's market page. Without it the counts stay as they are when the items were too many to save. */
+    private async removeAsset(steamId: string, id: string, hash?: string): Promise<void> {
         this.removedAssets.add(id);
         await navigator.locks.request(LockName, async () => {
             const saved = await LocalStorage.get("inventory");
+            if (!saved) {
+                // Too many items to save, see load(). The counts were saved and nothing else corrects them before the next load.
+                const count = hash && (await LocalStorage.get("inventory_counts"))?.steamId === steamId
+                    ? await IndexedDB.get("inv", hash)
+                    : undefined;
+                if (hash && count) {
+                    await IndexedDB.put("inv", count - 1, hash);
+                }
+                return;
+            }
             const item = saved?.items.find(({assets}) => assets.some(asset => asset.id === id));
             if (saved?.steamId !== steamId || !item) {
                 return;
@@ -177,6 +209,10 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         });
     }
 
+    /**
+     * Only what's saved, whatever its age. Counting isn't worth loading every item for, that happens when the user asks for the items.
+     * Sales and gems made here keep the counts current, trades and market buys only show after the next load.
+     */
     private async getItemCounts(hashes: string[]): Promise<ItemCountsResponse> {
         const login = await LocalStorage.get("login");
         const saved = await LocalStorage.get("inventory_counts");
@@ -187,22 +223,17 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
             return {};
         }
 
-        const isOwn = saved?.steamId === login.steamId;
-        const canRetry = !isOwn || saved.retryAfter <= Date.now();
-        if (canRetry && (!isOwn || await IndexedDB.isStoreExpired("inv"))) {
-            try {
-                await this.loadOnce(login.steamId);
-            } catch (e) {
-                // Market pages ask again whenever their results change
-                console.error(e);
-                if (!isOwn) {
-                    await IndexedDB.clear("inv");
-                }
-                await LocalStorage.set("inventory_counts", {
-                    steamId: login.steamId,
-                    retryAfter: Date.now() + RetryDelay
-                });
+        if (saved?.steamId !== login.steamId) {
+            return {}; // none saved, or another account's
+        }
+
+        // An older version let the counts expire after an hour, which empties them. The saved items have the same numbers.
+        if (await IndexedDB.isStoreExpired("inv")) {
+            const items = await LocalStorage.get("inventory");
+            if (items?.steamId !== login.steamId) {
+                return {};
             }
+            await navigator.locks.request(LockName, () => this.saveCounts(items));
         }
 
         return Object.fromEntries(await Promise.all(hashes.map(async hash => {
@@ -221,7 +252,7 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
                 return this.getItems(message.params.refresh);
 
             case EAction.Inventory_RemoveAsset:
-                return this.removeAsset(message.params.steamId, message.params.id);
+                return this.removeAsset(message.params.steamId, message.params.id, message.params.hash);
         }
 
         return Unrecognized;

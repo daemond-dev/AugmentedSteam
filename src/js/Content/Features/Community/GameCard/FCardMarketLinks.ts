@@ -12,7 +12,13 @@ import MarketNote from "@Content/Features/Community/GameCard/Components/MarketNo
 import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
 import MissingCardBids from "@Content/Features/Community/GameCard/Components/MissingCardBids.svelte";
 import BuyOrdersError from "@Content/Features/Community/GameCard/Components/BuyOrdersError.svelte";
+import FoilGems from "@Content/Features/Community/GameCard/FoilGems.svelte";
+import FoilGemsNote from "@Content/Features/Community/GameCard/Components/FoilGemsNote.svelte";
+import SoldCounts from "@Content/Modules/Market/SoldCounts";
 import GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
+import CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
+import CardLockStatus from "@Content/Features/Community/GameCard/Components/CardLockStatus.svelte";
+import CardLocksNote from "@Content/Features/Community/GameCard/Components/CardLocksNote.svelte";
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import CardValues from "@Content/Modules/Market/CardValues";
@@ -57,6 +63,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
 
     override async apply(): Promise<void> {
         if (this.context.saleAppids.includes(this.context.appid)) {
+            this.#addLocks(Promise.resolve(null));
             return;
         }
 
@@ -98,6 +105,15 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             return null;
         });
 
+        const foils = this.context.user.isSignedIn
+            ? new FoilGems(this.context.appid, assets, craft.then(value => value?.sack ?? null))
+            : null;
+        const sales = SoldCounts.getAllRecent(753).catch(e => {
+            console.error(e);
+            return {};
+        });
+        const isClosed = status.then(value => value === "closed");
+
         let badgeCompletion: BadgeCompletion|null = null;
         if (CommunityUtils.userIsOwner(this.context.user)) {
             const target = document.querySelector(".badge_content.gamecard_details");
@@ -126,9 +142,12 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             if (index === 0) {
                 mount(MissingCardBids, {target, anchor, props: {bids}});
             }
-            mount(BoosterPackBid, {target, props: {bids, orders, pack}}); // on its own line, both show the same bid
+            mount(BoosterPackBid, {target, props: {bids, orders, pack, sales, isClosed}}); // on its own line, both show the same bid
             if (index === 0) {
                 mount(BoosterPackCraftNote, {target, props: {craft}});
+                if (foils) {
+                    mount(FoilGemsNote, {target, props: {foils}});
+                }
                 if (orders) {
                     mount(BuyOrdersError, {target, props: {orders}});
                 }
@@ -156,6 +175,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     status,
                     bids,
                     orders,
+                    foils: this.context.isFoil ? foils : null,
                     isMissing: isUnowned,
                     onprice: (price: Price) => {
                         if (isUnowned && badgeCompletion) {
@@ -166,11 +186,49 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 }
             });
         }
+
+        this.#addLocks(assets); // below the prices
     }
 
-    /** The prices come first. A closed market has no orders. */
+    /** Which of the user's cards can't be traded yet, from the saved items */
+    #addLocks(assets: Promise<TMarketSearchAsset[]|null>): void {
+        if (!CommunityUtils.userIsOwner(this.context.user)) {
+            return;
+        }
+        const nodes = Array.from(document.querySelectorAll(".badge_card_set_card"));
+        const owned = nodes.map(node => ({
+            node,
+            card: {
+                name: getCardName(node) ?? "",
+                copies: Number(node.querySelector(".badge_card_set_text_qty")?.textContent?.match(/\d+/)?.[0] ?? 0)
+            }
+        })).filter(({card}) => card.copies > 0);
+        if (owned.length === 0) {
+            return;
+        }
+
+        const locks = new CardLocks(this.context.user.steamId, this.context.appid, this.context.isFoil, owned.map(({card}) => card), assets);
+        for (const {node, card} of owned) {
+            mount(CardLockStatus, {target: node, props: {locks, card}});
+        }
+        const target = document.querySelector(".badge_detail_tasks > .gamecards_inventorylink") ?? document.querySelector(".badge_detail_tasks");
+        if (target) {
+            mount(CardLocksNote, {target, props: {locks}});
+        }
+
+        const refresh = () => locks.refresh().catch(e => console.error(e));
+        refresh();
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") {
+                refresh();
+            }
+        });
+    }
+
+    /** The prices come first. Orders of a closed market can't be filled, so only the saved ones are shown and none are loaded. */
     async #loadOrders(orders: GameOrders, status: Promise<GameMarketStatus>): Promise<void> {
         if (await status === "closed") {
+            await orders.showSaved();
             return;
         }
         await orders.load();

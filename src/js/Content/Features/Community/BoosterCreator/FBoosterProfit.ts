@@ -2,12 +2,12 @@ import {mount} from "svelte";
 import self_ from "./FBoosterProfit.svelte";
 import type CBoosterCreator from "@Content/Features/Community/BoosterCreator/CBoosterCreator";
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
-import {getPacks, mergePacks} from "@Content/Features/Community/BoosterCreator/packList";
+import {getPacks, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
 import SteamFacade from "@Content/Facades/SteamFacade";
 import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import CardSets from "@Content/Modules/Market/CardSets";
-import CraftablePacks, {getAccountName, type CraftAccount} from "@Content/Modules/Market/CraftablePacks";
+import CraftablePacks, {getAccountName, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
 import {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import {hasKnownFees} from "@Content/Modules/Market/profit";
 import {MountTargetError} from "@Core/Errors/Errors";
@@ -26,7 +26,8 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
             throw new Error("Booster data not found");
         }
 
-        const own = getPacks(data);
+        let own = getPacks(data);
+        let gems = await this.#getGems().catch(() => null);
         const sizes: Map<number, number> = new Map();
         for (const {appid, gems} of own) {
             const size = Math.round(GemsPerSet / gems);
@@ -42,15 +43,14 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         let others: CraftAccount[] = [];
         if (user.isSignedIn) {
             try {
-                name = await CraftablePacks.save(user.steamId, name, own);
+                ({name, packs: own} = await CraftablePacks.save(user.steamId, name, own, gems));
                 others = await CraftablePacks.getOthers(user.steamId);
             } catch (e) {
                 console.error(e); // the list works without them
             }
         }
 
-        const packs = mergePacks(own, others);
-        if (packs.length === 0) {
+        if (own.length === 0 && others.length === 0) {
             this.message("No booster packs to list");
             return;
         }
@@ -64,8 +64,36 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
             throw new MountTargetError();
         }
         mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {
-            packs,
+            own,
+            others,
+            steamId: user.isSignedIn ? user.steamId : null,
+            // Steam's form changes these when a pack is made, so the gems are read again every time.
+            // The packs only with other gems, the user can't make one without them.
+            readPage: async (): Promise<{packs: Pack[], gems: GemBalance|null}> => {
+                const current = await this.#getGems().catch(() => null);
+                if (current && (current.tradable !== gems?.tradable || current.untradable !== gems.untradable)) {
+                    gems = current;
+                    const page = await SteamFacade.global<{sm_rgBoosterData: BoosterData}>("CBoosterCreatorPage");
+                    const packs = getPacks(page.sm_rgBoosterData);
+                    // The other account sees this at its next visit
+                    own = user.isSignedIn ? (await CraftablePacks.save(user.steamId, name, packs, gems)).packs : packs;
+                }
+                return {packs: own, gems: current};
+            },
             accounts: others.length > 0 ? [{steamId: user.steamId, name}, ...others.map(({steamId, name}) => ({steamId, name}))] : []
         }});
+
+        const amount = document.querySelector(".booster_creator_goostatus .goovalue");
+        if (amount) {
+            new MutationObserver(() => window.dispatchEvent(new Event(PacksChanged))).observe(amount, {childList: true, characterData: true, subtree: true});
+        }
+    }
+
+    async #getGems(): Promise<GemBalance|null> {
+        const [tradable, untradable] = (await Promise.all([
+            SteamFacade.global<number|undefined>("CBoosterCreatorPage.sm_flUserTradableGooAmount"),
+            SteamFacade.global<number|undefined>("CBoosterCreatorPage.sm_flUserUntradableGooAmount")
+        ])).map(amount => typeof amount === "number" ? Math.floor(amount) : NaN) as [number, number];
+        return Number.isFinite(tradable) && Number.isFinite(untradable) ? {tradable, untradable} : null;
     }
 }

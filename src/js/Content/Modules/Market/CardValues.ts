@@ -7,12 +7,14 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 const LockName = "as_card_values";
 const LoadLockName = "as_load_card_values";
 const MaxAge = 60 * 60 * 1000;
+const KeepAge = 24 * 60 * 60 * 1000;
 const MaxGames = 40; // per request, keeps the address short
 
 /** A normal card with its lowest listing */
 export interface PricedCard {
     hash: string,
-    price: number // in hundredths
+    price: number, // in hundredths
+    forSale?: number // copies at any price, not saved by older versions
 }
 
 export interface CardGame {
@@ -20,7 +22,10 @@ export interface CardGame {
     setSize: number
 }
 
-/** The cards of a game that are for sale, saved for an hour. As many games share a request as their cards fit in one. */
+/**
+ * The cards of a game that are for sale. As many games share a request as their cards fit in one.
+ * They count as current for an hour and stay saved for a day, only getKept returns the older ones.
+ */
 export default class CardValues {
 
     static async getSaved(): Promise<Map<number, PricedCard[]>> {
@@ -30,6 +35,20 @@ export default class CardValues {
         for (const [appid, saved] of Object.entries(await LocalStorage.get("card_values") ?? {})) {
             if (saved.expiry > now && saved.currency === currency && saved.cards) {
                 result.set(Number(appid), saved.cards);
+            }
+        }
+        return result;
+    }
+
+    /** Also the ones that are too old to count as current, each with the time it was loaded. Only for lists that show the age. */
+    static async getKept(): Promise<Map<number, {cards: PricedCard[], loadedAt: number}>> {
+        const oldest = Date.now() - KeepAge;
+        const currency = CurrencyManager.storeCurrency;
+        const result: Map<number, {cards: PricedCard[], loadedAt: number}> = new Map();
+        for (const [appid, saved] of Object.entries(await LocalStorage.get("card_values") ?? {})) {
+            const loadedAt = saved.expiry - MaxAge;
+            if (loadedAt > oldest && saved.currency === currency && saved.cards) {
+                result.set(Number(appid), {cards: saved.cards, loadedAt});
             }
         }
         return result;
@@ -82,8 +101,8 @@ export default class CardValues {
     /** @param assets Everything that's for sale of these games, foil cards and packs are left out */
     static async saveFromSearch(appids: number[], assets: TMarketSearchAsset[]): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
-        const prices: Map<number, Map<string, number>> = new Map(appids.map(appid => [appid, new Map()]));
-        for (const {strHash, strMinSellSubtotal, eCurrency} of assets) {
+        const prices: Map<number, Map<string, PricedCard>> = new Map(appids.map(appid => [appid, new Map()]));
+        for (const {strHash, strMinSellSubtotal, eCurrency, cSellOrders} of assets) {
             if (/ \((?:Foil|Foil Trading Card)\)$| Booster Pack$/.test(strHash)) {
                 continue;
             }
@@ -92,18 +111,18 @@ export default class CardValues {
             }
             const price = Math.round((Price.parseFromString(strMinSellSubtotal, currency)?.value ?? 0) * 100);
             if (price > 0) {
-                prices.get(parseInt(strHash))?.set(strHash, price);
+                prices.get(parseInt(strHash))?.set(strHash, {hash: strHash, price, ...Number.isFinite(cSellOrders) ? {forSale: cSellOrders} : {}});
             }
         }
 
         const now = Date.now();
         await navigator.locks.request(LockName, async () => {
             const saved = Object.fromEntries(
-                Object.entries(await LocalStorage.get("card_values") ?? {}).filter(([, {expiry}]) => expiry > now)
+                Object.entries(await LocalStorage.get("card_values") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
             );
             for (const [appid, cards] of prices) {
                 saved[appid] = {
-                    cards: Array.from(cards, ([hash, price]) => ({hash, price})),
+                    cards: Array.from(cards.values()),
                     currency,
                     expiry: now + MaxAge
                 };

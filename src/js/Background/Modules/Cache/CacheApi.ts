@@ -1,6 +1,8 @@
 import IndexedDB from "@Background/Db/IndexedDB";
 import type MessageHandlerInterface from "@Background/MessageHandlerInterface";
 import LocalStorage from "@Core/Storage/LocalStorage";
+import swapItems from "@Background/Modules/Cache/keepItems";
+import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
 import {EAction} from "@Background/EAction";
 import {Unrecognized} from "@Background/background";
 
@@ -9,11 +11,13 @@ export default class CacheApi implements MessageHandlerInterface{
     /**
      * @param isManual Also what isn't about one account, which is otherwise kept when another one signs in or nobody is.
      * Saved prices say their currency, see keepBidsIn for the bids.
+     * @param steamId The account that comes next, null when nobody is signed in. Without it, it's the one that was saved last.
      */
-    private async clearCache(isManual: boolean): Promise<void> {
+    private async clearCache(isManual: boolean, steamId?: string|null): Promise<void> {
         if (isManual) {
             await LocalStorage.remove(
                 "gem_values",
+                "card_gems",
                 "gem_type_values",
                 "item_gems",
                 "item_gem_types",
@@ -23,13 +27,28 @@ export default class CacheApi implements MessageHandlerInterface{
                 "set_prices",
                 "card_values",
                 "gem_items",
+                "gem_foils",
                 "sold_counts",
+                "sales_history",
                 "missing_items",
                 "craftable_games",
                 "craftable_packs",
-                "badge_levels_others"
+                "buy_orders",
+                "buy_orders_others",
+                "listed_items",
+                "badge_levels_others",
+                "kept_items",
+                "inventory",
+                "buy_orders_placed"
             );
         }
+        await keepOrdersOfOthers(); // before they're removed, what this account ordered matters to the next one
+
+        const next = steamId === undefined ? (await LocalStorage.get("login"))?.steamId ?? null : steamId;
+        await swapItems(() => this.removeSaved(), isManual ? null : next);
+    }
+
+    private async removeSaved(): Promise<void> {
         await LocalStorage.remove(
             "currency",
             "wallet_currency",
@@ -64,7 +83,7 @@ export default class CacheApi implements MessageHandlerInterface{
 
         switch (message.action) {
             case EAction.CacheClear: {
-                return this.clearCache(message.params?.isManual === true);
+                return this.clearCache(message.params?.isManual === true, message.params?.steamId);
             }
         }
 

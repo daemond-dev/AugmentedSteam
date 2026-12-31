@@ -40,7 +40,8 @@ export default class AugmentedSteam {
 
         if (cachedUser !== userId) {
             console.log(`Clear cache, old: ${cachedUser}, new: ${userId}`);
-            await CacheApiFacade.clearCache(false);
+            // What's saved as `login` can still be the last account, React pages don't change it
+            await CacheApiFacade.clearCache(false, this.#user.isSignedIn ? this.#user.steamId : null);
             await LocalStorage.set("cachedUser", userId);
         }
     }

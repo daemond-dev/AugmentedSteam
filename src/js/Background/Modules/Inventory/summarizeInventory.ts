@@ -1,4 +1,5 @@
 import type {Description, InventoryData, InventoryItem} from "@Background/Modules/Inventory/_types";
+import {getTradableAt} from "@Background/Modules/Inventory/tradeLock";
 
 function getTag(description: Description, category: string) {
     return description.tags?.find(tag => tag.category === category);
@@ -35,8 +36,26 @@ function createItem(description: Description): InventoryItem {
     };
 }
 
+/** Up for sale on the market. Steam's own inventory page marks these. */
+function isListed({sealed, sealed_type}: Description): boolean {
+    return Boolean(sealed) && Number(sealed_type) === 1;
+}
+
+/** Copies by market hash */
+export function getListedItems({assets, descriptions}: InventoryData): Record<string, number> {
+    const hashes = new Map(descriptions.filter(isListed).map(d => [`${d.classid}_${d.instanceid}`, d.market_hash_name]));
+    const items: Record<string, number> = {};
+    for (const {classid, instanceid, amount} of assets) {
+        const hash = hashes.get(`${classid}_${instanceid}`);
+        if (hash) {
+            items[hash] = (items[hash] ?? 0) + (Number(amount) || 1);
+        }
+    }
+    return items;
+}
+
 /** Steam sends about 1.5 kB per item. This keeps what's needed, with copies of the same item together. */
-export default function summarizeInventory({assets, descriptions}: InventoryData): InventoryItem[] {
+export default function summarizeInventory({assets, descriptions}: InventoryData, now: number = Date.now()): InventoryItem[] {
     const descriptionByClass = new Map(descriptions.map(d => [`${d.classid}_${d.instanceid}`, d]));
 
     // Copies that can't be sold or traded have a description of their own, but the same hash
@@ -46,8 +65,7 @@ export default function summarizeInventory({assets, descriptions}: InventoryData
         if (!description?.market_hash_name) {
             continue;
         }
-        // Already up for sale, so it can't be sold again or turned into gems. Steam's own inventory page marks these.
-        if (description.sealed && Number(description.sealed_type) === 1) {
+        if (isListed(description)) { // it can't be sold again or turned into gems
             continue;
         }
 
@@ -62,6 +80,7 @@ export default function summarizeInventory({assets, descriptions}: InventoryData
             id: asset.assetid,
             amount: Number(asset.amount) || 1,
             isTradable: Boolean(description.tradable),
+            ...(description.tradable ? {} : {tradableAt: getTradableAt(description, now)}), // few have one, so the others don't carry it
             isMarketable: Boolean(description.marketable),
             hasGems: gemAppid !== null
         });

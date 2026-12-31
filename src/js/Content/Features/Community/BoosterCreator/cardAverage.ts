@@ -6,7 +6,8 @@ import type {RecentSales} from "@Content/Modules/Market/SoldCounts";
 // About half of those had sold for that much, so it takes their sales to tell. Cards below it sold for their listing.
 const HighRatio = 1.5;
 const HighDifference = 2; // hundredths, the lowest prices are only a cent or two apart
-const MinToCompare = 3; // cards, with fewer there's no usual price
+export const MinToCompare = 3; // cards, with fewer there's no usual price
+export const FewListings = 2; // copies, one or two sellers can ask anything
 
 export interface CardAverage {
     average: number, // after fees, this and the ones below are in hundredths
@@ -15,13 +16,19 @@ export interface CardAverage {
     high: number,
     listed: number, // different cards that are for sale
     unchecked: string[], // market hashes of the ones that need their sales to say what they are worth
-    lowered: number // cards that count for less than their listing, because of their sales
+    lowered: number, // cards that count for less than their listing, because of their sales
+    thin: number // cards with so few copies for sale that one listing sets the price
 }
 
-function getMiddle(amounts: number[]): number {
+export function getMiddle(amounts: number[]): number {
     const sorted = [...amounts].sort((a, b) => a - b);
     const half = Math.floor(sorted.length / 2);
     return sorted.length % 2 ? sorted[half]! : Math.floor((sorted[half - 1]! + sorted[half]!) / 2);
+}
+
+/** Far above the usual price of a card in its set */
+export function isHighPrice(price: number, middle: number): boolean {
+    return price > middle * HighRatio && price - middle > HighDifference;
 }
 
 /** What the average card of a game sells for. A high listing only counts when people pay that much. */
@@ -36,8 +43,7 @@ export default function getCardAverage(cards: PricedCard[], sales: Record<string
     let lowered = 0;
 
     const counted = cards.map(({hash, price}) => {
-        const isHigh = price > middle * HighRatio && price - middle > HighDifference;
-        if (isComparable && !isHigh) {
+        if (isComparable && !isHighPrice(price, middle)) {
             return price;
         }
         const recent = sales[hash];
@@ -62,6 +68,7 @@ export default function getCardAverage(cards: PricedCard[], sales: Record<string
         high: Math.max(...prices),
         listed: cards.length,
         unchecked,
-        lowered
+        lowered,
+        thin: cards.filter(({forSale}) => forSale !== undefined && forSale <= FewListings).length
     };
 }

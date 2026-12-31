@@ -13,7 +13,7 @@ import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
 import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
 import {getLoadError} from "@Content/Modules/Market/loadError";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
@@ -79,7 +79,7 @@ export default class CBadges extends Context {
                 url.searchParams.set("p", String(p));
 
                 try {
-                    const response = await SteamQueue.run(() => RequestData.getText(url));
+                    const response = await SteamQueue.run(() => RequestData.getText(url), {delay: BulkDelay});
                     const dom = HTML.toDom(response);
                     this.saveLevels(dom);
                     yield dom;

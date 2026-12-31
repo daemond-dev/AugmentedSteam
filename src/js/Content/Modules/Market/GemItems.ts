@@ -16,7 +16,10 @@ const CommunityAppid = 753;
 export const GamesPerSearch = 60;
 export const TypesPerPage = 30;
 
-/** The cheapest background or emoticon of a game */
+/** What's looked for: backgrounds and emoticons, or foil cards */
+export type GemItemKind = "items"|"foils";
+
+/** The cheapest background or emoticon of a game, or its cheapest foil card */
 export interface GemItem {
     hash: string|null, // null when none are cheap enough
     price: number, // in hundredths
@@ -37,16 +40,20 @@ interface GemsProgress {
 }
 
 /**
- * Backgrounds and emoticons that can be bought to turn them into gems.
- * All of a game's have given the same number of gems so far, so a game that gives too few isn't looked at again.
+ * Backgrounds, emoticons and foil cards that can be bought to turn them into gems.
+ * All of a game's of one kind have given the same number of gems so far, so a game that gives too few isn't looked at again.
  */
 export default class GemItems {
 
-    static async getSaved(): Promise<Map<number, GemItem>> {
+    private static getKey(kind: GemItemKind): "gem_items"|"gem_foils" {
+        return kind === "foils" ? "gem_foils" : "gem_items";
+    }
+
+    static async getSaved(kind: GemItemKind = "items"): Promise<Map<number, GemItem>> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const result: Map<number, GemItem> = new Map();
-        for (const [appid, {hash, price, forSale, ...saved}] of Object.entries(await LocalStorage.get("gem_items") ?? {})) {
+        for (const [appid, {hash, price, forSale, ...saved}] of Object.entries(await LocalStorage.get(this.getKey(kind)) ?? {})) {
             if (saved.expiry > now && saved.currency === currency) {
                 result.set(Number(appid), {hash, price, forSale});
             }
@@ -54,9 +61,12 @@ export default class GemItems {
         return result;
     }
 
-    /** By market hash, 0 for items that can't be turned into gems */
+    /**
+     * By market hash, 0 for items that can't be turned into gems.
+     * With the values that were asked for the user's own items, those aren't asked for again.
+     */
     static async getGems(): Promise<Record<string, number>> {
-        return await LocalStorage.get("item_gems") ?? {};
+        return {...await LocalStorage.get("gem_values"), ...await LocalStorage.get("item_gems")};
     }
 
     /** Market hashes of items Steam gave no gem value for a short while ago */
@@ -67,17 +77,17 @@ export default class GemItems {
             .map(([hash]) => hash));
     }
 
-    private static async save(items: Map<number, GemItem>): Promise<void> {
+    private static async save(kind: GemItemKind, items: Map<number, GemItem>): Promise<void> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         await navigator.locks.request(LockName, async () => {
             const saved = Object.fromEntries(
-                Object.entries(await LocalStorage.get("gem_items") ?? {}).filter(([, {expiry}]) => expiry > now)
+                Object.entries(await LocalStorage.get(this.getKey(kind)) ?? {}).filter(([, {expiry}]) => expiry > now)
             );
             for (const [appid, item] of items) {
                 saved[appid] = {...item, currency, expiry: now + MaxAge};
             }
-            await LocalStorage.set("gem_items", saved);
+            await LocalStorage.set(this.getKey(kind), saved);
         });
     }
 
@@ -114,26 +124,40 @@ export default class GemItems {
     /**
      * Finds the cheapest one of each game, saved after every request.
      * The search starts with the lowest price, so games that were found are left out of the next request.
+     * @param maxPrices The most an item of each game can cost
      * @param onrequest Called before each request with the number of games that are left
      */
-    static async loadCheapest(appids: number[], maxPrice: number, options: Options, onrequest: (left: number) => void): Promise<void> {
+    static async loadCheapest(
+        kind: GemItemKind,
+        maxPrices: ReadonlyMap<number, number>,
+        options: Options,
+        onrequest: (left: number) => void
+    ): Promise<void> {
         // Held until they're saved, so another tab doesn't load the same ones
         await navigator.locks.request(LoadLockName, {signal: options.signal}, async () => {
-            const saved = await this.getSaved();
-            await this.requestCheapest(appids.filter(appid => !saved.has(appid)), maxPrice, options, onrequest);
+            const saved = await this.getSaved(kind);
+            await this.requestCheapest(kind, new Map(Array.from(maxPrices).filter(([appid]) => !saved.has(appid))), options, onrequest);
         });
     }
 
-    private static async requestCheapest(appids: number[], maxPrice: number, options: Options, onrequest: (left: number) => void): Promise<void> {
+    private static async requestCheapest(
+        kind: GemItemKind,
+        maxPrices: ReadonlyMap<number, number>,
+        options: Options,
+        onrequest: (left: number) => void
+    ): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
-        let left = appids;
+        const maxPrice = Math.max(...maxPrices.values()); // a search has one for all of its games
+        let left = Array.from(maxPrices.keys());
         let start = 0;
         while (left.length > 0) {
             options.signal?.throwIfAborted();
             onrequest(left.length);
             const {total, results} = await MarketSearch.loadPage({
                 appids: left,
-                types: [ItemType.ProfileBackground, ItemType.Emoticon],
+                ...kind === "foils"
+                    ? {types: [ItemType.TradingCard], isFoil: true}
+                    : {types: [ItemType.ProfileBackground, ItemType.Emoticon]},
                 maxPrice,
                 cheapestFirst: true,
                 count: MaxResultsPerPage
@@ -151,13 +175,19 @@ export default class GemItems {
                 }
             }
 
+            for (const [appid, {price}] of found) {
+                if (price > maxPrices.get(appid)!) {
+                    found.set(appid, {hash: null, price: 0, forSale: null}); // its cheapest one, so the others cost too much as well
+                }
+            }
+
             const isLast = results.length === 0 || start + results.length >= total;
             left = left.filter(appid => !found.has(appid));
             if (isLast) {
                 left.forEach(appid => found.set(appid, {hash: null, price: 0, forSale: null}));
                 left = [];
             }
-            await this.save(found);
+            await this.save(kind, found);
             start = found.size > 0 ? 0 : start + results.length;
         }
     }

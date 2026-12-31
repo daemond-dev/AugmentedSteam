@@ -1,19 +1,22 @@
 <script lang="ts">
     import {getReloadMessage} from "@Content/Modules/Market/loadError";
     import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {onMount} from "svelte";
+    import {onDestroy, onMount} from "svelte";
 
     interface Props {
         step: string|null, // what's loaded next, null when there's nothing left
+        what?: string, // the same with how many there are, for the button
         requests: number,
         delay: number, // between requests, in milliseconds
         note?: string,
+        leftOut?: string, // why there are fewer than the user may expect
         load: (signal: AbortSignal, report: (text: string) => void) => Promise<void>,
         onloaded: () => Promise<void>, // also after it was stopped or failed
+        getError?: (e: unknown) => string|null, // its own message for some errors
         isLoading?: boolean
     }
 
-    let { step, requests, delay, note = "", load, onloaded, isLoading = $bindable(false) }: Props = $props();
+    let { step, what = step ?? "", requests, delay, note = "", leftOut = "", load, onloaded, getError, isLoading = $bindable(false) }: Props = $props();
 
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
@@ -41,7 +44,7 @@
             error = getReloadMessage();
             if (!error && !controller.signal.aborted && !(e instanceof RateLimitError)) { // that has its own message
                 console.error(e);
-                error = `Couldn't load ${requests === 1 ? "the" : "all"} ${loading}. Wait a minute, then try again.`;
+                error = getError?.(e) ?? `Couldn't load ${requests === 1 ? "the" : "all"} ${loading}. Wait a minute, then try again.`;
             }
         }
         await refresh();
@@ -68,6 +71,8 @@
         }
     }
 
+    onDestroy(() => abort?.abort()); // closing a window that has this stops it
+
     onMount(() => {
         refresh();
         document.addEventListener("visibilitychange", refresh);
@@ -88,7 +93,7 @@
             {#if abort}
                 Stop
             {:else if step}
-                Load {step} ({requests.toLocaleString("en-US")} {requests === 1 ? "request" : "requests"}{duration})
+                Load {what} ({requests.toLocaleString("en-US")} {requests === 1 ? "request" : "requests"}{duration})
             {:else}
                 All loaded
             {/if}
@@ -102,6 +107,11 @@
         {/if}
     </span>
 </div>
+
+<!-- It's about the step on the button, and that one says Stop during a load -->
+{#if leftOut && step && !isLoading}
+    <p class="left-out">{leftOut}</p>
+{/if}
 
 {#if limitedUntil !== null}
     <div class="error" role="alert">{new RateLimitError(limitedUntil).message}</div>
@@ -117,6 +127,11 @@
         align-items: center;
         gap: 8px 16px;
         margin-bottom: 12px;
+    }
+
+    .left-out {
+        margin: 0 0 12px;
+        color: #acb2b8;
     }
 
     .error {

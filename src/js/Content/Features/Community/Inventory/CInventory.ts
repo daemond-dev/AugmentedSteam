@@ -49,10 +49,18 @@ export default class CInventory extends Context {
 
         const {user} = this;
         if (this.myInventory && user.isSignedIn) {
+            // Steam's buttons are in the panel of the selected item, so anything they sell or use up was selected first
+            const hashes: Map<string, string> = new Map();
+            this.onMarketInfo.subscribe(({data}) => {
+                if (data?.globalId === 753 && data.contextId === 6) {
+                    hashes.set(data.assetId, data.hashName);
+                }
+            });
+
             // @ts-ignore
             document.addEventListener("as_itemGone", (e: CustomEvent<string>) => {
                 // The saved list of items still has it
-                InventoryApiFacade.removeAsset(user.steamId, e.detail).catch(e => console.error(e));
+                InventoryApiFacade.removeAsset(user.steamId, e.detail, hashes.get(e.detail)).catch(e => console.error(e));
             });
         }
 

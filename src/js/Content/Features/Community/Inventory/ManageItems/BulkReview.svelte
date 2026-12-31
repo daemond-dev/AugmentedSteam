@@ -5,11 +5,12 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import ItemActions, {GemDelay, SellDelay} from "@Content/Modules/Market/ItemActions";
+    import GemValues, {getGemRequests, resolveGemValues, type GemSource} from "@Content/Modules/Market/GemValues";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import SignedOutError from "@Content/Modules/Market/SignedOutError";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {
@@ -57,7 +58,11 @@
 
     let priceBy: "listing"|"bid" = $state("listing");
     let bids: Record<string, TMarketBid> = $state.raw({});
-    let gemValues: Record<string, number> = $state.raw({});
+    let gemValues: Record<string, number> = $state.raw({}); // asked for these items themselves
+    let listGems: Record<string, number> = $state.raw({});
+    let cardGems: Record<string, number> = $state.raw({});
+    // Steam refused the value another card gave these, so they need their own
+    let distrusted: ReadonlySet<string> = $state.raw(new Set());
     let quotes: Map<number, Quote> = $state.raw(new Map()); // by what a buyer should pay
     let hasWallet: boolean = $state(true);
 
@@ -85,6 +90,17 @@
     const unusable = $derived(countSelected(items, selection) - copies);
     const needsRefresh = $derived(action === "gems" && items.some(({gemAppid}) => gemAppid === undefined));
 
+    // One request tells the gems of every card of a game with the same border
+    const knownGems = $derived(resolveGemValues(items, gemValues, listGems, cardGems));
+
+    function isInferred(hash: string): boolean {
+        return knownGems.inferred.has(hash);
+    }
+
+    function getGems({hash}: InventoryItem): number|undefined {
+        return isInferred(hash) && distrusted.has(hash) ? undefined : knownGems.values[hash];
+    }
+
     /** What a buyer should pay in hundredths, null when there's nothing to go by, undefined when it isn't loaded */
     function getTarget({hash}: InventoryItem): number|null|undefined {
         if (priceBy === "listing") {
@@ -97,7 +113,7 @@
 
     function getQuote(item: InventoryItem): Quote|null|undefined {
         if (action === "gems") {
-            const value = gemValues[item.hash];
+            const value = getGems(item);
             return value === undefined ? undefined : value > 0 ? {received: value, paid: 0} : null;
         }
         const target = getTarget(item);
@@ -110,12 +126,25 @@
     const readyValue = $derived(ready.reduce((sum, line) => sum + line.quote.received * line.copies, 0));
     const readyPaid = $derived(ready.reduce((sum, line) => sum + line.quote.paid * line.copies, 0));
 
+    function countInferred(source: GemSource): number {
+        return action === "gems" ? ready.filter(({item}) => knownGems.inferred.get(item.hash) === source).length : 0;
+    }
+
+    const fromCards = $derived(countInferred("card"));
+    const fromList = $derived(countInferred("list"));
+
     const toLoad = $derived(selected
-        .filter(({item}) => (action === "gems" ? gemValues[item.hash] : getTarget(item)) === undefined)
+        .filter(({item}) => (action === "gems" ? getGems(item) : getTarget(item)) === undefined)
         .map(({item}) => item));
-    const requests = $derived(action === "sell" && priceBy === "listing"
-        ? ItemPrices.estimateRequests(toLoad, setSizes)
-        : toLoad.length);
+
+    function countGemRequests(missing: InventoryItem[]): number {
+        const own = missing.filter(({hash}) => distrusted.has(hash));
+        return own.length + getGemRequests(missing.filter(({hash}) => !distrusted.has(hash))).length;
+    }
+
+    const requests = $derived(action === "gems"
+        ? countGemRequests(toLoad)
+        : priceBy === "listing" ? ItemPrices.estimateRequests(toLoad, setSizes) : toLoad.length);
 
     $effect(() => {
         if (action !== "sell") {
@@ -217,7 +246,23 @@
     async function readSaved(): Promise<void> {
         const saved = await MarketBids.getAllSaved(753);
         bids = Object.fromEntries(Object.entries(saved).filter(([, bid]) => bid.currency === CurrencyManager.storeCurrency));
-        gemValues = await ItemActions.getSavedGemValues();
+        ({saved: gemValues, listGems, cardGems} = await GemValues.getSaved());
+    }
+
+    /**
+     * Steam didn't take a number of gems that wasn't asked for this item itself. Asks for its own, which is one request.
+     * @returns Whether the number was what's wrong
+     */
+    async function loadOwnGems(job: Job, signal: AbortSignal): Promise<number|null> {
+        distrusted = new Set([...distrusted, job.item.hash]);
+        try {
+            const value = await ItemActions.loadGemValue(user, job.item, signal);
+            await readSaved();
+            return value === job.value ? null : value;
+        } catch (e) {
+            console.error(e);
+            return null;
+        }
     }
 
     /** With a copy traded away or used for a badge, this could use up the last one */
@@ -270,9 +315,15 @@
             const outdated = "Your list has items Steam couldn't find. Press Refresh to update it, then try again.";
             let gone = 0;
             let goneInARow = 0;
-            for (const [i, item] of missing.entries()) {
+            const total = action === "gems" ? countGemRequests(missing) : missing.length;
+            let request = 0;
+            for (const item of missing) {
                 signal.throwIfAborted();
-                progress = `Loading ${action === "gems" ? "gem values" : "bids"}, request ${i + 1} of ${missing.length}`;
+                if (action === "gems" && getGems(item) !== undefined) {
+                    continue; // another card of its game told it
+                }
+                request++;
+                progress = `Loading ${action === "gems" ? "gem values" : "bids"}, request ${request} of ${Math.max(request, total)}`;
                 if (action === "gems") {
                     try {
                         gemValues = {...gemValues, [item.hash]: await ItemActions.loadGemValue(user, item, signal)};
@@ -288,7 +339,7 @@
                         }
                     }
                 } else {
-                    const bid = await MarketBids.getSavedOrFetch(753, item.hash, async () => signal.throwIfAborted());
+                    const bid = await MarketBids.getSavedOrFetch(753, item.hash, async () => signal.throwIfAborted(), {delay: BulkDelay});
                     if (bid.currency !== CurrencyManager.storeCurrency) {
                         throw new Error(`The bid isn't in ${CurrencyManager.storeCurrency}`);
                     }
@@ -314,6 +365,12 @@
         for (const {item, copies} of ready) {
             oncopies(item.hash, copies);
         }
+
+        // Until Steam took one copy at that value
+        const guessed = new Map(ready.flatMap(({item}) => {
+            const source = knownGems.inferred.get(item.hash);
+            return source ? [[item.hash, source] as const] : [];
+        }));
 
         doneCopies = 0;
         doneValue = 0;
@@ -350,10 +407,21 @@
                         unconfirmed++;
                     }
                 } catch (e) {
+                    // How Steam answers a wrong number of gems isn't known, an error status without a reason can be that too.
+                    // Without this check the copy would count as gone while the user still has it.
+                    const source = action === "gems" && (e instanceof RefusedError || e instanceof HTTPError)
+                        ? guessed.get(job.item.hash)
+                        : undefined;
+                    const own = source ? await loadOwnGems(job, signal) : null;
+                    if (own !== null) {
+                        throw new OutdatedError(`${job.item.name} gives ${format(own)}, which isn't what ${source === "list"
+                            ? "the \"Buy items to turn into gems\" list had saved for it"
+                            : "the other cards of its game give"}. That copy wasn't turned into gems. Check the numbers, then try again.`);
+                    }
                     if (e instanceof RefusedError) {
                         refused = new Set([...refused, job.assetId]);
                         oncopies(job.item.hash, (selection.get(job.item.hash) ?? 1) - 1);
-                        gemValues = await ItemActions.getSavedGemValues(); // without the one that was refused
+                        await readSaved(); // without the one that was refused
                     } else if (!(e instanceof RateLimitError) && !(e instanceof OutdatedError) && !(e instanceof SignedOutError) && !(e instanceof DOMException && e.name === "AbortError")) {
                         // Counts as gone, trying again could cost one copy too many
                         await remove(job);
@@ -361,6 +429,7 @@
                     throw e;
                 }
 
+                guessed.delete(job.item.hash);
                 doneCopies++;
                 doneValue += job.value;
                 await remove(job);
@@ -371,7 +440,7 @@
     async function remove(job: Job): Promise<void> {
         ongone(job);
         // Only a saved copy of the list, Steam did its part already
-        await InventoryApiFacade.removeAsset(user.steamId, job.assetId).catch(e => console.error(e));
+        await InventoryApiFacade.removeAsset(user.steamId, job.assetId, job.item.hash).catch(e => console.error(e));
     }
 
     // Leaving the page would stop it halfway
@@ -526,6 +595,12 @@
                     Buyers pay {format(readyPaid)}, Steam keeps the difference. Prices can be up to an hour old.
                 {:else}
                     You can't turn gems back into items.
+                    {#if fromCards > 0}
+                        {fromCards === 1 ? "1 gem value comes" : `${fromCards} gem values come`} from another card of the same game.
+                    {/if}
+                    {#if fromList > 0}
+                        {fromList === 1 ? "1 gem value comes" : `${fromList} gem values come`} from the "Buy items to turn into gems" list.
+                    {/if}
                 {/if}
                 This sends Steam {readyCopies} {readyCopies === 1 ? "request" : "requests"} and takes about {formatDuration(readyCopies)}. Keep this page open until it's done.
                 If your list of items is out of date, it's loaded again first. That's 1 more request and about 5 seconds for every 2,000 items.

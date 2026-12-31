@@ -5,9 +5,10 @@
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
-    import SoldCounts from "@Content/Modules/Market/SoldCounts";
+    import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
+    import {formatAge, getDaysSince, getLongGap, isOld} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
-    import {getMarketUrl, getPackHash, isPackOpen, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
+    import {getBadgeUrl, getMarketUrl, getPackHash, isPackOpen, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -26,6 +27,7 @@
     let hash: string = $state("");
     let bid: TMarketBid|null = $state.raw(null);
     let sold: number|null = $state(null);
+    let recent = $state.raw<RecentSales|null>(null); // only what the list loaded, this panel doesn't ask for it
     let isMissing: boolean = $state(false);
     let isClosed: boolean = $state(false);
     let error: string|null = $state(null);
@@ -42,8 +44,8 @@
         return Promise.all([
             ItemPrices.getSavedPacks(), MarketBids.getAllSaved(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid), MarketStatus.getAllSaved(CommunityAppid),
-            MarketBids.getAllMissing(CommunityAppid), GameMarkets.getSaved()
-        ]).then(([prices, bids, sold, isOpen, missing, games]) => {
+            MarketBids.getAllMissing(CommunityAppid), GameMarkets.getSaved(), SoldCounts.getAllRecent(CommunityAppid)
+        ]).then(([prices, bids, sold, isOpen, missing, games, recent]) => {
             const price = prices.get(selected.appid);
             const hash = price?.hash ?? defaultHash;
             const bid = bids[hash]?.currency === currency ? bids[hash] : null;
@@ -54,6 +56,7 @@
                 hash,
                 bid,
                 sold: sold[hash] ?? null,
+                recent: recent[hash] ?? null,
                 isClosed: !isListed && canBeSold === false,
                 isMissing: missing.has(hash),
                 needsStatus: isUnlisted && canBeSold === undefined
@@ -98,6 +101,7 @@
         hash = saved.hash;
         isClosed = saved.isClosed;
         sold = saved.sold;
+        recent = saved.recent;
         bid = saved.isClosed || saved.needsStatus ? null : saved.bid;
         if (isClosed || (bid && sold !== null)) {
             return;
@@ -131,6 +135,7 @@
         pack = selected;
         bid = null;
         sold = null;
+        recent = null;
         isMissing = false;
         isClosed = false;
         error = null;
@@ -173,6 +178,7 @@
         isClosed = saved.isClosed;
         hash = saved.hash;
         sold = saved.sold;
+        recent = saved.recent;
         bid = saved.isClosed || saved.needsStatus ? null : saved.bid;
         if (isClosed || (bid && sold !== null)) {
             error = null;
@@ -217,7 +223,10 @@
 
 {#if pack}
     <section aria-label="Market prices for {pack.name}">
-        <a href={link} target="_blank">{isMissing ? "Search the market for this game" : "View on the market"}</a>
+        <div class="links">
+            <a href={link} target="_blank">{isMissing ? "Search the market for this game" : "View on the market"}</a>
+            <a href={getBadgeUrl(pack.appid)} target="_blank">View badge</a>
+        </div>
         {#if isMissing}
             <p>This pack wasn't found on the market. The game may have been renamed.</p>
         {:else if isClosed}
@@ -248,6 +257,24 @@
                 </dd>
                 <dt>Sold in 24 hours</dt>
                 <dd>{sold !== null ? sold.toLocaleString("en-US") : isLoading ? "Loading…" : ""}</dd>
+                {#if recent}
+                    <dt>Sold in 30 days</dt>
+                    <dd>
+                        {recent.count.toLocaleString("en-US")}
+                        {#if recent.sellingDays !== undefined && recent.count > 0}
+                            <span>on {recent.sellingDays} of 30 days</span>
+                        {/if}
+                        {#if typeof recent.lastSaleAt === "number" && getDaysSince(recent.lastSaleAt, Date.now()) >= 2}
+                            <span>last sale {getDaysSince(recent.lastSaleAt, Date.now())} days ago</span>
+                        {/if}
+                        {#if getLongGap(recent.longestGap, recent.lastSaleAt, Date.now()) !== null}
+                            <span>longest gap {recent.longestGap} days</span>
+                        {/if}
+                        {#if recent.loadedAt !== undefined && isOld(recent.loadedAt, Date.now())}
+                            <span>loaded {formatAge(recent.loadedAt, Date.now())}</span>
+                        {/if}
+                    </dd>
+                {/if}
             </dl>
         {/if}
         {#if error}
@@ -274,6 +301,13 @@
         color: #66c0f4;
     }
 
+    /* A link that moves to the next line starts under the first one */
+    .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+    }
+
     a:hover {
         text-decoration: underline;
     }
@@ -289,13 +323,16 @@
         color: #acb2b8;
     }
 
+    /* A number that moves to the next line on a phone starts under the price */
     dd {
+        display: flex;
+        flex-wrap: wrap;
+        column-gap: 8px;
         margin: 0;
         color: #ffffff;
     }
 
     dd span {
-        margin-left: 8px;
         color: #acb2b8;
         white-space: nowrap;
     }

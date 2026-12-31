@@ -1,8 +1,9 @@
 import type {InventoryItem} from "@Background/Modules/Inventory/_types";
 import RequestData from "@Content/Modules/Data/RequestData";
+import {getCardKey} from "@Content/Modules/Market/GemValues";
 import RefusedError from "@Content/Modules/Market/RefusedError";
 import SignedOutError from "@Content/Modules/Market/SignedOutError";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import type UserInterface from "@Content/Modules/User/UserInterface";
 import {HTTPError} from "@Core/Errors/Errors";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -11,7 +12,7 @@ const ContextId = "6";
 
 /** Time between two of them, in milliseconds. Steam doesn't publish a limit for sales. */
 export const SellDelay = 2000;
-export const GemDelay = 1000;
+export const GemDelay = BulkDelay;
 
 /** Selling and turning into gems, one copy per request. Nothing is ever sent twice, a lost reply doesn't mean it didn't work. */
 export default class ItemActions {
@@ -75,15 +76,30 @@ export default class ItemActions {
         return await LocalStorage.get("gem_values") ?? {};
     }
 
-    private static async saveGemValue(hash: string, value: number|null): Promise<void> {
+    /** A card's value is also kept for the other cards of its game with the same border, which give the same */
+    private static async saveGemValue(item: InventoryItem, value: number|null): Promise<void> {
+        const {hash} = item;
+        const key = getCardKey(item);
         await navigator.locks.request("as_gem_values", async () => {
             const values = await this.getSavedGemValues();
-            if (value === null) {
-                delete values[hash];
-            } else {
-                values[hash] = value;
+            if (value === null ? hash in values : values[hash] !== value) {
+                if (value === null) {
+                    delete values[hash];
+                } else {
+                    values[hash] = value;
+                }
+                await LocalStorage.set("gem_values", values);
             }
-            await LocalStorage.set("gem_values", values);
+
+            const cardGems = await LocalStorage.get("card_gems") ?? {};
+            if (key !== null && (value === null ? key in cardGems : cardGems[key] !== value)) {
+                if (value === null) {
+                    delete cardGems[key];
+                } else {
+                    cardGems[key] = value;
+                }
+                await LocalStorage.set("card_gems", cardGems);
+            }
         });
     }
 
@@ -95,12 +111,12 @@ export default class ItemActions {
         url.searchParams.set("assetid", (item.assets.find(({hasGems}) => hasGems) ?? item.assets[0]!).id);
         url.searchParams.set("contextid", ContextId);
 
-        const result = await SteamQueue.run(() => RequestData.getJson<{goo_value?: string|number}>(url), {signal});
+        const result = await SteamQueue.run(() => RequestData.getJson<{goo_value?: string|number}>(url), {delay: BulkDelay, signal});
         const value = Number(result?.goo_value);
         if (!Number.isInteger(value) || value < 0) {
             throw new Error("Unsuccessful gem value response");
         }
-        await this.saveGemValue(item.hash, value);
+        await this.saveGemValue(item, value);
         return value;
     }
 
@@ -125,9 +141,11 @@ export default class ItemActions {
             }
         } catch (e) {
             if (e instanceof RefusedError) {
-                await this.saveGemValue(item.hash, null); // could be what's wrong
+                await this.saveGemValue(item, null); // could be what's wrong
             }
             throw e;
         }
+        // Steam only does it for the right number, so a value taken from another card is this one's own now
+        await this.saveGemValue(item, value);
     }
 }

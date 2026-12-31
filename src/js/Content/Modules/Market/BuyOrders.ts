@@ -1,6 +1,7 @@
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
+import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 export interface TBuyOrder {
@@ -9,7 +10,8 @@ export interface TBuyOrder {
     marketHash: string,
     price: number, // of one item, in hundredths, even for currencies that don't use decimals
     quantity: number, // what's left to buy
-    currency: string
+    currency: string,
+    placedAt?: number // when the user placed it with this browser. Missing when that isn't known.
 }
 
 /** How Steam's market pages describe an order */
@@ -62,13 +64,23 @@ export default class BuyOrders {
         return saved?.steamId === steamId ? saved.orders : null;
     }
 
+    /** When the list was loaded from Steam, not when it was last changed here */
+    static async getLoadedAt(steamId: string): Promise<number|null> {
+        const saved = await LocalStorage.get("buy_orders");
+        return saved?.steamId === steamId ? saved.loadedAt ?? Math.max(0, saved.expiry - MaxAge) : null;
+    }
+
     /** @param loadedAt Older than the last change: the list is only good for now, and loaded again the next time */
     private static async save(steamId: string, orders: TBuyOrder[], loadedAt: number): Promise<void> {
         await this.change(async () => {
             const changedAt = await LocalStorage.get("buy_orders_changed") ?? 0;
+            await keepOrdersOfOthers(steamId);
+            const saved = await LocalStorage.get("buy_orders");
+            const before = saved?.steamId === steamId ? saved.orders : (await LocalStorage.get("buy_orders_others"))?.[steamId]?.orders ?? [];
             await LocalStorage.set("buy_orders", {
                 steamId,
-                orders: orders.filter(({quantity}) => quantity > 0),
+                loadedAt,
+                orders: this.keepTimes(orders, before).filter(({quantity}) => quantity > 0),
                 expiry: changedAt >= loadedAt ? 0 : loadedAt + MaxAge
             });
         });
@@ -107,7 +119,11 @@ export default class BuyOrders {
             url.searchParams.set("q", "QueryMyBuyOrders");
             url.searchParams.set("qp", JSON.stringify([page * PageSize, PageSize, true])); // true: with the orders, not only their number
 
-            const {data} = await SteamQueue.run(() => RequestData.getJson<{data: OrderList|null}>(url));
+            // Most lists fit in one page, which shouldn't wait longer than any single request. The pages after it are a row of requests.
+            const {data} = await SteamQueue.run(
+                () => RequestData.getJson<{data: OrderList|null}>(url),
+                page === 0 ? undefined : {delay: BulkDelay}
+            );
             if (data?.eResult !== 1 || !Array.isArray(data.rgItems)) {
                 throw new Error("Steam didn't return the buy orders");
             }
@@ -128,12 +144,33 @@ export default class BuyOrders {
         await navigator.locks.request("as_buy_orders", callback);
     }
 
-    /** Does nothing when there's no saved list, one order wouldn't make it complete. It's as old as it was before. */
+    /** Steam doesn't say when an order was placed */
+    private static keepTimes(orders: TBuyOrder[], before: TBuyOrder[]): TBuyOrder[] {
+        const times = new Map(before.map(({id, placedAt}) => [id, placedAt]));
+        return orders.map(order => {
+            const placedAt = order.placedAt ?? times.get(order.id);
+            return placedAt ? {...order, placedAt} : order;
+        });
+    }
+
+    /**
+     * Does nothing when there's no saved list, one order wouldn't make it complete. It's as old as it was before.
+     * After another account was signed in, the list of this one is still with those of the others.
+     */
     private static async update(steamId: string, callback: (orders: TBuyOrder[]) => TBuyOrder[]): Promise<void> {
         await this.change(async () => {
             const saved = await LocalStorage.get("buy_orders");
             if (saved && saved.steamId === steamId) {
                 await LocalStorage.set("buy_orders", {...saved, orders: callback(saved.orders).filter(({quantity}) => quantity > 0)});
+                return;
+            }
+            const others = await LocalStorage.get("buy_orders_others");
+            const kept = others?.[steamId];
+            if (kept) {
+                await LocalStorage.set("buy_orders_others", {
+                    ...others,
+                    [steamId]: {...kept, orders: callback(kept.orders).filter(({quantity}) => quantity > 0)}
+                });
             }
         });
     }
@@ -142,7 +179,7 @@ export default class BuyOrders {
         const ids = new Set(orders.map(({id}) => id));
         return [
             ...saved.filter(order => !ids.has(order.id) && (order.appid !== appid || order.marketHash !== marketHash)),
-            ...orders
+            ...this.keepTimes(orders, saved)
         ];
     }
 
@@ -154,7 +191,7 @@ export default class BuyOrders {
 
     /** Steam allows one order for each item */
     static async add(steamId: string, order: TBuyOrder): Promise<void> {
-        await this.applyAction(steamId, saved => this.replaceItem(saved, order.appid, order.marketHash, [order]));
+        await this.applyAction(steamId, saved => this.replaceItem(saved, order.appid, order.marketHash, [{...order, placedAt: Date.now()}]));
         if (order.appid === 753) {
             await this.change(async () => {
                 const now = Date.now();

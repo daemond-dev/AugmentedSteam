@@ -1,14 +1,25 @@
 <script lang="ts">
     import {canSelect, type Selection} from "@Content/Features/Community/Inventory/ManageItems/bulk";
+    import DuplicateNotes from "@Content/Features/Community/Inventory/ManageItems/DuplicateNotes.svelte";
+    import type {DuplicateValue} from "@Content/Features/Community/Inventory/ManageItems/duplicateValues";
     import type {Duplicate} from "@Content/Features/Community/Inventory/ManageItems/itemList";
+    import Price from "@Content/Modules/Currency/Price";
 
     interface Props {
         items: Duplicate[],
+        values: ReadonlyMap<string, DuplicateValue>, // empty when the fees aren't known
         selection: Selection,
         onselect: (hash: string, copies: number) => void
     }
 
-    let { items, selection, onselect }: Props = $props();
+    let { items, values, selection, onselect }: Props = $props();
+
+    /** What that many extra copies bring */
+    function formatTotal(value: DuplicateValue|undefined, copies: number|null|undefined): string {
+        return value?.each && copies
+            ? `${value.each.isSure ? "" : "Up to "}${new Price(value.each.received * copies / 100).toString()}`
+            : "";
+    }
 </script>
 
 
@@ -24,17 +35,23 @@
     </thead>
     <tbody>
         {#each items as {item, copies, extra, extraAfterBadge} (item.hash)}
+            {@const value = values.get(item.hash)}
+            {@const totalAfterOne = formatTotal(value, value?.afterOne)}
+            {@const totalAfterBadge = formatTotal(value, value?.afterBadge)}
             <tr>
-                <td>{item.name} <span>{item.typeName}</span></td>
+                <td>
+                    {item.name} <span>{item.typeName}</span>
+                    {#if value}<DuplicateNotes {value} />{/if}
+                </td>
                 <td class="number">{copies}</td>
-                <td class="number">{extra}</td>
+                <td class="number">{extra}{#if totalAfterOne}<span class="total">{totalAfterOne}</span>{/if}</td>
                 <td class="number">
                     {#if extraAfterBadge === "unknown"}
                         <span>Unknown</span>
                     {:else if extraAfterBadge === "outdated"}
                         <span>Refresh to see</span>
                     {:else}
-                        {extraAfterBadge ?? ""}
+                        {extraAfterBadge ?? ""}{#if totalAfterBadge}<span class="total">{totalAfterBadge}</span>{/if}
                     {/if}
                 </td>
                 <td class="number">
@@ -65,6 +82,12 @@
     th, td {
         padding: 5px 8px;
         text-align: left;
+        vertical-align: top;
+    }
+
+    .total {
+        display: block;
+        font-size: 0.9em;
     }
 
     th {

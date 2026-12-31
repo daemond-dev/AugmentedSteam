@@ -3,6 +3,9 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_steam_queue";
 const DefaultDelay = 1000;
+
+/** Between requests when many are sent in a row. Steam blocks more than about 50 a minute, for a while and for every feature. */
+export const BulkDelay = 2000;
 const Cooldown = 15 * 60 * 1000;
 
 export class RateLimitError extends Error {

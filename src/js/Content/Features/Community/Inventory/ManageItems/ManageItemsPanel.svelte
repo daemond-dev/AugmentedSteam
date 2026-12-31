@@ -5,9 +5,11 @@
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import CardSets from "@Content/Modules/Market/CardSets";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
+    import GemValues, {resolveGemValues, type SavedGems} from "@Content/Modules/Market/GemValues";
     import ItemActions from "@Content/Modules/Market/ItemActions";
     import {getReloadMessage} from "@Content/Modules/Market/loadError";
     import MarketBids from "@Content/Modules/Market/MarketBids";
+    import getSavedMarket, {NothingSaved, type SavedMarket} from "@Content/Modules/Market/savedMarket";
     import {hasKnownFees} from "@Content/Modules/Market/profit";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import type UserInterface from "@Content/Modules/User/UserInterface";
@@ -18,6 +20,11 @@
     } from "@Content/Features/Community/Inventory/ManageItems/bulk";
     import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
     import DuplicateRows from "@Content/Features/Community/Inventory/ManageItems/DuplicateRows.svelte";
+    import DuplicateSummary from "@Content/Features/Community/Inventory/ManageItems/DuplicateSummary.svelte";
+    import getDuplicateValues, {getSetValue, sortByValue} from "@Content/Features/Community/Inventory/ManageItems/duplicateValues";
+    import PackList from "@Content/Features/Community/Inventory/ManageItems/PackList.svelte";
+    import getOwnedPacks from "@Content/Features/Community/Inventory/ManageItems/packValues";
+    import SetValueNote from "@Content/Features/Community/Inventory/ManageItems/SetValueNote.svelte";
     import GroupHeader from "@Content/Features/Community/Inventory/ManageItems/GroupHeader.svelte";
     import ValueTab from "@Content/Features/Community/Inventory/ManageItems/ValueTab.svelte";
     import ItemTile from "@Content/Features/Community/Inventory/ManageItems/ItemTile.svelte";
@@ -48,17 +55,20 @@
     let error: string|null = $state(null);
 
     let prices: ItemPriceMap = $state.raw({});
-    let gemValues: Record<string, number> = $state.raw({});
+    let savedGems: SavedGems = $state.raw({saved: {}, listGems: {}, cardGems: {}});
     let sackPrice: number|null = $state(null);
     const canCompare = hasKnownFees(CurrencyManager.storeCurrency);
 
-    let tab: "items"|"duplicates"|"value" = $state("items");
+    let market: SavedMarket = $state.raw(NothingSaved);
+
+    let tab: "items"|"duplicates"|"packs"|"value" = $state("items");
     let selection: Selection = $state.raw(new Map());
     let action: BulkAction|null = $state(null);
     let isBusy: boolean = $state(false);
     let review: BulkReview|undefined = $state();
 
     let sortBy: SortBy = $state("game");
+    let duplicatesBy: "game"|"value" = $state("game");
     let filter: ItemFilter = $state({
         search: "",
         types: [],
@@ -70,6 +80,8 @@
     let limit: number = $state(PageSize);
 
     const items = $derived(summary?.items ?? []);
+    // A card counts with the gems of another card of its game, which Steam gives the same
+    const gemValues = $derived(resolveGemValues(items, savedGems.saved, savedGems.listGems, savedGems.cardGems).values);
     const types = $derived(
         Array.from(new Map(items.map(({type, typeName}) => [type, typeName] as const)))
             .sort((a, b) => a[1].localeCompare(b[1]))
@@ -80,7 +92,13 @@
     const groups = $derived(groupItems(listed, sortBy));
 
     const duplicates = $derived(findDuplicates(items, summary?.loadedAt ?? 0, levels));
-    const duplicateGroups = $derived(groupItems(duplicates, "game"));
+    const duplicateValues = $derived(getDuplicateValues(canCompare ? duplicates : [], prices, market));
+    const duplicateGroups = $derived.by(() => {
+        const groups = groupItems(duplicates, "game");
+        return duplicatesBy === "value" ? sortByValue(groups, duplicateValues) : groups;
+    });
+    const packs = $derived(getOwnedPacks(items, market, setSizes));
+    const worthMoreOpened = $derived(new Set(canCompare ? packs.filter(({best}) => best === "open").map(({item}) => item.hash) : []));
     const gamesWithoutLevel = $derived(
         new Set(duplicates.filter(d => d.extraAfterBadge === "unknown").map(d => d.item.appid)).size
     );
@@ -98,7 +116,7 @@
 
     $effect(() => {
         // Start from the top whenever something else is listed
-        void [tab, sortBy, filter.search, filter.types, filter.foilOnly, filter.tradableOnly, filter.marketableOnly, filter.moreAsGemsOnly];
+        void [tab, sortBy, duplicatesBy, filter.search, filter.types, filter.foilOnly, filter.tradableOnly, filter.marketableOnly, filter.moreAsGemsOnly];
         limit = PageSize;
     });
 
@@ -123,11 +141,12 @@
 
     async function loadSaved(): Promise<void> {
         await loadSackPrice();
-        [levels, setSizes, prices, gemValues] = await Promise.all([
+        [levels, setSizes, prices, savedGems, market] = await Promise.all([
             BadgeLevels.getSaved(user.steamId),
             CardSets.getSavedSizes(),
             ItemPrices.getSaved(),
-            ItemActions.getSavedGemValues()
+            GemValues.getSaved(),
+            getSavedMarket(user.steamId)
         ]);
     }
 
@@ -287,6 +306,7 @@
             <div class="tabs" class:covered={action !== null} role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "items"} onclick={() => tab = "items"}>Items</button>
                 <button type="button" role="tab" aria-selected={tab === "duplicates"} onclick={() => tab = "duplicates"}>Duplicates</button>
+                <button type="button" role="tab" aria-selected={tab === "packs"} onclick={() => tab = "packs"}>Packs</button>
                 <button type="button" role="tab" aria-selected={tab === "value"} onclick={() => tab = "value"}>Value</button>
             </div>
             <div class="status">
@@ -365,7 +385,8 @@
                         {/if}
                         <div class="tiles">
                             {#each group.items as {item, copies} (item.hash)}
-                                <ItemTile {item} {copies} price={prices[item.hash]} isWorthMoreAsGems={comparison.worthMore.has(item.hash)} showGame={sortBy !== "game"}
+                                <ItemTile {item} {copies} price={prices[item.hash]} isWorthMoreAsGems={comparison.worthMore.has(item.hash)}
+                                          isWorthMoreOpened={worthMoreOpened.has(item.hash)} showGame={sortBy !== "game"}
                                           isSelected={selection.has(item.hash)} onselect={n => select([[item.hash, n]])} />
                             {/each}
                         </div>
@@ -384,8 +405,18 @@
                     </div>
                 {/if}
 
+                <div class="summary"><DuplicateSummary values={duplicateValues} /></div>
+
                 {#if duplicates.length > 0}
                     <div class="filters extras">
+                        {#if canCompare}
+                            <label>Sort by
+                                <select bind:value={duplicatesBy}>
+                                    <option value="game">Game</option>
+                                    <option value="value">Value of the extra copies</option>
+                                </select>
+                            </label>
+                        {/if}
                         <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterOne)}>
                             <span>Select extra after 1 ({sumCopies(extraAfterOne)})</span>
                         </button>
@@ -396,25 +427,31 @@
                 {/if}
 
                 {#each limitGroups(duplicateGroups, limit) as group (group.key)}
+                    {@const setValue = canCompare ? getSetValue(items, group.appid!, setSizes.get(group.appid!), levels[group.appid!]?.level, market) : null}
                     <section>
                         <GroupHeader {user} title={group.title} appid={group.appid} {levels} {setSizes}
                                      owned={getOwnedCards(items, group.appid!)} onload={loadSaved} />
-                        <DuplicateRows items={group.items} {selection} onselect={(hash, copies) => select([[hash, copies]])} />
+                        {#if setValue}<SetValueNote value={setValue} />{/if}
+                        <DuplicateRows items={group.items} values={duplicateValues} {selection} onselect={(hash, copies) => select([[hash, copies]])} />
                     </section>
                 {:else}
                     <p>You don't have any duplicates.</p>
                 {/each}
             {/if}
 
-            <!-- Stays in the page, prices keep loading while another tab is open -->
+            <!-- These stay in the page, prices keep loading while another tab is open -->
             <div hidden={tab !== "value" || action !== null}>
                 <ValueTab {items} {setSizes} {prices} onprices={loaded => {
                     prices = loaded;
                     loadSackPrice().catch(e => console.error(e)); // can be one of them
+                    getSavedMarket(user.steamId).then(saved => market = saved).catch(e => console.error(e)); // cards of the same games
                 }} />
             </div>
+            <div hidden={tab !== "packs" || action !== null}>
+                <PackList {packs} {market} {setSizes} onload={loadSaved} />
+            </div>
 
-            {#if action === null && tab !== "value" && total > limit}
+            {#if action === null && (tab === "items" || tab === "duplicates") && total > limit}
                 <button type="button" class="btn_grey_grey btn_medium more" onclick={() => limit += PageSize}>
                     <span>Show {Math.min(PageSize, total - limit)} more</span>
                 </button>
@@ -431,7 +468,7 @@
 <style>
     .panel {
         width: min(1100px, calc(100vw - 160px));
-        min-height: calc(100vh - 230px); /* the same for both tabs */
+        min-height: calc(100vh - 230px); /* the same for every tab */
         font-size: 14px;
         outline: none;
     }

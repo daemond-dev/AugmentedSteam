@@ -11,12 +11,49 @@ export interface TGemType {
     border: number // 1 for foil cards
 }
 
+/** Market hashes are always in English */
+export function isFoilHash(marketHash: string): boolean {
+    return / \((?:Foil|Foil Trading Card)\)$/.test(marketHash);
+}
+
 /** Gems an item turns into, for items the user doesn't have. All cards of a game with the same border give the same. */
 export default class GemTypeValues {
 
     private static async getSaved(key: string): Promise<{value: number|null}|null> {
         const saved = (await LocalStorage.get("gem_type_values"))?.[key];
         return saved && (saved.expiry === null || saved.expiry > Date.now()) ? saved : null;
+    }
+
+    /**
+     * Gems of a foil card by game, as far as they're known. Sends nothing.
+     * Only cards have a border of 1. A value with a border of 0 can also be of a background or an emoticon.
+     */
+    static async getFoils(): Promise<Map<number, number>> {
+        const result: Map<number, number> = new Map();
+        // By item: the user's own ones from before values were kept by game, and those from the list of items to buy for gems.
+        // A 0 can be about that one item only.
+        for (const values of [await LocalStorage.get("item_gems"), await LocalStorage.get("gem_values")]) {
+            for (const [hash, value] of Object.entries(values ?? {})) {
+                const appid = parseInt(hash);
+                if (appid && value > 0 && isFoilHash(hash)) {
+                    result.set(appid, value);
+                }
+            }
+        }
+        for (const [key, {value}] of Object.entries(await LocalStorage.get("gem_type_values") ?? {})) {
+            const appid = Number(key.match(/^(\d+)\/\d+\/1$/)?.[1]);
+            if (appid && value !== null) {
+                result.set(appid, value);
+            }
+        }
+        // Asked for a card the user has
+        for (const [key, value] of Object.entries(await LocalStorage.get("card_gems") ?? {})) {
+            const appid = Number(key.match(/^(\d+)\/1$/)?.[1]);
+            if (appid) {
+                result.set(appid, value);
+            }
+        }
+        return result;
     }
 
     /**

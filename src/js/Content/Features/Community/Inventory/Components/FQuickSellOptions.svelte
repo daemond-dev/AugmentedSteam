@@ -25,6 +25,9 @@
     import RequestData from "@Content/Modules/Data/RequestData";
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
     import type UserInterface from "@Content/Modules/User/UserInterface";
+    import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {HTTPError} from "@Core/Errors/Errors";
+    import {onDestroy, untrack} from "svelte";
 
     interface Props {
         marketInfo: MarketInfo;
@@ -56,16 +59,28 @@
         let response: Response|null = null;
         try {
             // https://github.com/SteamDatabase/SteamTracking/blob/13e4e0c8f8772ef316f73881af8c546218cf7117/steamcommunity.com/public/javascript/economy_v2.js#L4268
-            response = await RequestData.post("https://steamcommunity.com/market/sellitem/", {
-                sessionid: item.sessionId,
-                appid: String(item.globalId),
-                contextid: String(item.contextId),
-                assetid: item.assetId,
-                amount: "1", // TODO support stacked items, e.g. sack of gems
-                price: String(Math.floor(sellPrice))
+            // In the queue, so it isn't sent while Steam is limiting requests, and the queue hears about a new limit
+            response = await SteamQueue.run(async () => {
+                const response = await RequestData.post("https://steamcommunity.com/market/sellitem/", {
+                    sessionid: item.sessionId,
+                    appid: String(item.globalId),
+                    contextid: String(item.contextId),
+                    assetid: item.assetId,
+                    amount: "1", // TODO support stacked items, e.g. sack of gems
+                    price: String(Math.floor(sellPrice))
+                });
+                if (response.status === 429) {
+                    throw new HTTPError(429, "HTTP 429 for market/sellitem");
+                }
+                return response;
             });
         } catch(e) {
             console.error(e);
+            if (e instanceof RateLimitError) {
+                selling = false;
+                status = e.message;
+                return;
+            }
         }
 
         const result = await response?.json();
@@ -78,7 +93,7 @@
         const {globalId, contextId, assetId} = item;
         if (globalId === 753) {
             // The saved list of items still has it
-            InventoryApiFacade.removeAsset(user.steamId, assetId).catch(e => console.error(e));
+            InventoryApiFacade.removeAsset(user.steamId, assetId, item.hashName).catch(e => console.error(e));
         }
 
         // https://github.com/SteamDatabase/SteamTracking/blob/13e4e0c8f8772ef316f73881af8c546218cf7117/steamcommunity.com/public/javascript/economy_v2.js#L4368
@@ -102,9 +117,29 @@
         if (!prices) {
             prices = new MarketPrices(marketInfo);
             marketPrices.set(key, prices);
+            // A failed one is asked for again the next time the item is selected
+            const created = prices;
+            prices.promise.catch(() => {
+                if (marketPrices.get(key) === created) {
+                    marketPrices.delete(key);
+                }
+            });
         }
         return prices;
     }
+
+    // Read once: the panel is made again for every selected item
+    const selected = untrack(() => marketInfo);
+    const shown = prices(selected);
+    shown.users++;
+
+    onDestroy(() => {
+        // Its request would hold up the item that's selected now, and a sale. A later selection asks again.
+        const key = `${selected.appid}_${selected.hashName}`;
+        if (--shown.users <= 0 && shown.cancel() && marketPrices.get(key) === shown) {
+            marketPrices.delete(key);
+        }
+    });
 
     $effect(() => {
         if (qs_node) {
@@ -119,7 +154,7 @@
 
 
 <div class="container">
-    {#await prices(marketInfo).promise}
+    {#await shown.promise}
         <LoadingElement>{L(__loading)}</LoadingElement>
     {:then price}
         {#if price}
@@ -146,6 +181,10 @@
                     {/if}
                 </div>
             {/if}
+        {/if}
+    {:catch e}
+        {#if e instanceof RateLimitError}
+            {e.message}
         {/if}
     {/await}
 </div>

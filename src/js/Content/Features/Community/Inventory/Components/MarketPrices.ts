@@ -1,8 +1,8 @@
-import RequestData from "@Content/Modules/Data/RequestData";
-import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamFacade from "@Content/Facades/SteamFacade";
 import type {MarketInfo} from "@Content/Features/Community/Inventory/CInventory";
 import Settings from "@Core/Storage/Settings.svelte";
+import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 
 interface IPriceResponse {
     low: number,
@@ -34,27 +34,51 @@ export default class MarketPrices {
 
     private readonly info: MarketInfo;
     private readonly _promise: Promise<IPriceResponse|null>;
+    private readonly abort: AbortController = new AbortController();
+    private isPending: boolean = true;
+
+    /** How many item panels show these prices */
+    public users: number = 0;
 
     constructor(marketInfo: MarketInfo) {
         this.info = marketInfo;
-        this._promise = this.fetchPrices();
+        this._promise = this.fetchPrices().finally(() => this.isPending = false);
+    }
+
+    /**
+     * For when another item was selected. A request that's still waiting for its turn isn't sent.
+     * @returns Whether there was something left to cancel
+     */
+    cancel(): boolean {
+        if (!this.isPending) {
+            return false;
+        }
+        this.abort.abort();
+        return true;
     }
 
     private async fetchPrices(): Promise<IPriceResponse|null> {
-        const globalId = this.info.globalId;
-        const hashName = this.info.hashName;
-        const walletCurrency = this.info.walletCurrency;
+        const {globalId, hashName} = this.info;
+        const {signal} = this.abort;
 
-        const response = await RequestData.getJson<IOrderBookResponse>(
-            `https://steamcommunity.com/market/orderbook?q=Load&qp=${encodeURIComponent(JSON.stringify([globalId,hashName]))}`
-        );
-        const orderbook = parseOrderBookResponse(response);
-        if (!orderbook) {
-            return null;
+        // A bid that was saved in the last few minutes does, on any page. A new one waits its turn in the queue and is saved for the others.
+        let bid: TMarketBid;
+        try {
+            // Saved bids aren't kept by account. The prices on the buttons are worked out with this page's wallet, so the currency has to be its own.
+            const currency = CurrencyManager.currencyIdToCode(this.info.walletCurrency);
+            bid = await MarketBids.getForOrder(globalId, hashName, {currency, signal});
+            if (bid.currency !== currency) {
+                return null;
+            }
+        } catch (e) {
+            if (e instanceof ItemNotFoundError) {
+                return null;
+            }
+            throw e;
         }
 
-        let priceLow = Number(orderbook.data.amtMaxBuyOrder);
-        let priceHigh = Number(orderbook.data.amtMinSellOrder);
+        let priceLow = bid.amount;
+        let priceHigh = bid.lowestListing;
 
         if (priceHigh > 0) {
             const diff = Settings.quickinv_diff;
@@ -62,11 +86,10 @@ export default class MarketPrices {
             priceHigh = Number(priceHigh.toFixed(2)) * 100;
         }
 
-        const currencyCode = CurrencyManager.currencyIdToCode(orderbook.data.eCurrency); // walletCurrency?
         return await SteamFacade.getMarketPrices(
             priceLow,
             priceHigh,
-            currencyCode,
+            bid.currency,
             this.info.publisherFee
         );
     }

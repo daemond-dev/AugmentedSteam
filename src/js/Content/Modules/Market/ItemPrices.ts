@@ -2,14 +2,17 @@ import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
+import CardValues from "@Content/Modules/Market/CardValues";
 import {SackHash} from "@Content/Modules/Market/GemCosts";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+import {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_item_prices";
 const MaxAge = 60 * 60 * 1000;
-const GamesPerSearch = 6;
+const KeepAge = 24 * 60 * 60 * 1000;
+const GamesPerSearch = 60; // keeps the address short
 export const PacksPerSearch = 30; // one for each game, so they fit on one page
 
 // How many listings a game usually has, only used to say how many requests it will take
@@ -21,23 +24,30 @@ const UsualOtherListings = 5;
 
 export type ItemPriceMap = Record<string, number|null>; // null when none are for sale
 
+/** One search: the games that have one type of item, as many as fit in a page of results */
 interface Batch {
-    items: InventoryItem[],
+    items: InventoryItem[], // the user's items it has the prices of
     appids: number[],
-    types: string[]
+    types: string[],
+    isFoil?: boolean, // for cards, which have a search for each border
+    listings: number // how many results to expect
 }
 
 export interface PackPrice {
     hash: string,
     value: number|null, // null when none are for sale
-    forSale: number|null // null when that's not known
+    forSale: number|null, // null when that's not known
+    loadedAt?: number // only from getKeptPacks
 }
 
 function isPack(hash: string): boolean {
     return hash.endsWith(" Booster Pack");
 }
 
-/** Lowest listing of the user's items, saved for an hour. Several games share a request. */
+/**
+ * Lowest listing of the user's items. Several games share a request. They count as current for an hour and stay saved for a day.
+ * Every method except getKeptPacks leaves out what's older than an hour.
+ */
 export default class ItemPrices {
 
     static async getSaved(): Promise<ItemPriceMap> {
@@ -66,13 +76,41 @@ export default class ItemPrices {
         return result;
     }
 
+    /**
+     * By game, also the ones that are too old to count as current, each with the time it was loaded.
+     * Only for lists that show the age. The newest answer counts. The name is the one a pack was last for sale under,
+     * a later search that found none only knows the name the game has now.
+     */
+    static async getKeptPacks(): Promise<Map<number, PackPrice>> {
+        const oldest = Date.now() - KeepAge;
+        const currency = CurrencyManager.storeCurrency;
+        const newest: Map<number, PackPrice> = new Map();
+        const listed: Map<number, PackPrice> = new Map();
+        for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
+            const loadedAt = saved.expiry - MaxAge;
+            if (!isPack(hash) || loadedAt <= oldest || saved.currency !== currency) {
+                continue;
+            }
+            const appid = parseInt(hash);
+            const pack = {hash, value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
+            const isNewer = (known: PackPrice|undefined) => !known || loadedAt > known.loadedAt!;
+            if (isNewer(newest.get(appid)) || (loadedAt === newest.get(appid)!.loadedAt && saved.value !== null)) {
+                newest.set(appid, pack);
+            }
+            if (saved.value !== null && isNewer(listed.get(appid))) {
+                listed.set(appid, pack);
+            }
+        }
+        return new Map(Array.from(newest, ([appid, pack]) => [appid, {...pack, hash: listed.get(appid)?.hash ?? pack.hash}]));
+    }
+
     private static async save(prices: ItemPriceMap, assets: TMarketSearchAsset[] = [], expiry: number = Date.now() + MaxAge): Promise<void> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const counts = new Map(assets.map(({strHash, cSellOrders}) => [strHash, cSellOrders]));
         await navigator.locks.request(LockName, async () => {
             const saved = Object.fromEntries(
-                Object.entries(await LocalStorage.get("item_prices") ?? {}).filter(([, {expiry}]) => expiry > now)
+                Object.entries(await LocalStorage.get("item_prices") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
             );
             for (const [hash, value] of Object.entries(prices)) {
                 const forSale = counts.get(hash);
@@ -80,6 +118,8 @@ export default class ItemPrices {
             }
             await LocalStorage.set("item_prices", saved);
         });
+
+        await MarketBids.forgetMissing(753, assets.map(({strHash}) => strHash));
 
         // Anything that's for sale can be sold
         await GameMarkets.save(assets.map(({strHash}) => parseInt(strHash)).filter(appid => appid > 0), true);
@@ -105,48 +145,50 @@ export default class ItemPrices {
         await this.save(this.parse(assets), assets);
     }
 
-    /** Games with the same types of items go together, so nothing is loaded that the user doesn't have */
-    private static getBatches(items: InventoryItem[]): Batch[] {
-        const games: Map<number, InventoryItem[]> = new Map();
-        for (const item of items) {
-            if (item.hash !== SackHash && item.type) {
-                games.set(item.appid, [...games.get(item.appid) ?? [], item]);
-            }
-        }
-
+    /**
+     * A search for each type of item, and for each border of cards, so nothing is loaded that the user doesn't have.
+     * Games share a search until their listings fill a page. That's 100 packs, or the normal cards of about 12 games.
+     */
+    private static getBatches(items: InventoryItem[], setSizes: Map<number, number>): Batch[] {
         const batches: Batch[] = [];
-        const open: Map<string, Batch> = new Map();
-        for (const [appid, gameItems] of games) {
-            const types = Array.from(new Set(gameItems.map(item => item.type))).sort();
-            const key = types.join();
-
-            let batch = open.get(key);
-            if (!batch || batch.appids.length === GamesPerSearch) {
-                batch = {items: [], appids: [], types};
-                open.set(key, batch);
-                batches.push(batch);
+        const open: Map<string, Batch> = new Map(); // the one of each search that still has room
+        const byGame: Map<string, Batch> = new Map();
+        for (const item of items) {
+            if (item.hash === SackHash || !item.type) {
+                continue;
             }
-            batch.appids.push(appid);
-            batch.items.push(...gameItems);
+
+            const isCard = item.type === ItemType.TradingCard;
+            const key = isCard ? `${item.type}/${item.isFoil}` : item.type;
+            const gameKey = `${key}/${item.appid}`;
+
+            let batch = byGame.get(gameKey);
+            if (!batch) {
+                const listings = isCard
+                    ? setSizes.get(item.appid) ?? UsualSetSize
+                    : UsualListings[item.type] ?? UsualOtherListings;
+                batch = open.get(key);
+                if (!batch || batch.appids.length === GamesPerSearch || batch.listings + listings > MaxResultsPerPage) {
+                    batch = {items: [], appids: [], types: [item.type], ...isCard ? {isFoil: item.isFoil} : {}, listings: 0};
+                    open.set(key, batch);
+                    batches.push(batch);
+                }
+                batch.appids.push(item.appid);
+                batch.listings += listings;
+                byGame.set(gameKey, batch);
+            }
+            batch.items.push(item);
         }
         return batches;
     }
 
-    private static estimateBatch({appids, types}: Batch, setSizes: Map<number, number>): number {
-        let listings = 0;
-        for (const appid of appids) {
-            for (const type of types) {
-                listings += type === ItemType.TradingCard
-                    ? (setSizes.get(appid) ?? UsualSetSize) * 2 // normal and foil
-                    : UsualListings[type] ?? UsualOtherListings;
-            }
-        }
-        return Math.ceil(listings / MaxResultsPerPage);
+    private static estimateBatch({listings}: Batch): number {
+        return Math.max(1, Math.ceil(listings / MaxResultsPerPage));
     }
 
     static estimateRequests(items: InventoryItem[], setSizes: Map<number, number>): number {
         const hasSack = items.some(item => item.hash === SackHash);
-        return this.getBatches(items).reduce((sum, batch) => sum + this.estimateBatch(batch, setSizes), hasSack ? 1 : 0);
+        return this.getBatches(items, setSizes).reduce((sum, batch) => sum + this.estimateBatch(batch), hasSack ? 1 : 0);
     }
 
     /** Lowest listings of the booster packs of up to 30 games, in one request */
@@ -188,8 +230,8 @@ export default class ItemPrices {
         signal: AbortSignal,
         onprogress: (request: number, total: number, prices: ItemPriceMap) => void
     ): Promise<void> {
-        const batches = this.getBatches(items);
-        const requests = batches.map(batch => this.estimateBatch(batch, setSizes));
+        const batches = this.getBatches(items, setSizes);
+        const requests = batches.map(batch => this.estimateBatch(batch));
         const sack = items.find(item => item.hash === SackHash);
         const prices: ItemPriceMap = {};
         let request = 0;
@@ -201,6 +243,7 @@ export default class ItemPrices {
 
         for (const [index, batch] of batches.entries()) {
             const found: Set<string> = new Set();
+            const listed: TMarketSearchAsset[] = [];
             let isSaved = false;
             let start = 0;
             let total = 0;
@@ -211,7 +254,9 @@ export default class ItemPrices {
                 }
                 nextRequest();
 
-                const page = await MarketSearch.loadPage({...batch, count: MaxResultsPerPage}, start, {
+                const {appids, types, isFoil} = batch;
+                const page = await MarketSearch.loadPage({appids, types, isFoil, count: MaxResultsPerPage}, start, {
+                    delay: BulkDelay,
                     signal,
                     getSaved: async () => {
                         const saved = await this.getSaved();
@@ -235,6 +280,7 @@ export default class ItemPrices {
                 Object.assign(prices, pagePrices);
 
                 page.results.forEach(({strHash}) => found.add(strHash));
+                listed.push(...page.results);
                 start += page.results.length;
                 hasMore = start < page.total;
                 requests[index] = Math.max(1, Math.ceil(total / MaxResultsPerPage));
@@ -246,13 +292,19 @@ export default class ItemPrices {
                     .map(({hash}) => [hash, null]));
                 await this.save(missing);
                 Object.assign(prices, missing);
+
+                // A search for normal cards has every one of these games that's for sale, not only the user's.
+                // That says what a booster pack brings when it's opened, and what the missing cards cost.
+                if (batch.isFoil === false) {
+                    await CardValues.saveFromSearch(batch.appids, listed);
+                }
             }
         }
 
         // Last, so that a failure doesn't hold up the games
         if (sack && !signal.aborted) {
             nextRequest();
-            const {lowestListing, currency} = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {signal}); // the user asked, so it isn't held back
+            const {lowestListing, currency} = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {delay: BulkDelay, signal}); // the user asked, so it isn't held back
             if (currency !== CurrencyManager.storeCurrency) {
                 throw new Error(`The gem price isn't in ${CurrencyManager.storeCurrency}`);
             }
