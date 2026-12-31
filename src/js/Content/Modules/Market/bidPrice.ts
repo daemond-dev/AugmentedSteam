@@ -1,6 +1,7 @@
 import Price from "@Content/Modules/Currency/Price";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+import WalletFees from "@Content/Modules/Market/WalletFees";
 
 /** "lowest" is the same as the highest bid, "above" is one step over it */
 export type BidType = "lowest"|"above";
@@ -19,8 +20,10 @@ function getStep(currency: string): number {
 /** In hundredths, like the bids themselves */
 export function getBidPrice({amount, currency}: TMarketBid, type: BidType): number {
     const step = getStep(currency);
-    // Steam doesn't accept orders under $0.03, relevant when there are no other bids
-    return Math.max(amount + (type === "above" ? step : 0), 3 * step);
+    if (amount <= 0) {
+        return Math.max(3 * step, WalletFees.lowestPrice); // Steam doesn't accept orders under $0.03
+    }
+    return amount + (type === "above" ? step : 0);
 }
 
 /** "+$0.01" */

@@ -1,7 +1,8 @@
 import type {Pack} from "@Content/Features/Community/BoosterCreator/packList";
 import type {GemItem} from "@Content/Modules/Market/GemItems";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
-import {getReceived, LowestPrice} from "@Content/Modules/Market/profit";
+import {getReceived} from "@Content/Modules/Market/profit";
+import WalletFees from "@Content/Modules/Market/WalletFees";
 
 const GemsPerSack = 1000;
 export const UsualMaxGems = 100; // for games whose items weren't checked yet
@@ -51,7 +52,7 @@ export default function getGemRows(
             appid, name, hash: null, price: 0, forSale: null, gems: known,
             perSack: null, saved: null, sackProfit: null, isCheaper: false, status: "unpriced"
         };
-        if (known !== null && sack && getMaxPrice(known, sack) < LowestPrice) {
+        if (known !== null && sack && getMaxPrice(known, sack) < WalletFees.lowestPrice) {
             row.status = "too-few";
             return row;
         }

@@ -27,6 +27,7 @@ import {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
 import GemCosts, {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
 import {isMissing} from "@Content/Modules/Community/MissingCards";
 import Settings from "@Core/Storage/Settings.svelte";
 
@@ -73,9 +74,12 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             console.error(e);
             return "unknown";
         });
-        const owned = Array.from(document.querySelectorAll(".badge_card_set_card"))
+        const owned = assets.then(list => Array.from(document.querySelectorAll(".badge_card_set_card"))
             .filter(node => !isMissing(node))
-            .map(node => getCardName(node) ?? "");
+            .map(node => {
+                const name = getCardName(node) ?? "";
+                return {name, marketHash: findCardListing(list, name, this.context.isFoil)?.strHash ?? null};
+            }));
         const orders = CommunityUtils.userIsOwner(this.context.user)
             ? new GameOrders(this.context.user.steamId, this.context.appid, this.context.isFoil, owned)
             : null;

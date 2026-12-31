@@ -123,6 +123,7 @@ export interface LocalStorageSchema extends StorageSchema {
         names: string[],
         expiry: number
     }>,
+    wallet_fees: {currency: string, minimum: number, step: number},
     steam_last_request: number,
     steam_cooldown: number, // no requests until then
     sale_events: number[], // appids of the ones the user has cards of

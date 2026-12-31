@@ -13,6 +13,11 @@ function findCard(orders: TBuyOrder[], appid: number, name: string, isFoil: bool
     }) ?? null;
 }
 
+export interface OwnedCard {
+    name: string,
+    marketHash: string|null // when it's for sale
+}
+
 /** The user's active buy orders for one game's cards and booster packs */
 export default class GameOrders {
 
@@ -24,10 +29,10 @@ export default class GameOrders {
     readonly #steamId: string;
     readonly #appid: number;
     readonly #isFoil: boolean;
-    readonly #owned: string[];
+    readonly #owned: Promise<OwnedCard[]>;
 
-    /** @param owned Names of the cards the user has */
-    constructor(steamId: string, appid: number, isFoil: boolean, owned: string[]) {
+    /** @param owned The cards the user has */
+    constructor(steamId: string, appid: number, isFoil: boolean, owned: Promise<OwnedCard[]>) {
         this.#steamId = steamId;
         this.#appid = appid;
         this.#isFoil = isFoil;
@@ -56,13 +61,18 @@ export default class GameOrders {
     async #getOrders(): Promise<TBuyOrder[]> {
         const key = `as_owned_orders_${this.#appid}_${this.#isFoil}`;
         const before: string[] = JSON.parse(sessionStorage.getItem(key) ?? "[]");
-        const getOrdered = (orders: TBuyOrder[], names: string[]) =>
-            names.filter(name => findCard(orders, this.#appid, name, this.#isFoil));
+        const owned = await this.#owned;
+        const getOrdered = (orders: TBuyOrder[]) => owned
+            .map(({name, marketHash}) => orders.find(order => marketHash
+                ? order.marketHash === marketHash
+                : order === findCard(orders, this.#appid, name, this.#isFoil))?.marketHash)
+            .filter(hash => hash !== undefined);
 
         let orders = await BuyOrders.getSaved(this.#steamId);
         if (orders) {
-            const isUsed = getOrdered(orders, before).some(name => !this.#owned.includes(name));
-            if (isUsed || getOrdered(orders, this.#owned).length > 0) {
+            const ordered = getOrdered(orders);
+            const isUsed = orders.some(({marketHash}) => before.includes(marketHash) && !ordered.includes(marketHash));
+            if (isUsed || ordered.length > 0) {
                 try {
                     orders = await BuyOrders.getSavedOrFetch(this.#steamId, isUsed ? 0 : OwnedMaxAge);
                 } catch (e) {
@@ -73,7 +83,7 @@ export default class GameOrders {
         } else {
             orders = await BuyOrders.getSavedOrFetch(this.#steamId);
         }
-        sessionStorage.setItem(key, JSON.stringify(getOrdered(orders, this.#owned)));
+        sessionStorage.setItem(key, JSON.stringify(getOrdered(orders)));
         return orders;
     }
 
