@@ -1,4 +1,5 @@
 <script lang="ts">
+    import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
@@ -70,6 +71,8 @@
 
     const DefaultSort: Record<Exclude<View, "gems">, SortColumn> = {craft: "profit", flip: "flipProfit", open: "openProfit"};
 
+    const ChoicesKey = "as_booster_profit";
+
     interface Props {
         packs: Pack[]
     }
@@ -89,13 +92,22 @@
     let sack: TMarketBid|null = $state.raw(null);
     let unreadable: ReadonlySet<string> = $state.raw(new Set()); // market hashes whose sales failed to load, tried again after a reload
 
-    let view: View = $state("craft");
-    let wasGemsOpened: boolean = $state(false); // loading goes on when another one is picked
-    let search: string = $state("");
-    let profitableOnly: boolean = $state(false);
-    let sortColumn: SortColumn = $state("profit");
-    let isDescending: boolean = $state(true);
-    let limit: number = $state(PageSize);
+    const choices = restoreChoices(ChoicesKey, {
+        view: "craft" as View,
+        search: "",
+        profitableOnly: false,
+        sortColumn: "profit" as SortColumn,
+        isDescending: true,
+        limit: PageSize
+    });
+    let view: View = $state(choices.view);
+    let wasGemsOpened: boolean = $state(choices.view === "gems"); // loading goes on when another one is picked
+    let search: string = $state(choices.search);
+    let profitableOnly: boolean = $state(choices.profitableOnly);
+    let sortColumn: SortColumn = $state(choices.sortColumn);
+    let isDescending: boolean = $state(choices.isDescending);
+    let limit: number = $state(choices.limit);
+    $effect(() => saveChoices(ChoicesKey, {view, search, profitableOnly, sortColumn, isDescending, limit}));
     let isLoading: boolean = $state(false);
 
     const columns = $derived.by(() => view === "flip" ? FlipColumns : view === "open" ? OpenColumns : CraftColumns);
