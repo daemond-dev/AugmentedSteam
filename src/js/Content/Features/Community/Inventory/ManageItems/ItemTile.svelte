@@ -9,12 +9,13 @@
         copies: number,
         price: number|null|undefined, // null when none are for sale, undefined when it isn't loaded
         isWorthMoreAsGems: boolean,
+        isWorthMoreOpened: boolean, // a booster pack
         showGame: boolean,
         isSelected: boolean,
         onselect: (copies: number) => void
     }
 
-    let { item, copies, price, isWorthMoreAsGems, showGame, isSelected, onselect }: Props = $props();
+    let { item, copies, price, isWorthMoreAsGems, isWorthMoreOpened, showGame, isSelected, onselect }: Props = $props();
 
     const isMarketable = $derived(item.assets.some(asset => asset.isMarketable));
 </script>
@@ -30,10 +31,13 @@
     <span class="name">{item.name}</span>
     <span class="details">{showGame ? item.game : item.typeName}</span>
     {#if price}
-        <span class="details">{item.type === ItemType.BoosterPack ? formatPackPrice(price) : new Price(price).toString()}</span>
+        <span class="details price">{item.type === ItemType.BoosterPack ? formatPackPrice(price) : new Price(price).toString()}</span>
     {/if}
     {#if isWorthMoreAsGems}
         <span class="gems">Worth more as gems</span>
+    {/if}
+    {#if isWorthMoreOpened}
+        <span class="gems">Worth more opened</span>
     {/if}
 {/snippet}
 
@@ -111,6 +115,10 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    .price {
+        white-space: normal; /* with the price per card it can be wider than the tile */
     }
 
     .details {

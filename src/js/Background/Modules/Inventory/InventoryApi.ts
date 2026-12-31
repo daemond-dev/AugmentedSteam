@@ -90,7 +90,7 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
             await this.saveSaleEvents(summary);
             await this.saveListed(steamId, data).catch(e => console.error(e)); // the items work without it
             try {
-                await LocalStorage.set("inventory", summary);
+                await this.saveItems(summary);
             } catch (e) {
                 // Too large to save, it can still be shown
                 console.error(e);
@@ -98,6 +98,18 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
             }
             return summary;
         });
+    }
+
+    private async saveItems(summary: InventorySummary): Promise<void> {
+        try {
+            await LocalStorage.set("inventory", summary);
+        } catch (e) {
+            if (!await LocalStorage.get("kept_items")) {
+                throw e;
+            }
+            await LocalStorage.remove("kept_items"); // these come first, the items of the other accounts can be loaded again
+            await LocalStorage.set("inventory", summary);
+        }
     }
 
     private async saveCounts({steamId, items}: InventorySummary): Promise<void> {

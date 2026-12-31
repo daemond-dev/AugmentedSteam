@@ -1,7 +1,7 @@
 <script lang="ts">
     import {getReloadMessage} from "@Content/Modules/Market/loadError";
     import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {onMount} from "svelte";
+    import {onDestroy, onMount} from "svelte";
 
     interface Props {
         step: string|null, // what's loaded next, null when there's nothing left
@@ -67,6 +67,8 @@
             console.error(e);
         }
     }
+
+    onDestroy(() => abort?.abort()); // closing a window that has this stops it
 
     onMount(() => {
         refresh();

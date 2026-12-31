@@ -1,0 +1,133 @@
+import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
+import getCardAverage, {getMiddle} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import {countCopies} from "@Content/Features/Community/Inventory/ManageItems/itemList";
+import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
+import {getReceived} from "@Content/Modules/Market/profit";
+import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
+import {MinSales} from "@Content/Modules/Market/SoldCounts";
+
+// All amounts are in hundredths, and what's received is after fees
+
+export type PackOption = "bid"|"list"|"open";
+
+/** What one of the user's booster packs brings, in each of the three ways to use it */
+export interface OwnedPack {
+    item: InventoryItem,
+    copies: number,
+    sellable: number, // copies that can be sold right now
+
+    bid: { // undefined when it isn't loaded, null without bids
+        price: number,
+        received: number,
+        wanted: number|null, // at any price
+        atPrice: number|null, // copies wanted at this price
+        isOwn: boolean, // one of the user's accounts ordered it for this price
+        loadedAt: number
+    }|null|undefined,
+
+    listing: {price: number, forSale: number|null, loadedAt: number|null}|null|undefined, // the same
+    soldLong: number|null, // in 90 days, null when that isn't loaded
+    usual: number|null, // what people paid, null with too few sales
+    listReceived: number|null, // at the usual price, or at the lowest listing when that's less
+    listLimit: number|null, // at the lowest listing, when past sales don't say what people pay
+
+    open: { // undefined when the cards aren't loaded, null when none are for sale
+        received: number, // three average cards
+        typical: number, // three cards of the middle price
+        listed: number, // different cards
+        setSize: number|null,
+        unchecked: string[], // far above the rest, their sales aren't loaded
+        thin: number,
+        loadedAt: number
+    }|null|undefined,
+    checkable: string[], // the unchecked cards that could make opening it bring the most
+
+    best: PackOption|null, // null when that isn't certain, or when two bring the same
+    isFromHighCard: boolean // opening brings the most, but not with cards of the middle price
+}
+
+function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: SavedMarket, setSizes: ReadonlyMap<number, number>): OwnedPack {
+    const {hash, appid} = item;
+    const pack: OwnedPack = {
+        item, copies: countCopies(item), sellable: countCopies(item, {marketableOnly: true}),
+        bid: undefined, listing: undefined, soldLong: null, usual: null, listReceived: null, listLimit: null,
+        open: undefined, checkable: [], best: null, isFromHighCard: false
+    };
+
+    const saved = bids[hash];
+    if (saved) {
+        const orders = ownOrders.get(hash) ?? [];
+        pack.bid = saved.amount <= 0 ? null : {
+            price: saved.amount,
+            received: getReceived(saved.amount),
+            wanted: saved.wanted ?? null,
+            atPrice: saved.bidSteps?.[0]?.[1] ?? null,
+            isOwn: orders.some(({price, currency}) => price === saved.amount && currency === saved.currency),
+            loadedAt: saved.loadedAt
+        };
+    }
+
+    const price = packs.get(appid);
+    if (price && price.hash === hash && (!saved || (price.loadedAt ?? 0) > saved.loadedAt)) {
+        pack.listing = price.value === null ? null : {price: Math.round(price.value * 100), forSale: price.forSale, loadedAt: price.loadedAt ?? null};
+    } else if (saved) {
+        pack.listing = saved.lowestListing <= 0 ? null : {price: saved.lowestListing, forSale: saved.forSale ?? null, loadedAt: saved.loadedAt};
+    }
+
+    // Anybody can ask for a high price, so a listing alone only says what it brings at most
+    const sales = recent[hash];
+    pack.soldLong = sales?.longCount ?? null;
+    pack.usual = sales && sales.longCount >= MinSales ? sales.expected : null;
+    if (pack.usual !== null && pack.listing !== undefined) {
+        pack.listReceived = getReceived(Math.min(pack.usual, pack.listing?.price ?? Infinity));
+    } else if (pack.listing) {
+        pack.listLimit = getReceived(pack.listing.price);
+    }
+
+    const game = cards.get(appid);
+    const average = getCardAverage(game?.cards ?? [], recent);
+    if (game) {
+        pack.open = average && {
+            received: Math.round(average.average * CardsPerBooster),
+            typical: getReceived(getMiddle(game.cards.map(({price}) => price))) * CardsPerBooster,
+            listed: average.listed,
+            setSize: setSizes.get(appid) ?? null,
+            unchecked: average.unchecked,
+            thin: average.thin,
+            loadedAt: game.loadedAt
+        };
+    }
+
+    // The user's own order isn't a buyer
+    const selling = [pack.bid && !pack.bid.isOwn ? pack.bid.received : null, pack.listReceived].filter(amount => amount !== null);
+    const options: Array<[PackOption, number]> = [];
+    if (pack.bid && !pack.bid.isOwn) {
+        options.push(["bid", pack.bid.received]);
+    }
+    if (pack.listReceived !== null) {
+        options.push(["list", pack.listReceived]);
+    }
+    if (pack.open) {
+        options.push(["open", pack.open.received]);
+    }
+    options.sort((a, b) => b[1] - a[1]);
+    const [first] = options;
+    const next = Math.max(options[1]?.[1] ?? 0, pack.listLimit ?? 0); // it could still bring as much as the lowest listing
+    if (first && next > 0 && first[1] > next && pack.open !== undefined) {
+        pack.best = first[0];
+        pack.isFromHighCard = first[0] === "open" && pack.open!.typical <= next;
+    }
+    if (average && Math.round(average.highest * CardsPerBooster) > Math.max(0, ...selling)) {
+        pack.checkable = average.unchecked;
+    }
+    return pack;
+}
+
+/** The highest amounts first */
+export default function getOwnedPacks(items: InventoryItem[], market: SavedMarket, setSizes: ReadonlyMap<number, number>): OwnedPack[] {
+    const getHighest = ({bid, listReceived, open}: OwnedPack) => Math.max(bid?.received ?? 0, listReceived ?? 0, open?.received ?? 0);
+    return items
+        .filter(({type}) => type === ItemType.BoosterPack)
+        .map(item => getPack(item, market, setSizes))
+        .sort((a, b) => getHighest(b) - getHighest(a) || a.item.game.localeCompare(b.item.game));
+}

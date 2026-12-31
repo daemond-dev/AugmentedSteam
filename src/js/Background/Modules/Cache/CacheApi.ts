@@ -1,6 +1,7 @@
 import IndexedDB from "@Background/Db/IndexedDB";
 import type MessageHandlerInterface from "@Background/MessageHandlerInterface";
 import LocalStorage from "@Core/Storage/LocalStorage";
+import swapItems from "@Background/Modules/Cache/keepItems";
 import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
 import {EAction} from "@Background/EAction";
 import {Unrecognized} from "@Background/background";
@@ -10,8 +11,9 @@ export default class CacheApi implements MessageHandlerInterface{
     /**
      * @param isManual Also what isn't about one account, which is otherwise kept when another one signs in or nobody is.
      * Saved prices say their currency, see keepBidsIn for the bids.
+     * @param steamId The account that comes next, when the caller knows. It's the one that's signed in otherwise.
      */
-    private async clearCache(isManual: boolean): Promise<void> {
+    private async clearCache(isManual: boolean, steamId?: string): Promise<void> {
         if (isManual) {
             await LocalStorage.remove(
                 "gem_values",
@@ -34,11 +36,19 @@ export default class CacheApi implements MessageHandlerInterface{
                 "buy_orders",
                 "buy_orders_others",
                 "listed_items",
-                "badge_levels_others"
+                "badge_levels_others",
+                "kept_items",
+                "inventory",
+                "buy_orders_placed"
             );
         }
         await keepOrdersOfOthers(); // before they're removed, what this account ordered matters to the next one
 
+        const next = steamId ?? (await LocalStorage.get("login"))?.steamId ?? null;
+        await swapItems(() => this.removeSaved(), isManual ? null : next);
+    }
+
+    private async removeSaved(): Promise<void> {
         await LocalStorage.remove(
             "currency",
             "wallet_currency",
@@ -73,7 +83,7 @@ export default class CacheApi implements MessageHandlerInterface{
 
         switch (message.action) {
             case EAction.CacheClear: {
-                return this.clearCache(message.params?.isManual === true);
+                return this.clearCache(message.params?.isManual === true, message.params?.steamId);
             }
         }
 

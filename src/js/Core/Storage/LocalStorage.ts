@@ -71,7 +71,7 @@ export interface LocalStorageSchema extends StorageSchema {
         expiry: number,
         loadedAt?: number // missing in older ones
     },
-    buy_orders_others: Record<string, {orders: TBuyOrder[], loadedAt: number}>, // by Steam ID, of the accounts that aren't the one in buy_orders
+    buy_orders_others: Record<string, {orders: TBuyOrder[], loadedAt: number, expiry?: number}>, // by Steam ID, of the accounts that aren't the one in buy_orders
     listed_items: Record<string, { // by Steam ID, what each account had up for sale when its items were last loaded
         loadedAt: number,
         items: Record<string, number> // copies by market hash
@@ -173,6 +173,11 @@ export interface LocalStorageSchema extends StorageSchema {
     item_gem_types: Record<string, {appid: number, itemType: number, border: number}>, // by market hash, until their gems are known
     unknown_item_gems: Record<string, number>, // by market hash, when to ask again for the ones Steam didn't say
     inventory: InventorySummary,
+    kept_items: Record<string, { // by Steam ID, of the accounts that aren't signed in now. They go back to where they were, see keepItems.
+        keptAt: number,
+        inventory?: InventorySummary,
+        placed?: Record<string, number> // the times in buy_orders_placed
+    }>,
     badge_levels: {
         steamId: string,
         levels: Record<string, { // by appid, with "-foil" for foil badges

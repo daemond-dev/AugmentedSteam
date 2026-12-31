@@ -13,6 +13,6 @@ export default async function keepOrdersOfOthers(steamId: string|null = null): P
     const loadedAt = saved.loadedAt ?? saved.expiry - 60 * 60 * 1000; // an older version only saved when it expires
     await LocalStorage.set("buy_orders_others", {
         ...await LocalStorage.get("buy_orders_others"),
-        [saved.steamId]: {orders: saved.orders, loadedAt}
+        [saved.steamId]: {orders: saved.orders, loadedAt, expiry: saved.expiry}
     });
 }

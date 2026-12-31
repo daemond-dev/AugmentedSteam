@@ -2,6 +2,7 @@ import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
+import CardValues from "@Content/Modules/Market/CardValues";
 import {SackHash} from "@Content/Modules/Market/GemCosts";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
@@ -242,6 +243,7 @@ export default class ItemPrices {
 
         for (const [index, batch] of batches.entries()) {
             const found: Set<string> = new Set();
+            const listed: TMarketSearchAsset[] = [];
             let isSaved = false;
             let start = 0;
             let total = 0;
@@ -278,6 +280,7 @@ export default class ItemPrices {
                 Object.assign(prices, pagePrices);
 
                 page.results.forEach(({strHash}) => found.add(strHash));
+                listed.push(...page.results);
                 start += page.results.length;
                 hasMore = start < page.total;
                 requests[index] = Math.max(1, Math.ceil(total / MaxResultsPerPage));
@@ -289,6 +292,12 @@ export default class ItemPrices {
                     .map(({hash}) => [hash, null]));
                 await this.save(missing);
                 Object.assign(prices, missing);
+
+                // A search for normal cards has every one of these games that's for sale, not only the user's.
+                // That says what a booster pack brings when it's opened, and what the missing cards cost.
+                if (batch.isFoil === false) {
+                    await CardValues.saveFromSearch(batch.appids, listed);
+                }
             }
         }
 
