@@ -176,9 +176,13 @@
         const loaded = await InventoryApiFacade.getItems(refresh);
         if (loaded.steamId !== user.steamId) {
             // The prices, fees and badge levels here are of the account the page was opened with
+            const e = new OtherAccountError();
             summary = null;
             selection = new Map();
-            throw new OtherAccountError();
+            action = null; // an open review goes away with its own message, so it's shown here
+            isBusy = false;
+            error = getErrorMessage(e);
+            throw e;
         }
         summary = loaded;
         selection = withoutMissing(selection, old, summary.items);
