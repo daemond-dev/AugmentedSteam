@@ -17,7 +17,7 @@ import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import CardValues from "@Content/Modules/Market/CardValues";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
-import MarketSearch, {type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
 import CraftableGames from "@Content/Modules/Market/CraftableGames";
@@ -264,6 +264,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const search = {
             appids: [this.context.appid],
             types: ["item_class_2", "item_class_5"], // trading card, booster pack
+            count: MaxResultsPerPage,
             language
         };
 
@@ -277,7 +278,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         try {
             const {total, results} = await MarketSearch.loadPage(search, 0);
 
-            // One page holds 30 results, a game with 15 cards has 31 (cards, foils and a booster pack)
+            // One page is enough for cards, foils and a booster pack, unless Steam returns fewer than asked for
             if (results.length > 0 && results.length < total) {
                 try {
                     results.push(...(await MarketSearch.loadPage(search, results.length)).results);

@@ -10,6 +10,7 @@ export default class GameOrders {
     error: string|null = $state(null);
     loading: boolean = $state(false);
     #orders: TBuyOrder[] = $state.raw([]);
+    #isLoaded: boolean = false;
 
     readonly #steamId: string;
     readonly #appid: number;
@@ -24,6 +25,7 @@ export default class GameOrders {
         this.error = null;
         try {
             this.#set(await BuyOrders.getSavedOrFetch(this.#steamId));
+            this.#isLoaded = true;
         } catch (e) {
             console.error(e);
             this.error = e instanceof RateLimitError
@@ -35,9 +37,11 @@ export default class GameOrders {
 
     /** What changed in other tabs. Sends nothing. */
     async refresh(): Promise<void> {
-        const saved = await BuyOrders.getLatest(this.#steamId);
+        // After a failed load an old list would look like the current one
+        const saved = this.#isLoaded ? await BuyOrders.getLatest(this.#steamId) : await BuyOrders.getSaved(this.#steamId);
         if (saved) {
             this.#set(saved);
+            this.#isLoaded = true;
             this.error = null;
         }
     }

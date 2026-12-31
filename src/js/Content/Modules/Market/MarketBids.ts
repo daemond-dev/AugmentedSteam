@@ -82,7 +82,9 @@ export default class MarketBids {
      */
     static async getFromPage(appid: number, marketHash: string): Promise<TMarketBid|null> {
         const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
-        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency || performance.now() > MaxAge) {
+        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency
+            // A phone's clock for performance.now() stops while it sleeps
+            || performance.now() > MaxAge || page.loadedAt + MaxAge <= Date.now()) {
             return null;
         }
 

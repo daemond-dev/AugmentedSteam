@@ -13,8 +13,11 @@
     import {
         countSelected, getSelectedItems, type BulkAction, type Job, type SelectedItem, type Selection
     } from "@Content/Features/Community/Inventory/ManageItems/bulk";
+    import {HTTPError} from "@Core/Errors/Errors";
     import Settings from "@Core/Storage/Settings.svelte";
     import {onDestroy, onMount} from "svelte";
+
+    const MaxGone = 3;
 
     interface Quote {
         received: number, // in hundredths, or gems
@@ -245,11 +248,26 @@
                 return;
             }
 
+            const outdated = "Your list has items Steam couldn't find. Press Refresh to update it, then try again.";
+            let gone = 0;
+            let goneInARow = 0;
             for (const [i, item] of missing.entries()) {
                 signal.throwIfAborted();
                 progress = `Loading ${action === "gems" ? "gem values" : "bids"}, request ${i + 1} of ${missing.length}`;
                 if (action === "gems") {
-                    gemValues = {...gemValues, [item.hash]: await ItemActions.loadGemValue(user, item, signal)};
+                    try {
+                        gemValues = {...gemValues, [item.hash]: await ItemActions.loadGemValue(user, item, signal)};
+                        goneInARow = 0;
+                    } catch (e) {
+                        if (!(e instanceof HTTPError) || e.code !== 400) {
+                            throw e;
+                        }
+                        // What Steam answers for a copy the user no longer has. After several there's no use in asking for the rest.
+                        gone++;
+                        if (++goneInARow >= MaxGone) {
+                            break;
+                        }
+                    }
                 } else {
                     const bid = await MarketBids.getSavedOrFetch(753, item.hash, async () => signal.throwIfAborted());
                     if (bid.currency !== CurrencyManager.storeCurrency) {
@@ -257,6 +275,9 @@
                     }
                     bids = {...bids, [item.hash]: bid};
                 }
+            }
+            if (gone > 0) {
+                throw new OutdatedError(outdated);
             }
         });
     }
