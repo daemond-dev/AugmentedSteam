@@ -83,8 +83,8 @@ export default class MarketBids {
         return {
             ...bidSteps && (bidSteps[0]?.[0] ?? 0) === amount ? {bidSteps} : {},
             ...listingSteps && (listingSteps[0]?.[0] ?? 0) === lowestListing ? {listingSteps} : {},
-            amount: Number(data.amtMaxBuyOrder) || 0,
-            lowestListing: Number(data.amtMinSellOrder) || 0,
+            amount,
+            lowestListing,
             currency: CurrencyManager.currencyIdToCode(data.eCurrency),
             ...Number.isFinite(data.cSellOrders) ? {forSale: data.cSellOrders} : {},
             ...Number.isFinite(data.cBuyOrders) ? {wanted: data.cBuyOrders} : {}

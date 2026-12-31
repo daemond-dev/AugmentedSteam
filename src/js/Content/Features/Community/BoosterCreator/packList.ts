@@ -6,11 +6,9 @@ import type {CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {PriceStep, TMarketBid} from "@Content/Modules/Market/MarketBids";
-import {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
+import {isSellingLess, MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 import {isBidProfit, isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
-import {getGemsCost, getPackProfit, getReceived, getSackPrice, type GemBasis} from "@Content/Modules/Market/profit";
-
-const HighListing = 1.5; // times the usual price, the same line as for a card that's listed far above its set
+import {getGemsCost, getHighRatio, getPackProfit, getReceived, getSackPrice, type GemBasis} from "@Content/Modules/Market/profit";
 
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
 export const PacksChanged = "as_packsChanged";
@@ -79,8 +77,11 @@ export interface PackRow extends Pack {
     topCopies: number|null, // how many the highest bid wants
     profitForAll: number|null, // every account crafts one and sells it to the bids, each copy to the best bid that's left. Null when the bids aren't known that far.
     nextBid: number|null, // the bid the second copy sells to when it's a lower one
+    usualPrice: number|null, // what the next buyer should pay going by past sales, whatever it's listed for
+    listing: number|null, // the lowest one
     buyProfit: number|null, // bought at the lowest listing and sold at the usual price
     listingCopies: number|null, // for sale at the lowest listing
+    isSellingLess: boolean, // than in the two months before, so the usual price can take a while to get
     fewListed: boolean, // one or two copies for sale, their price says little
     listingRatio: number|null, // the lowest listing divided by the usual price, only when it's far above it
     status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"|"closed"
@@ -206,7 +207,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         openBid: null, openBidLimit: null, canBidToOpen: false,
         crafters: Number(pack.isMine && pack.availableAt === null) + pack.others.filter(({availableAt}) => availableAt === null).length,
         topCopies: null, profitForAll: null, nextBid: null,
-        buyProfit: null, listingCopies: null, fewListed: false, listingRatio: null
+        usualPrice: null, listing: null, buyProfit: null, listingCopies: null, isSellingLess: false, fewListed: false, listingRatio: null
     };
 
     // The bid is usually newer, the last copy could have been sold since the prices were loaded.
@@ -240,14 +241,14 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const expected = recent[hash]?.expected ?? null;
     // One or two sellers can ask anything. It's a note next to the sales, a small market can still be a good one.
     row.fewListed = row.forSale !== null && row.forSale > 0 && row.forSale <= FewListings;
-    const usual = recent[hash]?.usual ?? recent[hash]?.median ?? null;
-    if (listing > 0 && usual && listing > usual * HighListing) {
-        row.listingRatio = listing / usual;
-    }
+    row.listingRatio = getHighRatio(listing, recent[hash]?.usual ?? recent[hash]?.median ?? null);
     // The usual price is already the lowest of what people paid lately, so a falling price doesn't look cheap
     if (listing > 0 && expected !== null && !isUnsure) {
+        row.usualPrice = expected;
+        row.listing = listing;
         row.buyProfit = getReceived(expected) - listing;
         row.listingCopies = lister?.listingSteps?.[0]?.[0] === listing ? lister.listingSteps[0][1] : null;
+        row.isSellingLess = isSellingLess(recent[hash]!);
     }
     if ((isListed || isUnlisted) && !isUnsure) {
         row.listLimit = listing > 0 ? getReceived(listing) : Infinity;
@@ -279,7 +280,8 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
             row.cardsToCheck = row.cards.unchecked;
         }
         // A buy order is a third way to a pack. One step under what the cards bring, so that something is left.
-        const limit = Math.floor(row.cards.average * CardsPerBooster) - getStep(sack.currency);
+        const step = getStep(sack.currency);
+        const limit = Math.floor(row.cards.average * CardsPerBooster / step) * step - step;
         if (limit >= getBidPrice({...sack, amount: 0}, "lowest")) { // Steam takes no orders under that
             row.openBidLimit = limit;
         }

@@ -12,7 +12,7 @@
     import MarketBids, {ItemNotFoundError, type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatAge, FreshAge, getDaysSince, getLongGap, isOld} from "@Content/Modules/Market/age";
     import PackResults, {isCraftProfit, isFlipProfit, MaxChecks, RepeatChecks, type PackChecks} from "@Content/Modules/Market/PackResults";
-    import {formatPerCard} from "@Content/Modules/Market/packPrice";
+    import {formatPackPrice, formatPerCard} from "@Content/Modules/Market/packPrice";
     import {formatProfit, getSackPrice, type GemBasis} from "@Content/Modules/Market/profit";
     import {BidHashes, formatStep, getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
     import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
@@ -212,7 +212,10 @@
         .map(row => ({appid: row.appid, setSize: getSetSize(row)}))));
     // The lowest listing is the pack cost when it's under the gems. An old one is loaded again from where it came.
     const staleCosts = $derived(rows.filter(row => row.isBought && isOld(row.listingAt, now)));
-    const oldBids = $derived(view === "open" ? staleCosts.filter(({isListingFromBid, hash}) => isListingFromBid && !notFound.has(hash)) : staleBids);
+    // The same goes for a bid that says a buy order for the pack can still pay
+    const oldBids = $derived(view === "open"
+        ? rows.filter(row => !notFound.has(row.hash) && ((row.isBought && row.isListingFromBid && isOld(row.listingAt, now)) || (row.canBidToOpen && isOld(row.bidAt, now))))
+        : staleBids);
     const oldPrices = $derived(view === "open" ? staleCosts.filter(({isListingFromBid}) => !isListingFromBid) : stalePrices);
     // Sales are the requests Steam allows fewest of. A pack with an old bid gets a newer bid first, it may not need them after that.
     const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !isOld(row.bidAt, now) && !unreadable.has(row.hash)));
@@ -533,7 +536,7 @@
             bids = {...bids, [row.hash]: fresh};
             const price = getBidPrice(fresh, type);
             if (row.openBidLimit === null || price > row.openBidLimit) {
-                bidNote = {appid: row.appid, isError: false, text: `The highest bid is ${formatAmount(fresh.amount)} now. A bid of ${formatAmount(price)} is more than three average cards bring.`};
+                bidNote = {appid: row.appid, isError: false, text: `The highest bid went up. A bid of ${formatPackPrice(price / 100, currency)} is more than three average cards bring.`};
                 return;
             }
             const url = new URL("https://steamcommunity.com/market/multibuy");
@@ -652,7 +655,7 @@
             <div class="note copies" title="Each pack sold to the best bid that's left, after fees and the gems.">
                 {formatProfit(row.profitForAll, currency)} for {row.crafters} packs
             </div>
-            <div class="note copies">{row.topCopies} wanted at the highest bid, the next bid is {formatAmount(row.nextBid)}</div>
+            <div class="note copies">{row.topCopies} wanted at the highest bid, the next bid is {formatPackPrice(row.nextBid / 100, currency)}</div>
         {:else if row.topCopies !== null && row.topCopies < row.crafters}
             <div class="note copies">{row.topCopies} wanted at the highest bid, {row.crafters} accounts can craft it</div>
         {/if}
@@ -661,15 +664,20 @@
 
 <!-- A second way into the flip: the lowest listing, when people usually paid enough more to cover the fees -->
 {#snippet under(row: PackRow)}
-    {#if row.buyProfit !== null && row.buyProfit > 0 && row.listLimit !== null && Number.isFinite(row.listLimit)}
-        <div class="note under" title="What you'd receive at the usual price, minus the lowest listing. The usual price is the lowest of what people paid lately.">
+    {#if row.buyProfit !== null && row.buyProfit > 0 && row.usualPrice !== null && row.listing !== null}
+        <div class="note under" title="What you receive after fees at what people usually paid, minus the lowest listing.">
             {formatProfit(row.buyProfit, currency)} if bought at the lowest listing
         </div>
         <div class="note under">
-            <!-- A listing this far under the usual price is also the price the pack is counted at -->
-            {row.listingCopies !== null ? `${row.listingCopies.toLocaleString("en-US")} for sale at` : "Lowest listing"}
-            {formatAmount(row.listPrice ?? 0)}, {formatPerCard((row.listPrice ?? 0) / 100, currency)}
+            {row.listingCopies !== null ? `${row.listingCopies.toLocaleString("en-US")} for sale at` : "Listed at"} {formatPackPrice(row.listing / 100, currency)}
         </div>
+        <!-- The column with the usual price has the listing, that's the lower one -->
+        <div class="note under" title="The lowest of what people usually paid in the last 30 days, in the last 90 days and for the last few copies.">
+            People paid {formatPackPrice(row.usualPrice / 100, currency)}
+        </div>
+        {#if row.isSellingLess && row.soldRecently !== null && row.soldLong !== null}
+            <div class="note under">Sells less than before: {row.soldRecently.toLocaleString("en-US")} in 30 days, {row.soldLong.toLocaleString("en-US")} in 90 days</div>
+        {/if}
         {#if !row.isListingFromBid}
             {@render age("Price", row.listingAt)}
         {/if}
@@ -750,8 +758,7 @@
             Your order waits until somebody sells to you.
             Steam doesn't let you sell a pack from the market again for 7 days.
             Bids are only loaded for packs that could also make a profit when crafted.
-            A line under the profit says when the lowest listing is under what you'd receive at the usual price.
-            It can be a single copy, and it may be gone by the time you look.
+            Under the profit it says when the lowest listing is far enough under what people paid. That can be a single copy.
         {:else if view === "open"}
             The profit is from selling three average cards of the game at their lowest listings, after fees.
             A card listed far above the rest of its set counts at the set's middle price until its sales are loaded.
@@ -760,9 +767,9 @@
             The pack cost is the lower of its gems and its lowest listing.
             "Bid up to" is the most a buy order for the pack can pay and still leave something after the three cards are sold.
             A buy order waits until somebody sells to you, and card prices can change by then.
-            A pack bought on the market can't be sold again for 7 days.
+            A pack bought on the market can't be sold again for 7 days, and its cards may have to wait too.
         {:else}
-            Both profits are after fees and the price of the gems. "Profit now" is from selling to the highest bid.
+            Both profits are after fees and the price of the gems. "{GemLabels[basis].profit}" is from selling to the highest bid.
             "Profit if listed" is from putting the pack up for sale, once somebody buys it.
             It uses what people recently paid, or the lowest listing if that's lower.
             A pack with fewer than {MinSales} sales in 90 days gets no price, whatever it's listed for.
@@ -905,14 +912,14 @@
                             <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
                             <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
                             <td class="number" data-label="Highest bid">
-                                {@render packPrice(row.bid)}
                                 {#if row.bid !== null}
+                                    {@render packPrice(row.bid)}
                                     {@render age("Bid", row.bidAt)}
                                 {/if}
                             </td>
                             <td class="number" data-label="Usual price">
-                                {@render packPrice(row.listPrice)}
                                 {#if row.listPrice !== null}
+                                    {@render packPrice(row.listPrice)}
                                     {@render trend(row)}
                                     {@render age("Sales", row.salesAt)}
                                 {/if}
@@ -943,8 +950,8 @@
                                 {/if}
                             </td>
                             <td class="number" data-label="3 average cards">
-                                {@render packPrice(row.openReceived)}
                                 {#if row.cards}
+                                    {@render packPrice(row.openReceived)}
                                     <div class="note">Listed from {formatAmount(row.cards.low)} to {formatAmount(row.cards.high)}</div>
                                     {#if row.cards.listed < getSetSize(row)}
                                         <div class="note">{row.cards.listed} of {getSetSize(row)} cards for sale</div>
@@ -964,11 +971,11 @@
                                 {/if}
                             </td>
                             <td class="number" data-label="Bid up to" class:profit={row.canBidToOpen}>
-                                {@render packPrice(row.openBidLimit)}
                                 {#if row.openBidLimit !== null}
+                                    {@render packPrice(row.openBidLimit)}
                                     {@const order = orders.get(row.hash)}
                                     <div class="note">
-                                        {row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatAmount(row.openBid)}` : "No bids"}
+                                        {row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatPackPrice(row.openBid / 100, currency)}` : "No bids"}
                                     </div>
                                     {#if row.openBid !== null}
                                         {@render age("Bid", row.bidAt)}
@@ -979,7 +986,7 @@
                                         <div class="note">{row.sold.toLocaleString("en-US")} sold in 24 hours</div>
                                     {/if}
                                     {#if order}
-                                        <div class="note order">Your buy order: {order.quantity.toLocaleString("en-US")} at {formatAmount(order.price)}</div>
+                                        <div class="note order">Your buy order: {order.quantity.toLocaleString("en-US")} at {formatPackPrice(order.price / 100, currency)}</div>
                                     {:else if row.canBidToOpen}
                                         <div class="bid-buttons">
                                             {#each ["lowest", "above"] as const as type (type)}
@@ -1292,16 +1299,30 @@
 
     /* Whole sentences in a column of numbers, they'd make it as wide as the sentence */
     .thin, .copies, .under, .bid-note {
-        min-width: 150px;
         white-space: normal;
     }
 
-    .bid-buttons {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-        gap: 6px;
+    @media (min-width: 950px) {
+        .thin, .copies, .under, .bid-note {
+            min-width: 170px;
+            max-width: 240px;
+            margin-left: auto;
+        }
+    }
+
+    /* On a phone the app shows a row as a grid of three narrow parts, this takes two of them */
+    @media (max-width: 949px) {
+        td:has(.copies, .under, .bid-buttons, .bid-note) {
+            grid-column: span 2;
+        }
+    }
+
+    .bid-buttons button {
         margin-top: 4px;
+    }
+
+    .bid-buttons button + button {
+        margin-left: 4px;
     }
 
     .order {

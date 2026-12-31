@@ -1,5 +1,6 @@
 import Currencies from "@Core/Currencies";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import RequestData from "@Content/Modules/Data/RequestData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -36,6 +37,17 @@ export interface RecentSales {
 }
 
 type SavedHistory = RecentSales & {currency: string, loadedAt: number};
+
+interface Sale {
+    time: number,
+    median: number, // price
+    count: number
+}
+
+/** Under half as many sales a day in the last 30 days as over 90 days */
+export function isSellingLess({count, longCount}: Pick<RecentSales, "count"|"longCount">): boolean {
+    return count * 2 < longCount / 3;
+}
 
 interface PriceHistory {
     success?: boolean,
@@ -99,8 +111,11 @@ export default class SoldCounts {
             const saved = Object.fromEntries(
                 Object.entries(await LocalStorage.get("sales_history") ?? {}).filter(([, entry]) => this.isCurrent(entry, now))
             );
-            saved[this.getKey(appid, marketHash)] = history;
-            await LocalStorage.set("sales_history", saved);
+            const key = this.getKey(appid, marketHash);
+            if ((saved[key]?.loadedAt ?? 0) <= history.loadedAt || saved[key]?.currency !== history.currency) {
+                saved[key] = history;
+                await LocalStorage.set("sales_history", saved);
+            }
         });
     }
 
@@ -196,12 +211,43 @@ export default class SoldCounts {
         const isKnown = (prefix || suffix || "").trim() === symbol?.trim();
 
         const now = Date.now();
-        const sales = prices.map(([time, median, count]) => ({
+        const sales: Sale[] = prices.map(([time, median, count]) => ({
             time: Date.parse(time.replace(": +0", ":00 GMT")), // "Dec 30 2026 22: +0"
             median,
             count: Number(count)
         }));
-        const count = (days: number) => sales.reduce((sum, sale) => sale.time > now - days * Day ? sum + sale.count : sum, 0);
+        await this.saveHistory(appid, marketHash, {...this.summarize(sales, isKnown, now), currency, loadedAt: now});
+        await this.save(appid, marketHash, this.count(sales, 1, now), now);
+    }
+
+    /**
+     * A market page comes with all sales of the item it was opened on, so they need no request.
+     * They're saved, the list of booster packs then has them too. What was saved before counts for other items.
+     */
+    static async getFromPage(appid: number, marketHash: string): Promise<RecentSales|null> {
+        const page = await MarketPageData.get<{
+            ecurrency?: number,
+            prices?: Array<{time: number, price_median: number, purchases: number}>
+        }>("pricehistory", appid, marketHash);
+        const {ecurrency, prices} = page?.data ?? {};
+        if (page && ecurrency && Array.isArray(prices) && CurrencyManager.currencyIdToCode(ecurrency) === CurrencyManager.storeCurrency) {
+            const sales = prices.map(({time, price_median, purchases}) => ({time: time * 1000, median: price_median, count: purchases}));
+            const history = {...this.summarize(sales, true, page.loadedAt), currency: CurrencyManager.storeCurrency, loadedAt: page.loadedAt};
+            if (this.isCurrent(history, Date.now())) {
+                await this.saveHistory(appid, marketHash, history).catch(e => console.error(e));
+                return history;
+            }
+        }
+        return (await this.getAllRecent(appid))[marketHash] ?? null;
+    }
+
+    private static count(sales: Sale[], days: number, now: number): number {
+        return sales.reduce((sum, sale) => sale.time > now - days * Day ? sum + sale.count : sum, 0);
+    }
+
+    /** @param isKnown Whether the prices are in the user's currency */
+    private static summarize(sales: Sale[], isKnown: boolean, now: number): RecentSales {
+        const count = (days: number) => this.count(sales, days, now);
         const getMedianOf = (part: typeof sales): number|null => {
             const total = part.reduce((sum, sale) => sum + sale.count, 0);
             let seen = 0;
@@ -240,7 +286,7 @@ export default class SoldCounts {
         const longMedian = isKnown ? getMedian(UsualDays) : null;
         const medians = [median, longMedian, isKnown ? getMedianOf(last) : null].filter(amount => amount !== null);
         const recentCount = count(RecentDays);
-        await this.saveHistory(appid, marketHash, {
+        return {
             longCount,
             expected: longCount >= MinSales && medians.length > 0 ? Math.min(...medians) : null,
             count: recentCount,
@@ -249,10 +295,7 @@ export default class SoldCounts {
             trend: recentCount >= MinSales && median !== null && longMedian ? Math.round(median / longMedian * 100) / 100 : null,
             sellingDays: Math.min(days.size, RecentDays), // the first and the last day of 30 times 24 hours are both a part
             longestGap: gaps.length > 0 ? Math.round(Math.max(...gaps) / Day) : null,
-            lastSaleAt: sold[sold.length - 1]?.time ?? null,
-            currency,
-            loadedAt: now
-        });
-        await this.save(appid, marketHash, count(1), now);
+            lastSaleAt: sold[sold.length - 1]?.time ?? null
+        };
     }
 }

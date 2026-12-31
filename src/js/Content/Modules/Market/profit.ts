@@ -8,6 +8,7 @@ import WalletFees from "@Content/Modules/Market/WalletFees";
 // All amounts are in hundredths
 
 const GemsPerSack = 1000;
+const HighListing = 1.5; // times the usual price, the same line as for a card that's listed far above its set
 
 /** Steam's fees aren't known for currencies without decimals. The currency itself is missing when it couldn't be loaded. */
 export function hasKnownFees(currency: string|undefined): boolean {
@@ -49,6 +50,11 @@ export function getPackProfit(gems: number, bid: TMarketBid, sack: TMarketBid, b
         return null;
     }
     return getReceived(bid.amount) - getGemsCost(gems, sackPrice);
+}
+
+/** How many times the usual price the lowest listing is. Null unless it's far above. */
+export function getHighRatio(listing: number, usual: number|null): number|null {
+    return listing > 0 && usual && listing > usual * HighListing ? listing / usual : null;
 }
 
 /** "+$0.05" or "-$0.12" */
