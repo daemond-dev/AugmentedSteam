@@ -52,6 +52,28 @@ export function getPackProfit(gems: number, bid: TMarketBid, sack: TMarketBid, b
     return getReceived(bid.amount) - getGemsCost(gems, sackPrice);
 }
 
+/**
+ * The lowest listing that's left once somebody bought a copy at it. The one who bought it sells against that one.
+ * Infinity when nothing is left, null when the copies at each price aren't known.
+ */
+export function getNextListing({lowestListing, forSale, listingSteps}: Pick<TMarketBid, "lowestListing"|"forSale"|"listingSteps">): number|null {
+    const [first, second] = listingSteps ?? [];
+    if (first?.[0] === lowestListing) {
+        if (first[1] >= 2) {
+            return lowestListing;
+        }
+        if (second) {
+            return second[0];
+        }
+    }
+    return forSale === 1 ? Infinity : null;
+}
+
+/** Bought at the lowest listing and sold again, at the usual price or at the next listing if that's lower */
+export function getResaleProfit(listing: number, usual: number, next: number): number {
+    return getReceived(Math.min(usual, next)) - listing;
+}
+
 /** How many times the usual price the lowest listing is. Null unless it's far above. */
 export function getHighRatio(listing: number, usual: number|null): number|null {
     return listing > 0 && usual && listing > usual * HighListing ? listing / usual : null;

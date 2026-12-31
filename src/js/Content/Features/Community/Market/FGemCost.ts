@@ -6,8 +6,8 @@ import {EItemClass, isFoil, MarketPage} from "@Content/Features/Community/Market
 import GemCosts, {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {formatPackPrice} from "@Content/Modules/Market/packPrice";
-import {formatProfit, getHighRatio, getPackProfit, getReceived, hasKnownFees} from "@Content/Modules/Market/profit";
-import SoldCounts, {isSellingLess} from "@Content/Modules/Market/SoldCounts";
+import {formatProfit, getHighRatio, getNextListing, getPackProfit, getReceived, getResaleProfit, hasKnownFees} from "@Content/Modules/Market/profit";
+import SoldCounts, {isSellingLess, MinSales} from "@Content/Modules/Market/SoldCounts";
 
 /** What people paid for a pack, when its lowest listing is far from that */
 export interface UsualPrice {
@@ -15,7 +15,9 @@ export interface UsualPrice {
     count: number, // sold in 30 days
     longCount: number, // sold in 90 days
     isSellingLess: boolean, // than in the two months before
-    profit: string|null, // from buying the lowest listing and selling it at the usual price, null when there's none
+    profit: string|null, // from buying the lowest listing and selling it again, null when there's none
+    next: string|null, // the listing that's left after that, when it's under the usual price
+    listing: string|null, // the lowest one, when it's far enough under the usual price but the next one isn't known
     ratio: number|null // the lowest listing divided by the usual price, when it's far above
 }
 
@@ -76,10 +78,13 @@ export default class FGemCost extends FBuyColumnLine<Props> {
             return null;
         }
         const {expected, count, longCount} = sales;
-        const profit = expected === null ? 0 : getReceived(expected) - bid.lowestListing;
+        // The copies that stay for sale sell first when they're cheaper
+        const next = getNextListing(bid);
+        const profit = expected === null || next === null ? 0 : getResaleProfit(bid.lowestListing, expected, next);
+        const isCheap = expected !== null && next === null && getReceived(expected) > bid.lowestListing;
         const usual = sales.usual ?? sales.median;
-        const ratio = getHighRatio(bid.lowestListing, usual);
-        const shown = profit > 0 ? expected : ratio === null ? null : usual;
+        const ratio = longCount >= MinSales ? getHighRatio(bid.lowestListing, usual) : null;
+        const shown = profit > 0 || isCheap ? expected : ratio === null ? null : usual;
         if (shown === null) {
             return null;
         }
@@ -89,6 +94,8 @@ export default class FGemCost extends FBuyColumnLine<Props> {
             longCount,
             isSellingLess: isSellingLess(sales),
             profit: profit > 0 ? formatProfit(profit, bid.currency) : null,
+            next: profit > 0 && next !== null && next < shown ? formatPackPrice(next / 100, bid.currency) : null,
+            listing: isCheap ? formatPackPrice(bid.lowestListing / 100, bid.currency) : null,
             ratio
         };
     }

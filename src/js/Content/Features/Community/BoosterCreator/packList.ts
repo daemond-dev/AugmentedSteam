@@ -8,7 +8,7 @@ import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {PriceStep, TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {isSellingLess, MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 import {isBidProfit, isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
-import {getGemsCost, getHighRatio, getPackProfit, getReceived, getSackPrice, type GemBasis} from "@Content/Modules/Market/profit";
+import {getGemsCost, getHighRatio, getNextListing, getPackProfit, getReceived, getResaleProfit, getSackPrice, type GemBasis} from "@Content/Modules/Market/profit";
 
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
 export const PacksChanged = "as_packsChanged";
@@ -79,7 +79,10 @@ export interface PackRow extends Pack {
     nextBid: number|null, // the bid the second copy sells to when it's a lower one
     usualPrice: number|null, // what the next buyer should pay going by past sales, whatever it's listed for
     listing: number|null, // the lowest one
-    buyProfit: number|null, // bought at the lowest listing and sold at the usual price
+    buyProfit: number|null, // bought at the lowest listing and sold at the usual price, or at the next listing if that's lower. Null when that one isn't known.
+    nextListing: number|null, // what's left after buying one, only when it's under the usual price
+    isCheap: boolean, // listed far enough under the usual price, but the next listing isn't known
+    canBuyToSell: boolean, // the next listing leaves room for a profit, the sales say whether people pay that much
     listingCopies: number|null, // for sale at the lowest listing
     isSellingLess: boolean, // than in the two months before, so the usual price can take a while to get
     fewListed: boolean, // one or two copies for sale, their price says little
@@ -207,7 +210,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         openBid: null, openBidLimit: null, canBidToOpen: false,
         crafters: Number(pack.isMine && pack.availableAt === null) + pack.others.filter(({availableAt}) => availableAt === null).length,
         topCopies: null, profitForAll: null, nextBid: null,
-        usualPrice: null, listing: null, buyProfit: null, listingCopies: null, isSellingLess: false, fewListed: false, listingRatio: null
+        usualPrice: null, listing: null, buyProfit: null, nextListing: null, isCheap: false, canBuyToSell: false, listingCopies: null, isSellingLess: false, fewListed: false, listingRatio: null
     };
 
     // The bid is usually newer, the last copy could have been sold since the prices were loaded.
@@ -241,12 +244,24 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const expected = recent[hash]?.expected ?? null;
     // One or two sellers can ask anything. It's a note next to the sales, a small market can still be a good one.
     row.fewListed = row.forSale !== null && row.forSale > 0 && row.forSale <= FewListings;
-    row.listingRatio = getHighRatio(listing, recent[hash]?.usual ?? recent[hash]?.median ?? null);
+    if ((recent[hash]?.longCount ?? 0) >= MinSales) {
+        row.listingRatio = getHighRatio(listing, recent[hash]?.usual ?? recent[hash]?.median ?? null);
+    }
+    // Whoever buys one copy sells it against the ones that stay for sale, and a cheaper copy sells first
+    const next = listing > 0 && !isUnsure
+        ? getNextListing({lowestListing: listing, forSale: row.forSale ?? undefined, listingSteps: lister?.listingSteps})
+        : null;
+    row.canBuyToSell = next !== null && (next === Infinity || getReceived(next) > listing);
     // The usual price is already the lowest of what people paid lately, so a falling price doesn't look cheap
     if (listing > 0 && expected !== null && !isUnsure) {
         row.usualPrice = expected;
         row.listing = listing;
-        row.buyProfit = getReceived(expected) - listing;
+        if (next !== null) {
+            row.buyProfit = getResaleProfit(listing, expected, next);
+            row.nextListing = next < expected ? next : null;
+        } else {
+            row.isCheap = getReceived(expected) > listing;
+        }
         row.listingCopies = lister?.listingSteps?.[0]?.[0] === listing ? lister.listingSteps[0][1] : null;
         row.isSellingLess = isSellingLess(recent[hash]!);
     }
@@ -326,7 +341,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
 export function needsSales(row: PackRow, isFlipping: boolean): boolean {
     const {status, soldRecently, profit} = row;
     return soldRecently === null && (status === "checked" || status === "no-bids")
-        && ((profit ?? 0) > 0 || canProfit(row, false) || (isFlipping && canProfit(row, true)));
+        && ((profit ?? 0) > 0 || canProfit(row, false) || (isFlipping && (canProfit(row, true) || row.canBuyToSell)));
 }
 
 /** Whether putting it up for sale could make a profit, at the lowest listing */
@@ -340,7 +355,7 @@ export function getListNote(row: PackRow, isFlipping: boolean): string {
     if (row.listLimit === null) {
         return "";
     }
-    if (!canProfit(row, isFlipping)) {
+    if (!canProfit(row, isFlipping) && !(isFlipping && row.canBuyToSell)) {
         return "No profit";
     }
     if (row.soldLong === null) {
