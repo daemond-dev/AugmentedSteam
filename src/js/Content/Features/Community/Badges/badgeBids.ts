@@ -20,6 +20,7 @@ export interface BadgeRow {
 export interface BadgeFacts {
     orders: TBuyOrder[], // of this game, of any type
     items: InventoryItem[]|null, // the cards of this game the user has, null when no items are saved
+    itemsAt: number, // when they were loaded
     bids: Record<string, KeptBid>,
     isCard: (marketHash: string) => boolean|null, // null when that isn't known
     others: ReadonlyMap<string, OwnOrder[]> // of the user's other accounts
@@ -29,8 +30,9 @@ export interface BadgeBids {
     state: "highest"|"unchecked"|"outbid"|null,
     text: string,
     shortText: string, // for the binder view, where a badge is 160 pixels wide
-    unchecked: string[], // market hashes whose highest bid has to be loaded, only when that decides the state
-    isUnmatched: boolean, // it isn't certain which of the cards with an order the user has
+    unchecked: TBuyOrder[], // the ones whose highest bid has to be loaded, only when that decides the state
+    needsItems: "page"|"age"|null, // why it isn't certain which cards the user has: the page shows other ones, or the items are too old
+    isMaybeOutbid: boolean, // on something that isn't a missing card for certain
     hasUnknownTypes: boolean, // some orders can be for a background or an emoticon
     changesAt: number // when the first of the bids gets too old
 }
@@ -54,11 +56,28 @@ function isMatch({collected, ownedIcons, missingIcons}: BadgeRow, items: Invento
         && !missingIcons.some(icon => icons.has(icon));
 }
 
-function getOutbidText(outbid: Array<{order: TBuyOrder, bid: KeptBid}>, missing: number, uncovered: number, others: BadgeFacts["others"], now: number): string {
-    const parts = [missing === 1 ? "Outbid on the missing card" : `Outbid on ${outbid.length} of ${missing} cards`];
-    if (uncovered > 0) {
-        parts.push(`no bid on ${uncovered}`);
-    }
+/**
+ * Whether the pictures show all the cards the user has, or all the missing ones. Those of a large set don't,
+ * and then nothing on the page tells when one card was traded for another.
+ */
+function showsAll({collected, size, ownedIcons, missingIcons}: BadgeRow): boolean {
+    return new Set(ownedIcons).size === collected || new Set(missingIcons).size === size - collected;
+}
+
+interface Outbid {
+    order: TBuyOrder,
+    bid: KeptBid
+}
+
+/** Of what's saved, up to a day old */
+function getOutbid(orders: TBuyOrder[], bids: BadgeFacts["bids"]): Outbid[] {
+    return orders.flatMap(order => {
+        const bid = bids[order.marketHash];
+        return bid && checkOrder(order, {bid}).outbid !== null ? [{order, bid}] : [];
+    });
+}
+
+function getOutbidText(parts: string[], outbid: Outbid[], others: BadgeFacts["others"], now: number): string {
     const oldest = Math.min(...outbid.map(({bid}) => bid.loadedAt));
     if (isOld(oldest, now)) {
         parts.push(`checked ${formatAge(oldest, now)}`);
@@ -79,55 +98,73 @@ function getOutbidText(outbid: Array<{order: TBuyOrder, bid: KeptBid}>, missing:
 }
 
 /** What the user's bids on the cards of one badge come to. Null when there are none on cards that are missing. */
-export default function checkBadge(row: BadgeRow, {orders, items, bids, isCard, others}: BadgeFacts, now: number): BadgeBids|null {
+export default function checkBadge(row: BadgeRow, {orders, items, itemsAt, bids, isCard, others}: BadgeFacts, now: number): BadgeBids|null {
     const missing = row.size - row.collected;
     const cards = Array.from(new Map(orders.map(order => [order.marketHash, {order, isCertain: isCard(order.marketHash)}])).values())
         .filter(({isCertain}) => isCertain !== false);
     if (missing <= 0 || cards.length === 0) {
         return null;
     }
-    const result: BadgeBids = {state: null, text: "", shortText: "", unchecked: [], isUnmatched: false, hasUnknownTypes: false, changesAt: Infinity};
+    const result: BadgeBids = {state: null, text: "", shortText: "", unchecked: [], needsItems: null, isMaybeOutbid: false, hasUnknownTypes: false, changesAt: Infinity};
 
     const owned = new Set(items?.map(({hash}) => hash));
     const wanted = cards.filter(({order}) => !owned.has(order.marketHash));
     const certain = wanted.filter(({isCertain}) => isCertain).map(({order}) => order);
-    if (!items || !isMatch(row, items) || certain.length > missing) {
-        const isOne = cards.length === 1;
-        const what = cards.every(({isCertain}) => isCertain) ? (isOne ? "card" : "cards") : (isOne ? "item" : "items");
+    const isMatching = items !== null && isMatch(row, items);
+    if (isMatching && wanted.length === 0) {
+        return null;
+    }
+
+    /** For orders that may not be for a missing card. No outline, but a bid that's known to be beaten is still said. */
+    const getUncertain = (list: typeof cards, note: string): Pick<BadgeBids, "isMaybeOutbid"|"shortText"|"text"> => {
+        const isOne = list.length === 1;
+        const what = `${list.every(({isCertain}) => isCertain) ? "card" : "item"}${isOne ? "" : "s"} of this game`;
+        const outbid = getOutbid(list.map(({order}) => order), bids);
+        if (outbid.length > 0) {
+            return {
+                isMaybeOutbid: true,
+                shortText: isOne ? "Outbid, not matched" : `Outbid on ${outbid.length}, not matched`,
+                text: getOutbidText([`Outbid on ${isOne ? "1" : `${outbid.length} of ${list.length}`} ${what}`, note], outbid, others, now)
+            };
+        }
+        return {
+            isMaybeOutbid: false,
+            shortText: `${list.length} ${isOne ? "bid" : "bids"}, not matched`,
+            text: `${isOne ? "Bid" : "Bids"} on ${list.length} ${what}, ${note}`
+        };
+    };
+
+    const dependsOnAge = !showsAll(row);
+    if (!isMatching || certain.length > missing || (dependsOnAge && isOld(itemsAt, now))) {
+        const list = isMatching ? wanted : cards;
         return {
             ...result,
-            isUnmatched: true,
-            shortText: isOne ? "1 bid, not matched" : `${cards.length} bids, not matched`,
-            text: isOne ? `Bid on 1 ${what} of this game, maybe one you have` : `Bids on ${cards.length} ${what} of this game, maybe ones you have`
+            ...getUncertain(list, list.length === 1 ? "maybe one you have" : "maybe ones you have"),
+            needsItems: isMatching && certain.length <= missing ? "age" : "page"
         };
-    }
-    if (wanted.length === 0) {
-        return null;
     }
 
     const checked = certain.map(order => {
         const bid = bids[order.marketHash] ?? null;
         return {order, bid, isFresh: bid !== null && !isOld(bid.loadedAt, now), check: checkOrder(order, {bid})};
     });
-    result.changesAt = Math.min(...checked.filter(({isFresh}) => isFresh).map(({bid}) => bid!.loadedAt + FreshAge));
+    result.changesAt = Math.min(dependsOnAge ? itemsAt + FreshAge : Infinity, ...checked.filter(({isFresh}) => isFresh).map(({bid}) => bid!.loadedAt + FreshAge));
 
-    const outbid = checked.flatMap(({order, bid, check}) => bid && check.outbid !== null ? [{order, bid}] : []);
+    const outbid = getOutbid(certain, bids);
     // With every missing card covered, the other orders can't be for cards
     result.hasUnknownTypes = certain.length < missing && wanted.length > certain.length;
     if (outbid.length > 0) {
+        const uncovered = result.hasUnknownTypes ? 0 : missing - certain.length;
+        const parts = [missing === 1 ? "Outbid on the missing card" : `Outbid on ${outbid.length} of ${missing} cards`];
         return {
             ...result,
             state: "outbid",
             shortText: missing === 1 ? "Outbid" : `Outbid on ${outbid.length} of ${missing}`,
-            text: getOutbidText(outbid, missing, result.hasUnknownTypes ? 0 : missing - certain.length, others, now)
+            text: getOutbidText(uncovered > 0 ? [...parts, `no bid on ${uncovered}`] : parts, outbid, others, now)
         };
     }
     if (result.hasUnknownTypes) {
-        return {
-            ...result,
-            shortText: wanted.length === 1 ? "1 bid, not matched" : `${wanted.length} bids, not matched`,
-            text: wanted.length === 1 ? "Bid on 1 item of this game, maybe not a card" : `Bids on ${wanted.length} items of this game, maybe not all cards`
-        };
+        return {...result, ...getUncertain(wanted, wanted.length === 1 ? "maybe not a card" : "maybe not all cards")};
     }
     if (certain.length < missing) {
         const shortText = `${certain.length === 1 ? "Bid" : "Bids"} on ${certain.length} of ${missing}`;
@@ -148,7 +185,7 @@ export default function checkBadge(row: BadgeRow, {orders, items, bids, isCard, 
         state: "unchecked",
         shortText: missing === 1 ? "Bid not checked" : `${unchecked.length} of ${missing} not checked`,
         text: missing === 1 ? "Bid on the missing card, not checked" : `Bids on all ${missing} missing cards, ${unchecked.length} not checked`,
-        // A bid in another currency can't be compared, however often it's loaded
-        unchecked: unchecked.filter(({isFresh}) => !isFresh).map(({order}) => order.marketHash)
+        // Also a current bid in another currency, the wallet's can have changed since it was loaded
+        unchecked: unchecked.map(({order}) => order)
     };
 }

@@ -1,22 +1,24 @@
 <script lang="ts">
     import {onMount} from "svelte";
     import type {BidsSummary} from "@Content/Features/Community/Badges/FBadgeBids";
+    import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import BuyOrders from "@Content/Modules/Market/BuyOrders";
     import CardValues from "@Content/Modules/Market/CardValues";
     import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {formatAge} from "@Content/Modules/Market/age";
+    import {formatAge, isOld} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
 
     interface Props {
         steamId: string,
         refresh: (useLatest: boolean) => Promise<BidsSummary>,
+        loadItems: () => Promise<void>, // throws with a message for the user
         onchange: (handler: () => void) => void, // more badges on the page, or other ones that are closed
         onloaded: () => void // after a click, not after every refresh
     }
 
-    let {steamId, refresh, onchange, onloaded}: Props = $props();
+    let {steamId, refresh, loadItems, onchange, onloaded}: Props = $props();
 
     const CommunityAppid = 753;
     const MaxTimeout = 60 * 60 * 1000;
@@ -24,14 +26,19 @@
     let summary: BidsSummary|null = $state.raw(null);
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
-    let notFound: Set<string> = $state.raw(new Set()); // Steam has no bids for these, asking again changes nothing
+    let canStop: boolean = $state(true);
+    // Steam has no bids for these, or has them in another currency than the order. Asking again changes nothing.
+    let useless: Set<string> = $state.raw(new Set());
     let abort: AbortController|null = null;
     let timer: ReturnType<typeof setTimeout>|undefined;
     let running: Promise<void>|null = null;
     let isOutdated = false;
 
-    const unchecked = $derived.by(() => summary?.unchecked.filter(hash => !notFound.has(hash)) ?? []);
+    const unchecked = $derived.by(() => summary?.unchecked.filter(({marketHash}) => !useless.has(marketHash)) ?? []);
     const nameBatches = $derived.by(() => CardValues.getBatches(summary?.unnamed ?? []));
+    // Items loaded after this page can have cards it doesn't count yet. Loading them again changes nothing.
+    const isPageOlder = $derived.by(() => (summary?.itemsAt ?? 0) > performance.timeOrigin);
+    const canLoadItems = $derived.by(() => summary !== null && (summary.outdated > 0 || (summary.unmatched > 0 && !isPageOlder)));
 
     function getButtonText(what: string, requests: number): string {
         const minutes = Math.round(requests * BulkDelay / 60_000);
@@ -61,7 +68,7 @@
     }
 
     /** @param load Gets the signal that stops it. Whatever it loaded before that is saved already. */
-    async function run(load: (signal: AbortSignal) => Promise<void>, message: string, useLatest: boolean = false): Promise<void> {
+    async function run(load: (signal: AbortSignal) => Promise<void>, getMessage: (e: unknown) => string, useLatest: boolean = false): Promise<void> {
         const controller = new AbortController();
         const {signal} = controller;
         abort = controller;
@@ -72,7 +79,7 @@
             useLatest = false;
             if (e instanceof RateLimitError || !signal.aborted) {
                 console.error(e);
-                error = getLoadError(e, message);
+                error = getMessage(e);
             }
         }
         await running;
@@ -86,7 +93,15 @@
         progress = "Loading your buy orders";
         return run(async signal => {
             await BuyOrders.getSavedOrFetch(steamId, undefined, {signal});
-        }, "Couldn't load your buy orders. Wait a minute, then try again.", true);
+        }, e => getLoadError(e, "Couldn't load your buy orders. Wait a minute, then try again."), true);
+    }
+
+    /** In the background, which goes on when this page is closed. There's nothing here to stop it with. */
+    async function loadAllItems(): Promise<void> {
+        progress = "Loading your items";
+        canStop = false;
+        await run(loadItems, e => (e as Error).message);
+        canStop = true;
     }
 
     function loadNames(): Promise<void> {
@@ -98,26 +113,29 @@
                 await CardValues.load(games, {delay: BulkDelay, signal});
                 await update();
             }
-        }, "Couldn't check which bids are for cards. Wait a minute, then try again.");
+        }, e => getLoadError(e, "Couldn't check which bids are for cards. Wait a minute, then try again."));
     }
 
     function checkBids(): Promise<void> {
-        const hashes = unchecked;
+        const orders = unchecked;
         return run(async signal => {
-            for (const [i, hash] of hashes.entries()) {
+            for (const [i, {marketHash, currency}] of orders.entries()) {
                 signal.throwIfAborted();
-                progress = `Checking bids, request ${i + 1} of ${hashes.length}`;
+                progress = `Checking bids, request ${i + 1} of ${orders.length}`;
                 try {
-                    await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {delay: BulkDelay, signal});
+                    const bid = await MarketBids.getSavedOrFetch(CommunityAppid, marketHash, undefined, {currency, delay: BulkDelay, signal});
+                    if (bid.currency !== currency) {
+                        useless = new Set([...useless, marketHash]);
+                    }
                 } catch (e) {
                     if (!(e instanceof ItemNotFoundError)) {
                         throw e;
                     }
-                    notFound = new Set([...notFound, hash]);
+                    useless = new Set([...useless, marketHash]);
                 }
                 await update();
             }
-        }, "Couldn't check all bids. Wait a minute, then try again.");
+        }, e => getLoadError(e, "Couldn't check all bids. Wait a minute, then try again."));
     }
 
     function stop(): void {
@@ -146,11 +164,15 @@
     <div class="bar as-badge-bids">
         {#if progress}
             <span role="status">{progress}</span>
-            <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
+            {#if canStop}
+                <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
+            {/if}
         {:else if !summary.isCurrent}
             <SmallSteamButton onclick={loadOrders}>{getButtonText("Load buy orders", summary.orderRequests ?? 1)}</SmallSteamButton>
             <span>
-                {#if summary.ordersAt}
+                {#if summary.ordersAt && !isOld(summary.ordersAt, Date.now())}
+                    Your buy orders changed while they were loading. Load them again to see how your bids stand.
+                {:else if summary.ordersAt}
                     Your buy orders were loaded {formatAge(summary.ordersAt, Date.now())}, too long ago to show how your bids stand.
                 {:else}
                     Shows on each badge how your bids on the missing cards stand. More than 50 orders take one request for every 50.
@@ -159,8 +181,12 @@
         {:else}
             {#if summary.outbid > 0}
                 <span>You're outbid on {summary.outbid} {summary.outbid === 1 ? "badge" : "badges"} on this page.</span>
-            {:else if summary.bids > 0}
-                <span>None of your bids on this page are known to be outbid.</span>
+            {/if}
+            {#if summary.maybeOutbid > 0}
+                <span>On {summary.maybeOutbid}{summary.outbid > 0 ? " more" : ""} {summary.maybeOutbid === 1 ? "badge" : "badges"} you're outbid, maybe on a card you don't need.</span>
+            {/if}
+            {#if summary.bids > 0 && summary.outbid + summary.maybeOutbid === 0}
+                <span>None of your bids on missing cards are known to be outbid.</span>
             {/if}
             {#if unchecked.length > 0}
                 <SmallSteamButton onclick={checkBids}>{getButtonText("Check bids", unchecked.length)}</SmallSteamButton>
@@ -168,14 +194,24 @@
             {#if nameBatches.length > 0}
                 <SmallSteamButton onclick={loadNames}>{getButtonText("Check which bids are for cards", nameBatches.length)}</SmallSteamButton>
             {/if}
-            {#if summary.unmatched > 0}
+            {#if summary.unmatched + summary.outdated > 0}
                 <span>
-                    {#if summary.hasItems}
-                        On {summary.unmatched} {summary.unmatched === 1 ? "badge" : "badges"} your saved items don't match the cards shown. To see how those bids stand, open one of them and load your items there.
+                    {#if summary.itemsAt !== null}
+                        It isn't certain which bids on {summary.unmatched + summary.outdated} {summary.unmatched + summary.outdated === 1 ? "badge" : "badges"} are for missing cards.
+                        {#if canLoadItems}
+                            Your items were loaded {formatAge(summary.itemsAt, Date.now())}.
+                        {:else}
+                            Your items were loaded after this page. Reload this page to update it.
+                        {/if}
+                    {:else if summary.areItemsTooMany}
+                        Your items were too many to save, so it isn't known which bids are for missing cards. Load them to see it until you leave this page.
                     {:else}
-                        Your items aren't saved, so it isn't known which bids are for missing cards. Open a badge and load your items there.
+                        Your items aren't saved, so it isn't known which bids are for missing cards.
                     {/if}
                 </span>
+                {#if canLoadItems}
+                    <SmallSteamButton onclick={loadAllItems}>{getLoadItemsText(summary.itemRequests)}</SmallSteamButton>
+                {/if}
             {/if}
         {/if}
         {#if error}

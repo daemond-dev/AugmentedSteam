@@ -1,4 +1,5 @@
 <script lang="ts">
+    import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import {formatAge} from "@Content/Modules/Market/age";
     import type CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
 
@@ -51,7 +52,7 @@
                 {#if locks.loading}
                     Loading your items…
                 {:else}
-                    Load items ({locks.requests === null ? "1 request for every 2,000 items" : `about ${locks.requests} ${locks.requests === 1 ? "request" : "requests"}`})
+                    {getLoadItemsText(locks.requests)}
                 {/if}
             </button>
         {/if}

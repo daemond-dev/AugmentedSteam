@@ -1,10 +1,9 @@
 import {type InventoryItem, type InventorySummary, ItemType} from "@Background/Modules/Inventory/_types";
 import {isTradeLocked} from "@Background/Modules/Inventory/tradeLock";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+import {getItemRequests, getItemsError, OtherAccountMessage} from "@Content/Modules/Community/itemsLoad";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
-import {getReloadMessage} from "@Content/Modules/Market/loadError";
 import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
-import ErrorParser from "@Core/Errors/ErrorParser";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 /** One kind of card on the page */
@@ -91,24 +90,13 @@ export default class CardLocks {
                 this.summary = loaded;
                 await this.refresh();
             } else {
-                this.error = "You signed in to another account since this page opened. Reload the page to see its cards.";
+                this.error = OtherAccountMessage;
             }
         } catch (e) {
             console.error(e);
-            this.error = this.#getMessage(e);
+            this.error = getItemsError(e);
         }
         this.loading = false;
-    }
-
-    /** The items are loaded in the background, only the text of its error gets here */
-    #getMessage(e: unknown): string {
-        const {name, message} = ErrorParser.parse(e instanceof Error ? e.message : "");
-        if (name?.endsWith("RateLimitError") && message) {
-            return message;
-        }
-        return name?.endsWith("LoginError")
-            ? "Steam says you're signed out. Sign in, then reload this page."
-            : getReloadMessage() ?? "Couldn't load your items. Wait a minute, then try again.";
     }
 
     readonly #items: InventoryItem[] = $derived.by(() => this.summary?.items.filter(({type, isFoil, appid, hash}) =>
@@ -185,12 +173,6 @@ export default class CardLocks {
 
     /** About how many a load takes, items can have come or gone since the last one. Null when nothing is saved. */
     get requests(): number|null {
-        if (!this.summary) {
-            return null;
-        }
-        // Older saved items don't have the count. What's up for sale is in Steam's reply too, but not in the items.
-        const count = this.summary.assetCount ?? this.summary.items.reduce((sum, {assets}) => sum + assets.length, 0)
-            + Object.values(this.#listed).reduce((sum, copies) => sum + copies, 0);
-        return Math.max(1, Math.ceil(count / 2000));
+        return this.summary && getItemRequests(this.summary, this.#listed);
     }
 }
