@@ -98,9 +98,8 @@ export default class FMarketBid extends Feature<CMarket> {
     async #getBid(type: BidType): Promise<Price> {
         const appid = this.context.appid;
         const marketHash = decodeURIComponent(this.context.marketHash);
-        // Moving to another item doesn't reload the page, only then the order book has to be requested
-        const bid = await MarketBids.getFromPage(appid, marketHash)
-            ?? await MarketBids.fetch(appid, marketHash);
+        // Only needs a request after moving to another item, that doesn't reload the page, or when the page has been open for a while
+        const bid = await MarketBids.getForOrder(appid, marketHash);
 
         return new Price(getBidPrice(bid, type) / 100, bid.currency);
     }

@@ -3,7 +3,7 @@ import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import GemCosts, {SackHash} from "@Content/Modules/Market/GemCosts";
-import MarketSearch, {ResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_item_prices";
@@ -140,7 +140,7 @@ export default class ItemPrices {
                     : UsualListings[type] ?? UsualOtherListings;
             }
         }
-        return Math.ceil(listings / ResultsPerPage);
+        return Math.ceil(listings / MaxResultsPerPage);
     }
 
     static estimateRequests(items: InventoryItem[], setSizes: Map<number, number>): number {
@@ -210,7 +210,7 @@ export default class ItemPrices {
                 }
                 nextRequest();
 
-                const page = await MarketSearch.loadPage(batch, start, {
+                const page = await MarketSearch.loadPage({...batch, count: MaxResultsPerPage}, start, {
                     signal,
                     getSaved: async () => {
                         const saved = await this.getSaved();
@@ -236,7 +236,7 @@ export default class ItemPrices {
                 page.results.forEach(({strHash}) => found.add(strHash));
                 start += page.results.length;
                 hasMore = start < page.total;
-                requests[index] = Math.max(1, Math.ceil(total / ResultsPerPage));
+                requests[index] = Math.max(1, Math.ceil(total / MaxResultsPerPage));
             } while (hasMore);
 
             if (!isSaved && found.size >= total) {
