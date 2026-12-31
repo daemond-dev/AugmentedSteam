@@ -1,5 +1,6 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
+import CardNames from "@Content/Modules/Market/CardNames";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import {ItemType} from "@Background/Modules/Inventory/_types";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -101,11 +102,14 @@ export default class CardValues {
     /** @param assets Everything that's for sale of these games, foil cards and packs are left out */
     static async saveFromSearch(appids: number[], assets: TMarketSearchAsset[]): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
+        const cards = assets.filter(({strHash}) => !/ \((?:Foil|Foil Trading Card)\)$| Booster Pack$/.test(strHash));
+        await CardNames.add(new Map(appids.map(appid => [
+            appid,
+            cards.map(({strHash}) => strHash).filter(hash => parseInt(hash) === appid)
+        ])));
+
         const prices: Map<number, Map<string, PricedCard>> = new Map(appids.map(appid => [appid, new Map()]));
-        for (const {strHash, strMinSellSubtotal, eCurrency, cSellOrders} of assets) {
-            if (/ \((?:Foil|Foil Trading Card)\)$| Booster Pack$/.test(strHash)) {
-                continue;
-            }
+        for (const {strHash, strMinSellSubtotal, eCurrency, cSellOrders} of cards) {
             if (CurrencyManager.currencyIdToCode(eCurrency) !== currency) {
                 throw new Error(`Prices aren't in ${currency}`);
             }

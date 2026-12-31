@@ -8,11 +8,13 @@ import BadgeViewOptions from "@Content/Features/Community/Badges/Components/Badg
 import "./FBadgeSortAndFilter.css";
 import AlertDialog from "@Core/Modals/AlertDialog";
 import Settings from "@Core/Storage/Settings.svelte";
+import {getCollected} from "@Content/Features/Community/Badges/badgeRows";
 
 export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     readonly #header: HTMLElement;
     #binderLoaded: boolean = false;
+    #isOutbidFirst: boolean = false;
 
     constructor(context: CBadges) {
         super(context);
@@ -54,7 +56,11 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 isOwnProfile,
                 native,
                 activeText,
-                ondrops: () => this.#sortBadgeRows(-1, (node: HTMLElement) => {
+                onoutbid: () => {
+                    this.#isOutbidFirst = true;
+                    this.#sortOutbid();
+                },
+                ondrops: () => this.#sortAllPages(-1, (node: HTMLElement) => {
                     const dropCount = node.querySelector(".progress_info_bold");
                     if (!dropCount) { return 0; }
 
@@ -63,29 +69,37 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
                     return Number(drops[0]);
                 }),
-                onremain: () => this.#sortBadgeRows(1, (node: HTMLElement) => {
-                    const infoNode = node.querySelector<HTMLElement>(".badge_progress_info");
-                    if (!infoNode) { return Infinity; }
-
-                    const info = infoNode.textContent!.match(/\d+/g);
-                    if (!info || info.length !== 2) { return Infinity; }
-                    const [collected, total] = info.map(Number);
-
-                    // Total comes before collected in some locales
-                    return Math.abs((total ?? 0) - (collected ?? 0));
+                onremain: () => this.#sortAllPages(1, (node: HTMLElement) => {
+                    const cards = getCollected(node);
+                    return cards ? cards.size - cards.collected : Infinity;
                 })
+            }
+        });
+
+        this.context.bidsUpdateEvent.subscribe(() => {
+            if (this.#isOutbidFirst) {
+                this.#sortOutbid();
             }
         });
     }
 
-    async #sortBadgeRows(direction: -1|1, nodeValue: (node: HTMLElement) => number): Promise<void> {
+    /** Only the badges that are on the page now, the others aren't worth a request for each page */
+    #sortOutbid(): void {
+        this.#sortBadgeRows(-1, node => Number(node.classList.contains("as-bids-outbid")));
+    }
+
+    async #sortAllPages(direction: -1|1, nodeValue: (node: HTMLElement) => number): Promise<void> {
+        this.#isOutbidFirst = false;
+        if (this.context.hasUnloadedPages) {
+            await this.#loadAllPages();
+        }
+        this.#sortBadgeRows(direction, nodeValue);
+    }
+
+    #sortBadgeRows(direction: -1|1, nodeValue: (node: HTMLElement) => number): void {
         const sheetNode = document.querySelector<HTMLElement>(".badges_sheet");
         if (!sheetNode) {
             return;
-        }
-
-        if (this.context.hasUnloadedPages) {
-            await this.#loadAllPages();
         }
 
         // Remove script tags that'll get in the way of associating rows with their scroll elements

@@ -15,6 +15,7 @@ import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
 import {getLoadError} from "@Content/Modules/Market/loadError";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
+import FBadgeBids from "@Content/Features/Community/Badges/FBadgeBids";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
 export default class CBadges extends Context {
@@ -23,6 +24,8 @@ export default class CBadges extends Context {
 
     hasUnloadedPages: boolean;
     readonly pageUpdateEvent: ASEventHandler<void>
+    readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
+    readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids
 
     constructor(params: ContextParams) {
         super(params);
@@ -31,6 +34,8 @@ export default class CBadges extends Context {
         this.hasUnloadedPages = document.querySelector(".profile_paging") !== null;
 
         this.pageUpdateEvent = new ASEventHandler();
+        this.marketsUpdateEvent = new ASEventHandler();
+        this.bidsUpdateEvent = new ASEventHandler();
     }
 
     /** The inventory page needs them, and every page shown is a request it doesn't have to make */
@@ -113,5 +118,6 @@ export async function run(): Promise<void> {
         FBadgeSortAndFilter,
         FBadgeCalculations,
         FMarketStatus,
+        FBadgeBids,
     ]);
 }

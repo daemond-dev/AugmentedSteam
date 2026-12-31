@@ -105,13 +105,21 @@ export default class BuyOrders {
         }
     }
 
-    static async getSavedOrFetch(steamId: string, maxAge: number = MaxAge): Promise<TBuyOrder[]> {
+    /** @param options.signal Stops before the next request, nothing is saved then. A part of the list would look like all of it. */
+    static async getSavedOrFetch(steamId: string, maxAge: number = MaxAge, {signal}: {signal?: AbortSignal} = {}): Promise<TBuyOrder[]> {
         return await this.getSaved(steamId, maxAge)
             // Badge pages opened in several tabs at once share it
-            ?? await navigator.locks.request("as_buy_orders_load", async () => await this.getSaved(steamId, maxAge) ?? await this.fetch(steamId));
+            ?? await navigator.locks.request("as_buy_orders_load", {signal}, async () => (
+                await this.getSaved(steamId, maxAge) ?? await this.fetch(steamId, signal)
+            ));
     }
 
-    private static async fetch(steamId: string): Promise<TBuyOrder[]> {
+    /** One for every 50 orders */
+    static getRequests(orders: number): number {
+        return Math.min(MaxPages, Math.max(1, Math.ceil(orders / PageSize)));
+    }
+
+    private static async fetch(steamId: string, signal?: AbortSignal): Promise<TBuyOrder[]> {
         const startedAt = Date.now();
         const orders: Map<string, TBuyOrder> = new Map();
         for (let page = 0; page < MaxPages; ++page) {
@@ -122,7 +130,7 @@ export default class BuyOrders {
             // Most lists fit in one page, which shouldn't wait longer than any single request. The pages after it are a row of requests.
             const {data} = await SteamQueue.run(
                 () => RequestData.getJson<{data: OrderList|null}>(url),
-                page === 0 ? undefined : {delay: BulkDelay}
+                page === 0 ? {signal} : {delay: BulkDelay, signal}
             );
             if (data?.eResult !== 1 || !Array.isArray(data.rgItems)) {
                 throw new Error("Steam didn't return the buy orders");

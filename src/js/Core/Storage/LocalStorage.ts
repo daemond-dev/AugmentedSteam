@@ -161,6 +161,7 @@ export interface LocalStorageSchema extends StorageSchema {
         currency: string,
         expiry: number // an hour after it was loaded. It stays saved for a day, see CardValues.getKept.
     }>,
+    card_names: Record<string, string[]>, // by app id, market hashes of the normal cards seen for sale, see CardNames. Kept for good.
     gem_items: Record<number, { // by game, its cheapest background or emoticon
         hash: string|null, // null when none are cheap enough
         price: number, // in hundredths
