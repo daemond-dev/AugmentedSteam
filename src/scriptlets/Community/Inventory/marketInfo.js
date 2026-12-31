@@ -136,7 +136,7 @@
         }
     }
 
-    $J(document).ajaxSuccess?.((_event, xhr, {url, data}) => {
+    window.$J?.(document).ajaxSuccess?.((_event, xhr, {url, data}) => {
         if (typeof data === "string") {
             dispatchGone(url, data, xhr.responseJSON);
         }
