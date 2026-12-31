@@ -35,6 +35,7 @@ export default class GameOrders {
 
     error: string|null = $state(null);
     loading: boolean = $state(false);
+    loadedAt: number|null = $state(null); // of the saved list, only for a closed market
     #orders: TBuyOrder[] = $state.raw([]);
     #seen: ReadonlySet<string> = $state.raw(new Set());
     #isLoaded: boolean = $state(false);
@@ -100,6 +101,13 @@ export default class GameOrders {
         }
         sessionStorage.setItem(key, JSON.stringify(getOrdered(orders)));
         return orders;
+    }
+
+    /** For a closed market, whose orders can't be filled anymore. They're shown from an old list too, with its age. Sends nothing. */
+    async showSaved(): Promise<void> {
+        this.loadedAt = await BuyOrders.getLoadedAt(this.#steamId);
+        this.#isLoaded = this.loadedAt !== null;
+        await this.refresh();
     }
 
     /** What changed in other tabs. Sends nothing. */

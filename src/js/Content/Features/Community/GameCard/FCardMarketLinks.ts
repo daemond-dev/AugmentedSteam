@@ -187,7 +187,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
     /** The prices come first. Orders of a closed market can't be filled, so only the saved ones are shown and none are loaded. */
     async #loadOrders(orders: GameOrders, status: Promise<GameMarketStatus>): Promise<void> {
         if (await status === "closed") {
-            await orders.refresh();
+            await orders.showSaved();
             return;
         }
         await orders.load();

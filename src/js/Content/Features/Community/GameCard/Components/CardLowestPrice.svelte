@@ -99,7 +99,7 @@
 {/if}
 {#if order}
     <span class="order"><span>Your buy order:</span> {order.quantity.toLocaleString("en-US")} at {new Price(order.price / 100, order.currency).toString()}</span>
-    <OrderStatus {order} bid={card?.bid ?? null} {isClosed} isOwned={!isMissing} />
+    <OrderStatus {order} bid={card?.bid ?? null} {isClosed} loadedAt={orders!.loadedAt} isOwned={!isMissing} />
 {/if}
 {#if card && orders}
     <OtherAccountOrders orders={orders.getOthers(card.marketHash)} bid={card.bid} />

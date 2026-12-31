@@ -1,5 +1,6 @@
 <script lang="ts">
     import Price from "@Content/Modules/Currency/Price";
+    import {formatAge, isOld} from "@Content/Modules/Market/age";
     import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
     import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
     import checkOrder, {isPackHash} from "@Content/Modules/Market/orderCheck";
@@ -9,11 +10,12 @@
         order: TBuyOrder,
         bid: TMarketBid|null,
         isClosed: boolean,
+        loadedAt?: number|null, // of the list of orders, when it can be old
         isOwned?: boolean,
         usual?: {amount: number, currency: string}|null // what people paid for a pack
     }
 
-    let { order, bid, isClosed, isOwned = false, usual = null }: Props = $props();
+    let { order, bid, isClosed, loadedAt = null, isOwned = false, usual = null }: Props = $props();
 
     const check = $derived(checkOrder(order, {isClosed, bid, usual}));
 
@@ -27,6 +29,9 @@
 
 {#if check.isClosed}
     <div class="order-status">This order can't be filled anymore.</div>
+    {#if loadedAt && isOld(loadedAt, Date.now())}
+        <div class="order-status">Your buy orders were loaded {formatAge(loadedAt, Date.now())}.</div>
+    {/if}
 {/if}
 {#if isOwned}
     <div class="order-status">You already have this card.</div>

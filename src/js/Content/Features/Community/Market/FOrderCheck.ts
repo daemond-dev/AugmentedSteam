@@ -6,10 +6,14 @@ import {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import OrderChecks from "@Content/Features/Community/Market/Components/OrderChecks.svelte";
 import Settings from "@Core/Storage/Settings.svelte";
 
+const TabsTimeout = 3000;
+
 /** What's worth knowing about the user's buy orders, above Steam's own list of them */
 export default class FOrderCheck extends Feature<CMarket> {
 
     #mounted: OrderChecks|null = null;
+    #isBelowTabs: boolean = false;
+    #waitUntil: number|null = null; // for the tabs, React can draw them after the header
 
     override async isEnabled(): Promise<boolean> {
         return Settings.misc_community;
@@ -25,7 +29,8 @@ export default class FOrderCheck extends Feature<CMarket> {
 
     #update(): void {
         const isListed = this.context.currentPage === MarketPage.BuyOrders;
-        if (isListed && this.#mounted?.isConnected()) {
+        const tabs = isListed ? document.querySelector(SelectorMap.market.ordersTabs) : null;
+        if (isListed && this.#mounted?.isConnected() && (this.#isBelowTabs || !tabs)) {
             return;
         }
         if (this.#mounted) {
@@ -33,14 +38,25 @@ export default class FOrderCheck extends Feature<CMarket> {
             this.#mounted = null;
         }
         if (!isListed) {
+            this.#waitUntil = null;
             return;
         }
 
-        const above = document.querySelector(SelectorMap.market.ordersTabs) ?? document.querySelector(SelectorMap.market.header);
+        if (!tabs) {
+            if (this.#waitUntil === null) {
+                this.#waitUntil = Date.now() + TabsTimeout;
+                setTimeout(() => this.#update(), TabsTimeout + 50);
+            }
+            if (Date.now() < this.#waitUntil) {
+                return;
+            }
+        }
+        const above = tabs ?? document.querySelector(SelectorMap.market.header);
         if (!above) {
             this.message("No place for it yet");
             return;
         }
+        this.#isBelowTabs = tabs !== null;
         this.#mounted = mount(OrderChecks, {
             target: above.parentElement!,
             anchor: above.nextSibling ?? undefined,

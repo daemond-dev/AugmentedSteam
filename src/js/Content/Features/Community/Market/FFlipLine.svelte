@@ -2,20 +2,23 @@
     import {formatAge} from "@Content/Modules/Market/age";
 
     interface Props {
-        buy: string, // one step over the highest bid
-        sell: string|null, // null when too few were sold to say what people pay
+        buy: string|null, // one step over the highest bid, or that bid when it can be the user's own. Null when there are no bids.
+        bid: string|null, // the highest one
+        isOwnBid: boolean,
+        usual: string|null, // what people pay
+        sell: string|null, // null when it isn't known what people pay
         listing: string|null, // the lowest one
         profit: {text: string, isPositive: boolean}|null,
-        spread: string|null, // the same against the lowest listing, only when there's no price from sales
         count: number, // sold in 30 days
         longCount: number, // sold in 90 days
+        isTooFew: boolean,
         perDay: number,
         forSale: number|null, // these two are at any price
         wanted: number|null,
         own: {copies: number, loadedAt: number}|null // what the user had for sale
     }
 
-    let { buy, sell, listing, profit, spread, count, longCount, perDay, forSale, wanted, own }: Props = $props();
+    let { buy, bid, isOwnBid, usual, sell, listing, profit, count, longCount, isTooFew, perDay, forSale, wanted, own }: Props = $props();
 
     let node = $state() as HTMLElement;
 
@@ -38,11 +41,25 @@
         <div>Steam doesn't let you sell it again for 7 days.</div>
     {:else}
         <div>
-            Only {longCount} sold in 90 days, too few to say what people pay.
-            {#if spread}
-                The lowest listing is {listing}. After fees that's {spread} compared to a bid of {buy}.
+            {#if usual}
+                People usually pay {usual}.
+            {:else if isTooFew}
+                Only {longCount} sold in 90 days, too few to say what people pay.
+            {:else}
+                Couldn't read the sale prices. Reload this page to try again.
+            {/if}
+            {#if !usual && listing}
+                The lowest listing is {listing}.
+            {/if}
+            {#if !bid}
+                Nobody has a buy order for this item.
+            {:else if !usual}
+                The highest bid is {bid}.
             {/if}
         </div>
+    {/if}
+    {#if isOwnBid}
+        <div>The highest bid may be from one of your accounts.</div>
     {/if}
     {#if count > 0}
         <div>{count.toLocaleString("en-US")} sold in 30 days</div>

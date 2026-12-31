@@ -33,7 +33,8 @@
         }
         return Array.from(sums, ([currency, amount]) => new Price(amount / 100, currency).toString()).join(" and ");
     });
-    const highest = $derived(orders.filter(({check}) => check.isHighest).length);
+    const highest = $derived(orders.filter(({check, bid}) => check.isHighest && !isOld(bid?.loadedAt, now)).length);
+    const wasHighest = $derived(orders.filter(({check, bid}) => check.isHighest && isOld(bid?.loadedAt, now)).length);
     const unknown = $derived(orders.filter(({check}) => check.isHighest === null && !check.isClosed).length);
 
     export function isConnected(): boolean {
@@ -137,7 +138,7 @@
                                 <div class="bad">You already have {owned === 1 ? "this card" : `${owned.toLocaleString("en-US")} of this card`}.</div>
                             {/if}
                             {#if check.outbid !== null}
-                                <div>Outbid by {format(check.outbid, order)}. The highest bid is {format(item.bid!.amount, order)}.{getBidAge(item)}</div>
+                                <div>Outbid by {format(check.outbid, order)}. The highest bid is {format(item.bid!.amount, order)}.{item.isOtherAccount ? " It may be from your other account." : ""}{getBidAge(item)}</div>
                             {/if}
                             {#if check.gems}
                                 <div class="good">Turns into {check.gems.count.toLocaleString("en-US")} gems. They cost {format(check.gems.saved, order)} more in a Sack of Gems.</div>
@@ -153,6 +154,9 @@
             {#if highest > 0}
                 {highest.toLocaleString("en-US")} {highest === 1 ? "order is" : "orders are"} at the highest bid.
             {/if}
+            {#if wasHighest > 0}
+                {wasHighest.toLocaleString("en-US")} {wasHighest === 1 ? "order was" : "orders were"} at the highest bid when {wasHighest === 1 ? "that bid was" : "those bids were"} loaded, over an hour ago.
+            {/if}
             {#if unknown > 0}
                 The highest bid isn't known for {unknown.toLocaleString("en-US")} {unknown === 1 ? "order" : "orders"}. It's saved when you open the item's market page.
             {/if}
@@ -165,7 +169,7 @@
     {/if}
     {#if isReady && (!checked || (loadedAt !== null && isOld(loadedAt, now)))}
         <p>
-            {checked ? `This list is from ${formatAge(loadedAt!, now)}.` : "This page doesn't have all of your buy orders."}
+            {checked ? `This list is from ${formatAge(loadedAt!, now)}.` : "Your buy orders aren't loaded."}
             <button type="button" onclick={load} disabled={isLoading} title="Sends Steam one request for every 50 buy orders.">
                 {isLoading ? "Loading…" : "Load buy orders"}
             </button>

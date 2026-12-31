@@ -19,11 +19,6 @@ export const TypesPerPage = 30;
 /** What's looked for: backgrounds and emoticons, or foil cards */
 export type GemItemKind = "items"|"foils";
 
-/** Market hashes are always in English */
-export function isFoilHash(marketHash: string): boolean {
-    return / \((?:Foil|Foil Trading Card)\)$/.test(marketHash);
-}
-
 /** The cheapest background or emoticon of a game, or its cheapest foil card */
 export interface GemItem {
     hash: string|null, // null when none are cheap enough

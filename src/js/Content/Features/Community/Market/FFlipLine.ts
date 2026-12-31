@@ -5,11 +5,13 @@ import Price from "@Content/Modules/Currency/Price";
 import FBuyColumnLine, {type Line} from "@Content/Features/Community/Market/FBuyColumnLine";
 import {EItemClass, MarketPage} from "@Content/Features/Community/Market/CMarket";
 import {getBidPrice} from "@Content/Modules/Market/bidPrice";
-import MarketBids from "@Content/Modules/Market/MarketBids";
+import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import BuyOrders from "@Content/Modules/Market/BuyOrders";
+import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import {formatPackPrice} from "@Content/Modules/Market/packPrice";
 import {formatProfit, getReceived, hasKnownFees} from "@Content/Modules/Market/profit";
-import SoldCounts from "@Content/Modules/Market/SoldCounts";
+import SoldCounts, {MinSales} from "@Content/Modules/Market/SoldCounts";
 
 type Props = ComponentProps<typeof self_>;
 
@@ -43,27 +45,40 @@ export default class FFlipLine extends FBuyColumnLine<Props> {
             ? formatPackPrice(amount / 100, bid.currency)
             : new Price(amount / 100, bid.currency).toString();
 
-        const buy = getBidPrice(bid, "above");
+        const {steamId, isSignedIn} = this.context.user;
+        const isOwnBid = isSignedIn && bid.amount > 0 && await this.#isOwnBid(steamId, marketHash, bid);
+        // Without any bids there's nothing to say about what a seller takes. Over an own bid, a step only costs more.
+        const buy = bid.amount > 0 ? getBidPrice(bid, isOwnBid ? "lowest" : "above") : null;
         // A listing alone doesn't say what anyone pays. Without one, the next seller sets the price.
         const sell = sales.expected === null ? null : bid.lowestListing > 0 ? Math.min(bid.lowestListing, sales.expected) : sales.expected;
-        const profit = sell === null ? null : getReceived(sell) - buy;
-        const spread = sell === null && bid.lowestListing > 0 ? getReceived(bid.lowestListing) - buy : null;
+        const profit = sell === null || buy === null ? null : getReceived(sell) - buy;
 
-        const {steamId, isSignedIn} = this.context.user;
         const own = isSignedIn ? (await OwnAccounts.getListings(steamId)).get(marketHash)?.find(listing => listing.steamId === steamId) : undefined;
 
         return {
-            buy: format(buy),
+            buy: buy === null ? null : format(buy),
+            bid: bid.amount > 0 ? format(bid.amount) : null,
+            isOwnBid,
+            usual: sales.expected === null ? null : format(sales.expected),
             sell: sell === null ? null : format(sell),
             listing: bid.lowestListing > 0 ? format(bid.lowestListing) : null,
             profit: profit === null ? null : {text: formatProfit(profit, bid.currency), isPositive: profit > 0},
-            spread: spread === null ? null : formatProfit(spread, bid.currency),
             count: sales.count,
             longCount: sales.longCount,
+            isTooFew: sales.longCount < MinSales,
             perDay: sales.count / SalesDays,
             forSale: bid.forSale ?? null,
             wanted: bid.wanted ?? null,
             own: own && own.copies > 0 ? {copies: own.copies, loadedAt: own.loadedAt} : null
         };
+    }
+
+    /** Whether the highest bid can be an order of the user, on this account or another one. This page has the current ones of this account. */
+    async #isOwnBid(steamId: string, marketHash: string, {amount, currency}: TMarketBid): Promise<boolean> {
+        const page = await MarketPageData.getItemBuyOrders();
+        const current = page?.appid === 753 && page.marketHash === marketHash ? page.orders.map(order => BuyOrders.parse(order)) : null;
+        const saved = (await OwnAccounts.getOrders(steamId)).get(marketHash) ?? [];
+        return [...current ?? [], ...saved.filter(order => !current || order.steamId !== steamId)]
+            .some(order => order.price === amount && order.currency === currency);
     }
 }

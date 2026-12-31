@@ -11,6 +11,11 @@ export interface TGemType {
     border: number // 1 for foil cards
 }
 
+/** Market hashes are always in English */
+export function isFoilHash(marketHash: string): boolean {
+    return / \((?:Foil|Foil Trading Card)\)$/.test(marketHash);
+}
+
 /** Gems an item turns into, for items the user doesn't have. All cards of a game with the same border give the same. */
 export default class GemTypeValues {
 
@@ -25,6 +30,16 @@ export default class GemTypeValues {
      */
     static async getFoils(): Promise<Map<number, number>> {
         const result: Map<number, number> = new Map();
+        // By item: the user's own ones from before values were kept by game, and those from the list of items to buy for gems.
+        // A 0 can be about that one item only.
+        for (const values of [await LocalStorage.get("item_gems"), await LocalStorage.get("gem_values")]) {
+            for (const [hash, value] of Object.entries(values ?? {})) {
+                const appid = parseInt(hash);
+                if (appid && value > 0 && isFoilHash(hash)) {
+                    result.set(appid, value);
+                }
+            }
+        }
         for (const [key, {value}] of Object.entries(await LocalStorage.get("gem_type_values") ?? {})) {
             const appid = Number(key.match(/^(\d+)\/\d+\/1$/)?.[1]);
             if (appid && value !== null) {

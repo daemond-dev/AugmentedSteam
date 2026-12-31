@@ -55,7 +55,7 @@ export function resolveGemValues(
         const other = fromCard ?? (listGems[hash] || undefined);
         if (other !== undefined && item.gemAppid) {
             values[hash] = other;
-            inferred.set(hash, fromCard !== undefined ? "card" : "list");
+            inferred.set(hash, fromCard !== undefined && fromCard !== listGems[hash] ? "card" : "list");
         }
     }
     return {values, inferred};
@@ -91,7 +91,7 @@ export default class GemValues {
             LocalStorage.get("gem_values"),
             LocalStorage.get("item_gems"),
             LocalStorage.get("card_gems"),
-            GemTypeValues.getFoils() // also from foil cards the user looked at on the market
+            GemTypeValues.getFoils() // also from foil cards the user looked at on the market or in the list
         ]);
         const foilGems = Object.fromEntries(Array.from(foils).filter(([, value]) => value > 0).map(([appid, value]) => [`${appid}/1`, value]));
         return {saved: saved ?? {}, listGems: listGems ?? {}, cardGems: {...foilGems, ...cardGems}};

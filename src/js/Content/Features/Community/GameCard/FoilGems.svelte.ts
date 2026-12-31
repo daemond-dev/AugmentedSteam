@@ -1,8 +1,8 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
-import GemCosts, {SackHash} from "@Content/Modules/Market/GemCosts";
-import GemItems, {isFoilHash} from "@Content/Modules/Market/GemItems";
-import GemTypeValues from "@Content/Modules/Market/GemTypeValues";
+import {SackHash} from "@Content/Modules/Market/GemCosts";
+import GemItems from "@Content/Modules/Market/GemItems";
+import GemTypeValues, {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import {getLoadError} from "@Content/Modules/Market/loadError";
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
@@ -49,12 +49,14 @@ export default class FoilGems {
     }
 
     async #refresh([listing]: FoilListing[]): Promise<void> {
-        const [foils, sack, types] = await Promise.all([
+        const [foils, sack, types, items] = await Promise.all([
             GemTypeValues.getFoils(),
             MarketBids.getSaved(753, SackHash),
-            GemItems.getTypes()
+            GemItems.getTypes(),
+            GemItems.getGems()
         ]);
-        this.gems = foils.get(this.#appid) ?? null;
+        // 0 is saved for a card that can't be turned into gems, asking again gives nothing
+        this.gems = foils.get(this.#appid) ?? (items[listing?.marketHash ?? ""] === 0 ? 0 : null);
         this.sack = sack?.currency === CurrencyManager.storeCurrency ? sack : null;
         // The item type is on the order page. Guessing it gives wrong values.
         this.requests = (this.gems === null ? types[listing?.marketHash ?? ""] ? 1 : 2 : 0) + (this.sack ? 0 : 1);
@@ -76,10 +78,15 @@ export default class FoilGems {
                     throw new Error("Failed to load the gem value");
                 }
             }
-            if (this.gems !== null || (await GemTypeValues.getFoils()).has(this.#appid)) {
-                await GemCosts.getSack();
-            } else {
+            await this.#refresh(this.listings);
+            if (this.gems === null) {
                 this.error = "Steam gave no gem value for the foil cards of this game. You can try again in about half an hour.";
+            } else if (this.gems > 0) {
+                const currency = CurrencyManager.storeCurrency; // the saved price can be in the one from before
+                const sack = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {currency});
+                if (sack.currency !== currency) {
+                    this.error = "Steam gave the price of a Sack of Gems in another currency. Reload this page, then try again.";
+                }
             }
         } catch (e) {
             console.error(e);

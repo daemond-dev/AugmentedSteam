@@ -1,11 +1,12 @@
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import {SackHash} from "@Content/Modules/Market/GemCosts";
-import GemItems, {isFoilHash} from "@Content/Modules/Market/GemItems";
-import GemTypeValues from "@Content/Modules/Market/GemTypeValues";
+import GemItems from "@Content/Modules/Market/GemItems";
+import GemTypeValues, {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import MarketBids, {type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
 import {getGemsCost, getReceived, hasKnownFees} from "@Content/Modules/Market/profit";
+import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import SoldCounts from "@Content/Modules/Market/SoldCounts";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import {ItemType} from "@Background/Modules/Inventory/_types";
@@ -63,6 +64,7 @@ export interface CheckedOrder {
     order: TBuyOrder,
     check: OrderCheck,
     bid: KeptBid|null,
+    isOtherAccount: boolean, // the highest bid can be the one of another account of the user
     owned: number // copies of a card the user has
 }
 
@@ -79,11 +81,12 @@ function getRank({check, owned}: CheckedOrder): number {
 /** Checks all orders against what's saved. Sends nothing, so not everything is known about each one. */
 export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise<CheckedOrders> {
     const appids = [...new Set(orders.map(({appid}) => appid))];
-    const [games, sales, itemGems, foilGems, inventory] = await Promise.all([
+    const [games, sales, itemGems, foilGems, own, inventory] = await Promise.all([
         GameMarkets.getSaved(),
         SoldCounts.getAllRecent(CommunityAppid),
         GemItems.getGems(),
         GemTypeValues.getFoils(),
+        OwnAccounts.getOrders(steamId),
         LocalStorage.get("inventory")
     ]);
     const bids = new Map(await Promise.all(appids.map(async appid => [appid, await MarketBids.getAllKept(appid)] as const)));
@@ -104,6 +107,9 @@ export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise
         return {
             order,
             bid,
+            isOtherAccount: isSteam && bid !== null && (own.get(marketHash) ?? []).some(other =>
+                other.steamId !== steamId && other.currency === bid.currency && other.price === bid.amount
+            ),
             owned: isSteam ? cards.get(marketHash) ?? 0 : 0,
             check: checkOrder(order, {
                 isClosed: statuses.get(appid)?.[marketHash] === false || (isSteam && games.get(game) === false),
