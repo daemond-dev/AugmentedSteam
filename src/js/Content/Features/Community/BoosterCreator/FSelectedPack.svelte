@@ -178,7 +178,8 @@
     }
 
     onMount(() => {
-        // Steam's form keeps the game it shows in the address, however it was picked
+        // Steam's form keeps the game it shows in the address, however it was picked. Going back to the empty entry
+        // clears the address without an event, so that one comes from the list itself.
         const update = () => {
             const appid = parseInt(location.hash.slice(1));
             if (appid !== pack?.appid) {
@@ -189,12 +190,20 @@
         const onRefresh = () => {
             refresh().catch(e => console.error(e));
         };
+        const list = document.querySelector<HTMLSelectElement>("#booster_game_selector");
+        const onPick = () => {
+            if (!list?.value) {
+                load(null, 0);
+            }
+        };
+        list?.addEventListener("change", onPick);
         window.addEventListener("hashchange", update);
         window.addEventListener(PacksChanged, onRefresh);
         document.addEventListener("visibilitychange", onRefresh);
         const timer = setInterval(onRefresh, 60 * 1000);
         return () => {
             clearInterval(timer);
+            list?.removeEventListener("change", onPick);
             window.removeEventListener("hashchange", update);
             window.removeEventListener(PacksChanged, onRefresh);
             document.removeEventListener("visibilitychange", onRefresh);

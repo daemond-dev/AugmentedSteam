@@ -1,7 +1,7 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import RequestData from "@Content/Modules/Data/RequestData";
-import GemTypeValues, {type TGemType} from "@Content/Modules/Market/GemTypeValues";
+import GemTypeValues, {RetryDelay, type TGemType} from "@Content/Modules/Market/GemTypeValues";
 import MarketSearch, {MaxResultsPerPage} from "@Content/Modules/Market/MarketSearch";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import {ItemType} from "@Background/Modules/Inventory/_types";
@@ -9,6 +9,7 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_gem_items";
 const LoadLockName = "as_load_gem_items";
+const LoadGemsLockName = "as_load_item_gems";
 const MaxAge = 60 * 60 * 1000;
 const CommunityAppid = 753;
 export const GamesPerSearch = 60;
@@ -24,6 +25,11 @@ export interface GemItem {
 interface Options {
     delay?: number,
     signal?: AbortSignal
+}
+
+interface GemsProgress {
+    onrequest: () => void, // before each request
+    onsaved: () => Promise<void> // also at the start, another tab could have saved some
 }
 
 /**
@@ -49,6 +55,14 @@ export default class GemItems {
         return await LocalStorage.get("item_gems") ?? {};
     }
 
+    /** Market hashes of items Steam gave no gem value for a short while ago */
+    static async getUnknown(): Promise<Set<string>> {
+        const now = Date.now();
+        return new Set(Object.entries(await LocalStorage.get("unknown_item_gems") ?? {})
+            .filter(([, expiry]) => expiry > now)
+            .map(([hash]) => hash));
+    }
+
     private static async save(items: Map<number, GemItem>): Promise<void> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
@@ -63,9 +77,33 @@ export default class GemItems {
         });
     }
 
-    private static async saveGems(hash: string, gems: number): Promise<void> {
+    /** Known until the gems of the item are, so the order page isn't loaded again after a stop */
+    static async getTypes(): Promise<Record<string, TGemType>> {
+        return await LocalStorage.get("item_gem_types") ?? {};
+    }
+
+    private static async saveTypes(types: Record<string, TGemType>): Promise<void> {
         await navigator.locks.request(LockName, async () => {
-            await LocalStorage.set("item_gems", {...await LocalStorage.get("item_gems"), [hash]: gems});
+            await LocalStorage.set("item_gem_types", {...await LocalStorage.get("item_gem_types"), ...types});
+        });
+    }
+
+    private static async saveGems(gems: Record<string, number>): Promise<void> {
+        await navigator.locks.request(LockName, async () => {
+            await LocalStorage.set("item_gems", {...await LocalStorage.get("item_gems"), ...gems});
+            const types = Object.entries(await LocalStorage.get("item_gem_types") ?? {}).filter(([hash]) => !(hash in gems));
+            await LocalStorage.set("item_gem_types", Object.fromEntries(types));
+        });
+    }
+
+    private static async saveUnknown(hashes: string[]): Promise<void> {
+        const now = Date.now();
+        await navigator.locks.request(LockName, async () => {
+            const saved = Object.entries(await LocalStorage.get("unknown_item_gems") ?? {}).filter(([, expiry]) => expiry > now);
+            await LocalStorage.set("unknown_item_gems", {
+                ...Object.fromEntries(saved),
+                ...Object.fromEntries(hashes.map(hash => [hash, now + RetryDelay]))
+            });
         });
     }
 
@@ -124,7 +162,7 @@ export default class GemItems {
      * The order page for several items has the details of all of them, that's one request for up to 30.
      * Guessing the item type gives wrong values, so it only comes from the item's own link.
      */
-    static loadTypes(hashes: string[], options: Options): Promise<Map<string, TGemType|null>> {
+    private static loadTypes(hashes: string[], options: Options): Promise<Map<string, TGemType|null>> {
         return SteamQueue.run(async () => {
             const url = new URL("https://steamcommunity.com/market/multibuy");
             url.searchParams.set("appid", String(CommunityAppid));
@@ -156,13 +194,36 @@ export default class GemItems {
         }, options);
     }
 
-    /** @returns false when Steam didn't say */
-    static async loadGems(hash: string, type: TGemType|null, options: Options): Promise<boolean> {
-        const gems = type ? await GemTypeValues.get(type, options) : 0;
-        if (gems === null) {
-            return false;
-        }
-        await this.saveGems(hash, gems);
-        return true;
+    /**
+     * Every item has a type of its own, so that's one request for each on top of the one for their types.
+     * @param hashes Up to TypesPerPage of them
+     */
+    static async loadGems(hashes: string[], options: Options, {onrequest, onsaved}: GemsProgress): Promise<void> {
+        // Held until they're all saved, so another tab doesn't load the same ones
+        await navigator.locks.request(LoadGemsLockName, {signal: options.signal}, async () => {
+            await onsaved();
+            const [gems, types, unknown] = await Promise.all([this.getGems(), this.getTypes(), this.getUnknown()]);
+            const missing = hashes.filter(hash => gems[hash] === undefined && !unknown.has(hash));
+            const untyped = missing.filter(hash => !types[hash]);
+            if (untyped.length > 0) {
+                onrequest();
+                const loaded = await this.loadTypes(untyped, options);
+                const typed = [...loaded].filter((entry): entry is [string, TGemType] => entry[1] !== null);
+                Object.assign(types, Object.fromEntries(typed));
+                await this.saveTypes(Object.fromEntries(typed));
+                // These can't be turned into gems, and the page left the others out
+                await this.saveGems(Object.fromEntries(untyped.filter(hash => loaded.get(hash) === null).map(hash => [hash, 0])));
+                await this.saveUnknown(untyped.filter(hash => !loaded.has(hash)));
+                await onsaved();
+            }
+
+            for (const hash of missing.filter(hash => types[hash])) {
+                options.signal?.throwIfAborted();
+                onrequest();
+                const value = await GemTypeValues.get(types[hash]!, options);
+                await (value === null ? this.saveUnknown([hash]) : this.saveGems({[hash]: value}));
+                await onsaved();
+            }
+        });
     }
 }

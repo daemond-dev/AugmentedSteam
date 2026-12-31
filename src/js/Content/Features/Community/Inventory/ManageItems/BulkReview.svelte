@@ -13,8 +13,11 @@
     import {
         countSelected, getSelectedItems, type BulkAction, type Job, type SelectedItem, type Selection
     } from "@Content/Features/Community/Inventory/ManageItems/bulk";
+    import {HTTPError} from "@Core/Errors/Errors";
     import Settings from "@Core/Storage/Settings.svelte";
     import {onDestroy, onMount} from "svelte";
+
+    const MaxGone = 3;
 
     interface Quote {
         received: number, // in hundredths, or gems
@@ -45,6 +48,9 @@
 
     // Same setting as the Quick Sell button
     const difference = Math.round(Number(Settings.quickinv_diff) * 100) || 0;
+    const differencePrice = $derived(new Price(Math.abs(difference) / 100).toString());
+    // The usual difference of 0.01 doesn't show in currencies without decimals, Steam rounds to the next price down
+    const isDifferenceVisible = $derived(differencePrice !== new Price(0).toString());
 
     let priceBy: "listing"|"bid" = $state("listing");
     let bids: Record<string, TMarketBid> = $state.raw({});
@@ -245,11 +251,26 @@
                 return;
             }
 
+            const outdated = "Your list has items Steam couldn't find. Press Refresh to update it, then try again.";
+            let gone = 0;
+            let goneInARow = 0;
             for (const [i, item] of missing.entries()) {
                 signal.throwIfAborted();
                 progress = `Loading ${action === "gems" ? "gem values" : "bids"}, request ${i + 1} of ${missing.length}`;
                 if (action === "gems") {
-                    gemValues = {...gemValues, [item.hash]: await ItemActions.loadGemValue(user, item, signal)};
+                    try {
+                        gemValues = {...gemValues, [item.hash]: await ItemActions.loadGemValue(user, item, signal)};
+                        goneInARow = 0;
+                    } catch (e) {
+                        if (!(e instanceof HTTPError) || e.code !== 400) {
+                            throw e;
+                        }
+                        // What Steam answers for a copy the user no longer has. After several there's no use in asking for the rest.
+                        gone++;
+                        if (++goneInARow >= MaxGone) {
+                            break;
+                        }
+                    }
                 } else {
                     const bid = await MarketBids.getSavedOrFetch(753, item.hash, async () => signal.throwIfAborted());
                     if (bid.currency !== CurrencyManager.storeCurrency) {
@@ -257,6 +278,9 @@
                     }
                     bids = {...bids, [item.hash]: bid};
                 }
+            }
+            if (gone > 0) {
+                throw new OutdatedError(outdated);
             }
         });
     }
@@ -363,7 +387,8 @@
 
 
 <div class="bar">
-    <button type="button" class="btn_grey_grey btn_medium" class:btn_disabled={task !== null} disabled={task !== null} onclick={onback}>
+    <!-- The phone app presses this for its Back button -->
+    <button type="button" class="btn_grey_grey btn_medium" class:btn_disabled={task !== null} disabled={task !== null} onclick={onback} data-back>
         <span>Back to items</span>
     </button>
     <h2 tabindex="-1" bind:this={heading}>{action === "gems" ? "Turn into gems" : "Put up for sale"}</h2>
@@ -376,8 +401,10 @@
             <input type="radio" value="listing" bind:group={priceBy}>
             {#if difference === 0}
                 Lowest price on the market
+            {:else if !isDifferenceVisible}
+                {difference < 0 ? "Just below" : "About"} the lowest price on the market
             {:else}
-                {new Price(Math.abs(difference) / 100).toString()} {difference < 0 ? "below" : "above"} the lowest price on the market
+                {differencePrice} {difference < 0 ? "below" : "above"} the lowest price on the market
             {/if}
         </label>
         <label>

@@ -167,9 +167,12 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
                 return;
             }
 
+            if (item.assets.some(asset => asset.id === id && asset.amount > 1)) {
+                this.removedAssets.delete(id); // the rest of the stack is still there
+            }
             await LocalStorage.set("inventory", {...saved, items: withoutAsset(saved.items, id)});
             // Market pages show how many the user has
-            await IndexedDB.put("inv", item.assets.reduce((sum, asset) => asset.id === id ? sum : sum + asset.amount, 0), item.hash);
+            await IndexedDB.put("inv", item.assets.reduce((sum, asset) => sum + asset.amount, -1), item.hash);
         });
     }
 

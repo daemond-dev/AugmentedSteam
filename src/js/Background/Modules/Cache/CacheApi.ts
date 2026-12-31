@@ -6,19 +6,26 @@ import {Unrecognized} from "@Background/background";
 
 export default class CacheApi implements MessageHandlerInterface{
 
-    private async clearCache(): Promise<void> {
+    /** @param isManual Also what's the same for every account, which is otherwise kept when another one signs in or nobody is */
+    private async clearCache(isManual: boolean): Promise<void> {
+        if (isManual) {
+            await LocalStorage.remove(
+                "gem_values",
+                "gem_type_values",
+                "item_gems",
+                "item_gem_types",
+                "unknown_item_gems"
+            );
+        }
         await LocalStorage.remove(
             "currency",
             "inventory",
             "market_bids",
             "buy_orders",
             "item_prices",
-            "gem_values",
-            "gem_type_values",
             "set_prices",
             "card_values",
             "gem_items",
-            "item_gems",
             "sold_counts",
             "missing_items",
             // @ts-expect-error
@@ -49,7 +56,7 @@ export default class CacheApi implements MessageHandlerInterface{
 
         switch (message.action) {
             case EAction.CacheClear: {
-                return this.clearCache();
+                return this.clearCache(message.params?.isManual === true);
             }
         }
 

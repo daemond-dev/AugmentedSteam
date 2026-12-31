@@ -32,6 +32,7 @@ export class ItemNotFoundError extends Error {
 }
 
 const MaxAge = 60 * 60 * 1000;
+const OrderMaxAge = 5 * 60 * 1000;
 
 /** Highest buy orders and lowest listings of market items, saved for an hour to keep the number of requests down */
 export default class MarketBids {
@@ -80,9 +81,11 @@ export default class MarketBids {
      * A market page comes with the order book of the item it was opened on.
      * Moving between items doesn't reload the page, so it can be older than what's saved, or too old to use.
      */
-    static async getFromPage(appid: number, marketHash: string): Promise<TMarketBid|null> {
+    static async getFromPage(appid: number, marketHash: string, maxAge: number = MaxAge): Promise<TMarketBid|null> {
         const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
-        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency || performance.now() > MaxAge) {
+        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency
+            // A phone's clock for performance.now() stops while it sleeps
+            || performance.now() > maxAge || page.loadedAt + maxAge <= Date.now()) {
             return null;
         }
 
@@ -116,7 +119,18 @@ export default class MarketBids {
         await LocalStorage.set("missing_items", missing);
     }
 
-    /** Always current, use this for placing orders */
+    /** At most a few minutes old, for filling in an order */
+    static async getForOrder(appid: number, marketHash: string): Promise<TMarketBid> {
+        const page = await this.getFromPage(appid, marketHash, OrderMaxAge);
+        if (page) {
+            return page;
+        }
+        const expiry = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)]?.expiry ?? 0;
+        const isRecent = expiry - MaxAge > Date.now() - OrderMaxAge;
+        return (isRecent ? await this.getSaved(appid, marketHash) : null) ?? await this.fetch(appid, marketHash);
+    }
+
+    /** Always current */
     static fetch(appid: number, marketHash: string, options?: {delay?: number, signal?: AbortSignal}): Promise<TMarketBid> {
         return SteamQueue.run(() => this.request(appid, marketHash), options);
     }

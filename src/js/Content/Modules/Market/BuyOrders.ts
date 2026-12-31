@@ -50,9 +50,9 @@ export default class BuyOrders {
         };
     }
 
-    static async getSaved(steamId: string): Promise<TBuyOrder[]|null> {
+    static async getSaved(steamId: string, maxAge: number = MaxAge): Promise<TBuyOrder[]|null> {
         const saved = await LocalStorage.get("buy_orders");
-        return saved && saved.steamId === steamId && saved.expiry > Date.now() ? saved.orders : null;
+        return saved && saved.steamId === steamId && saved.expiry - MaxAge + maxAge > Date.now() ? saved.orders : null;
     }
 
     /** Whatever its age, to see what was changed in it */
@@ -92,10 +92,10 @@ export default class BuyOrders {
         }
     }
 
-    static async getSavedOrFetch(steamId: string): Promise<TBuyOrder[]> {
-        return await this.getSaved(steamId)
+    static async getSavedOrFetch(steamId: string, maxAge: number = MaxAge): Promise<TBuyOrder[]> {
+        return await this.getSaved(steamId, maxAge)
             // Badge pages opened in several tabs at once share it
-            ?? await navigator.locks.request("as_buy_orders_load", async () => await this.getSaved(steamId) ?? await this.fetch(steamId));
+            ?? await navigator.locks.request("as_buy_orders_load", async () => await this.getSaved(steamId, maxAge) ?? await this.fetch(steamId));
     }
 
     private static async fetch(steamId: string): Promise<TBuyOrder[]> {

@@ -21,6 +21,7 @@
     const Cooldown = 15 * Minute;
     const MaxSaved = 12;
     const LimitedKey = "as_trade_limited_until";
+    const GoneKey = "as_trade_gone";
 
     const Inv = Symbol("inventory");
     const Draggable_ = Symbol("draggable");
@@ -124,6 +125,17 @@
         return until > Date.now() ? until : null;
     };
 
+    /** Offered items that weren't in the inventory when all of it was just loaded, so it isn't loaded again for those */
+    const getGone = () => {
+        let gone = {};
+        try {
+            gone = JSON.parse(localStorage.getItem(GoneKey)) ?? {};
+        } catch {
+            // starts over
+        }
+        return Object.fromEntries(Object.entries(gone).filter(([, {at}]) => Math.abs(Date.now() - at) < SmallMaxAge));
+    };
+
     class TradeItem {} // gets `element` and `homeElement` in patchInventory
 
     class LoadError extends Error {
@@ -210,11 +222,16 @@
                 : Math.max(1, Math.ceil((this.count - this.next) / this.partSize));
         }
 
-        // Items that are in the offer already have to be there before Steam draws it
-        hasOfferedItems() {
+        getMissing() {
             return getOffered(this.isTheirs)
                 .filter(asset => String(asset.appid) === this.appid && String(asset.contextid) === this.contextid)
-                .every(asset => this.items.rgInventory[asset.assetid]);
+                .map(asset => String(asset.assetid))
+                .filter(id => !this.items.rgInventory[id]);
+        }
+
+        // Items that are in the offer already have to be there before Steam draws it
+        hasOfferedItems() {
+            return this.getMissing().length === 0;
         }
 
         canShow() {
@@ -278,6 +295,12 @@
             }
 
             const part = this.addPart(json);
+            const missing = this.next === null && !this.isSaved ? this.getMissing() : [];
+            if (missing.length > 0) {
+                const gone = getGone();
+                const ids = [...new Set([...gone[this.key]?.ids ?? [], ...missing])]; // of other offers too
+                localStorage.setItem(GoneKey, JSON.stringify({...gone, [this.key]: {ids, at: Date.now()}}));
+            }
             if (this.count !== null) {
                 const {key, count, savedAt, next, partCount, saveId: id} = this;
                 this.saving = this.saving.then(() => store.addPart({key, count, savedAt, next, partCount, id}, text)).catch(() => {});
@@ -313,9 +336,10 @@
             for (const part of parts) {
                 this.addPart(part);
             }
-            // An offered item that's missing could be new. Not when the same list was loaded recently, then it's gone.
-            const isRecent = isSame && Date.now() - meta.savedAt <= SmallMaxAge;
-            if (this.next !== meta.next || (!anyAge && !isRecent && meta.next === null && !this.hasOfferedItems())) {
+            // An offered item that's missing can be new, also when the count is the same
+            const gone = getGone()[this.key]?.ids ?? [];
+            const canBeNew = meta.next === null && this.getMissing().some(id => !gone.includes(id));
+            if (this.next !== meta.next || (!anyAge && canBeNew)) {
                 this.reset();
                 return false;
             }

@@ -1,21 +1,38 @@
+import WalletFees from "@Content/Modules/Market/WalletFees";
+
 // What Steam uses unless a game sets its own fee, which market pages don't mention
 export const SteamFee = 0.05;
 export const PublisherFee = 0.10;
 
-function getFee(amount: number, percent: number): number {
-    return Math.max(1, Math.floor(amount * percent));
+function toValidPrice(price: number): number {
+    const {minimum, step} = WalletFees;
+    return price <= minimum ? minimum : Math.max(step, Math.floor(price / step + 0.5) * step);
+}
+
+function getPaid(received: number): number {
+    return toValidPrice(received)
+        + toValidPrice(Math.floor(received * PublisherFee))
+        + toValidPrice(Math.floor(received * SteamFee));
 }
 
 /**
- * What the seller gets when a buyer pays this much, both in hundredths.
- * Same results as Steam's sell dialog for currencies with decimals, others have different minimum fees.
+ * What the seller gets when a buyer pays this much, both in hundredths. The same steps as in Steam's sell dialog,
+ * GetItemPriceFromTotal. The results are right when the lowest fee of the currency is known.
  */
 export default function getReceivedAmount(paid: number): number {
-    const getPaid = (received: number) => received + getFee(received, SteamFee) + getFee(received, PublisherFee);
+    const {minimum, step} = WalletFees;
 
-    let received = Math.max(1, Math.ceil(paid / (1 + SteamFee + PublisherFee)) + 1);
-    while (received > 1 && getPaid(received) > paid) {
-        received--;
+    let received = toValidPrice(Math.min(Math.floor(paid / (1 + PublisherFee + SteamFee)), paid - 2 * minimum));
+    for (let i = 0; i < 3; i++) {
+        const total = getPaid(received);
+        if (total === paid) {
+            return received;
+        }
+        if (total > paid) {
+            received -= step;
+            break;
+        }
+        received += step;
     }
-    return received;
+    return toValidPrice(received);
 }

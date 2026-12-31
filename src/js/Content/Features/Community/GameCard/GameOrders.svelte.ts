@@ -3,6 +3,20 @@ import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 
 const CommunityAppid = 753;
 const PackSuffix = " Booster Pack";
+const OwnedMaxAge = 5 * 60 * 1000;
+
+function findCard(orders: TBuyOrder[], appid: number, name: string, isFoil: boolean): TBuyOrder|null {
+    return orders.find(({marketHash}) => {
+        const suffix = marketHash.match(/ \((?:Trading Card|Foil|Foil Trading Card)\)$/)?.[0] ?? "";
+        return suffix.includes("Foil") === isFoil
+            && [marketHash, marketHash.slice(0, marketHash.length - suffix.length)].includes(`${appid}-${name}`);
+    }) ?? null;
+}
+
+export interface OwnedCard {
+    name: string,
+    marketHash: string|null // when it's for sale
+}
 
 /** The user's active buy orders for one game's cards and booster packs */
 export default class GameOrders {
@@ -10,20 +24,27 @@ export default class GameOrders {
     error: string|null = $state(null);
     loading: boolean = $state(false);
     #orders: TBuyOrder[] = $state.raw([]);
+    #isLoaded: boolean = false;
 
     readonly #steamId: string;
     readonly #appid: number;
+    readonly #isFoil: boolean;
+    readonly #owned: Promise<OwnedCard[]>;
 
-    constructor(steamId: string, appid: number) {
+    /** @param owned The cards the user has */
+    constructor(steamId: string, appid: number, isFoil: boolean, owned: Promise<OwnedCard[]>) {
         this.#steamId = steamId;
         this.#appid = appid;
+        this.#isFoil = isFoil;
+        this.#owned = owned;
     }
 
     async load(): Promise<void> {
         this.loading = true;
         this.error = null;
         try {
-            this.#set(await BuyOrders.getSavedOrFetch(this.#steamId));
+            this.#set(await this.#getOrders());
+            this.#isLoaded = true;
         } catch (e) {
             console.error(e);
             this.error = e instanceof RateLimitError
@@ -33,11 +54,46 @@ export default class GameOrders {
         this.loading = false;
     }
 
+    /**
+     * Steam doesn't tell when an order is filled. Having a card with an order can mean that, so the saved list is only used
+     * for a few minutes then. A card that was used for a badge since the last visit can't have been filled for the next one.
+     */
+    async #getOrders(): Promise<TBuyOrder[]> {
+        const key = `as_owned_orders_${this.#appid}_${this.#isFoil}`;
+        const before: string[] = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+        const owned = await this.#owned;
+        const getOrdered = (orders: TBuyOrder[]) => owned
+            .map(({name, marketHash}) => orders.find(order => marketHash
+                ? order.marketHash === marketHash
+                : order === findCard(orders, this.#appid, name, this.#isFoil))?.marketHash)
+            .filter(hash => hash !== undefined);
+
+        let orders = await BuyOrders.getSaved(this.#steamId);
+        if (orders) {
+            const ordered = getOrdered(orders);
+            const isUsed = orders.some(({marketHash}) => before.includes(marketHash) && !ordered.includes(marketHash));
+            if (isUsed || ordered.length > 0) {
+                try {
+                    orders = await BuyOrders.getSavedOrFetch(this.#steamId, isUsed ? 0 : OwnedMaxAge);
+                } catch (e) {
+                    console.error(e); // the saved list is still less than an hour old
+                    return orders;
+                }
+            }
+        } else {
+            orders = await BuyOrders.getSavedOrFetch(this.#steamId);
+        }
+        sessionStorage.setItem(key, JSON.stringify(getOrdered(orders)));
+        return orders;
+    }
+
     /** What changed in other tabs. Sends nothing. */
     async refresh(): Promise<void> {
-        const saved = await BuyOrders.getLatest(this.#steamId);
+        // After a failed load an old list would look like the current one
+        const saved = this.#isLoaded ? await BuyOrders.getLatest(this.#steamId) : await BuyOrders.getSaved(this.#steamId);
         if (saved) {
             this.#set(saved);
+            this.#isLoaded = true;
             this.error = null;
         }
     }
@@ -58,13 +114,8 @@ export default class GameOrders {
 
     /** By name when the card isn't for sale, only listings give the exact market hash */
     getCard(marketHash: string|null, name: string, isFoil: boolean): TBuyOrder|null {
-        return this.#orders.find(order => {
-            if (marketHash) {
-                return order.marketHash === marketHash;
-            }
-            const suffix = order.marketHash.match(/ \((?:Trading Card|Foil|Foil Trading Card)\)$/)?.[0] ?? "";
-            return suffix.includes("Foil") === isFoil
-                && [order.marketHash, order.marketHash.slice(0, order.marketHash.length - suffix.length)].includes(`${this.#appid}-${name}`);
-        }) ?? null;
+        return marketHash
+            ? this.#orders.find(order => order.marketHash === marketHash) ?? null
+            : findCard(this.#orders, this.#appid, name, isFoil);
     }
 }

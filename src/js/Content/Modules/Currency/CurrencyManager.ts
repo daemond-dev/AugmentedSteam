@@ -5,6 +5,7 @@ import Settings from "@Core/Storage/Settings.svelte";
 import AugmentedSteamApiFacade from "@Content/Facades/AugmentedSteamApiFacade";
 import SteamStoreApiFacade from "@Content/Facades/SteamStoreApiFacade";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import WalletFees from "@Content/Modules/Market/WalletFees";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import TimeUtils from "@Core/Utils/TimeUtils";
 
@@ -68,6 +69,15 @@ export default class CurrencyManager {
         return null;
     }
 
+    private static async _saveWalletFees(code: string): Promise<void> {
+        try {
+            const walletInfo = HTMLParser.getObjectVariable("g_rgWalletInfo");
+            await WalletFees.save(code, walletInfo?.wallet_market_minimum, walletInfo?.wallet_currency_increment);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     /** The new market pages don't have the wallet's variables */
     private static async _getCurrencyCodeFromMarket(): Promise<string|null> {
         if (window.location.hostname !== "steamcommunity.com" || !/^\/market(\/|$)/.test(window.location.pathname)) {
@@ -103,6 +113,7 @@ export default class CurrencyManager {
         const walletCurrency = this._getCurrencyCodeFromWallet();
         if (walletCurrency && document.querySelector("#global_actions > a.user_avatar")) { // signed in
             await this._saveWalletCurrency(walletCurrency);
+            await this._saveWalletFees(walletCurrency);
         }
 
         const currency = this._getCurrencyCodeFromDom() ?? walletCurrency ?? await this._getCurrencyCodeFromMarket();
@@ -121,6 +132,7 @@ export default class CurrencyManager {
     private static async _loadCurrency(): Promise<void> {
         const currencySetting = Settings.override_price;
         this.storeCurrencyCode = await this._getStoreCurrency();
+        await WalletFees.load(this.storeCurrencyCode);
         this.customCurrencyCode = (currencySetting === "auto")
             ? this.storeCurrencyCode
             : currencySetting;

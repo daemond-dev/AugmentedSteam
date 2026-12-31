@@ -13,6 +13,12 @@ export interface TMissingCards {
     isOutdated: boolean // the user's cards changed since their items were loaded
 }
 
+/** Every card counts as owned once the badge is at its highest level, only the quantity is right then */
+export function isMissing(card: Element): boolean {
+    return card.classList.contains("unowned")
+        || /\(0\)/.test(card.querySelector(".badge_card_set_text_qty")?.textContent ?? "");
+}
+
 /** Names of the cards the user doesn't have, read from the game's badge page */
 export default class MissingCards {
 
@@ -40,9 +46,7 @@ export default class MissingCards {
         }
 
         const names = cards
-            // Every card counts as owned once the badge is at its highest level, only the quantity is right then
-            .filter(card => card.classList.contains("unowned")
-                || /\(0\)/.test(card.querySelector(".badge_card_set_text_qty")?.textContent ?? ""))
+            .filter(isMissing)
             .map(card => (card.querySelector(".badge_card_set_text")?.textContent ?? "").replace(/^\s*\(\d+\)/, "").trim());
 
         await CardSets.saveFromBadges(new Map([[appid, cards.length]]));

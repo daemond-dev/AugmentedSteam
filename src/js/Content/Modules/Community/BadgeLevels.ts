@@ -24,7 +24,8 @@ export default class BadgeLevels {
             const saved = {...await this.getSaved(steamId)};
             for (const [key, level] of Object.entries(levels)) {
                 const previous = saved[key];
-                if (previous?.level !== level) {
+                // They never go down, a lower one comes from an old copy of the page
+                if (!previous || level > previous.level) {
                     saved[key] = {level, changedAt: previous ? Date.now() : 0};
                 }
             }

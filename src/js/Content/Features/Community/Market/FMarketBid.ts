@@ -4,6 +4,7 @@ import {mount, unmount} from "svelte";
 import SelectorMap from "@Content/SelectorMap";
 import dynamicNode from "@Content/Modules/DOM/DynamicNode";
 import {getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
@@ -95,21 +96,27 @@ export default class FMarketBid extends Feature<CMarket> {
         }
     }
 
-    async #getBid(type: BidType): Promise<Price> {
+    /** What to fill in for the price */
+    async #getBid(type: BidType): Promise<string> {
         const appid = this.context.appid;
         const marketHash = decodeURIComponent(this.context.marketHash);
-        // Moving to another item doesn't reload the page, only then the order book has to be requested
-        const bid = await MarketBids.getFromPage(appid, marketHash)
-            ?? await MarketBids.fetch(appid, marketHash);
+        // Only needs a request after moving to another item, that doesn't reload the page, or when the page has been open for a while
+        const bid = await MarketBids.getForOrder(appid, marketHash);
 
-        return new Price(getBidPrice(bid, type) / 100, bid.currency);
+        const amount = getBidPrice(bid, type);
+        const {format} = CurrencyManager.getCurrencyInfo(bid.currency);
+        if (format.places === 0 && amount % 100 !== 0) {
+            // Shown without decimals elsewhere, but rounding it would bid less or more
+            return (amount / 100).toFixed(2).replace(".", format.decimal);
+        }
+        return new Price(amount / 100, bid.currency).toString();
     }
 
     async #bid(type: BidType): Promise<void> {
         const marketHash = this.context.marketHash;
         let price: string;
         try {
-            price = (await this.#getBid(type)).toString();
+            price = await this.#getBid(type);
         } catch (e) {
             console.error(e);
             throw e instanceof RateLimitError

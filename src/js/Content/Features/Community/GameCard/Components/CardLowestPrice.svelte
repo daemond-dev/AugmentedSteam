@@ -2,6 +2,7 @@
     import {L} from "@Core/Localization/Localization";
     import {__badge_searchInMarket, __loading, __lowestPrice} from "@Strings/_strings";
     import {onMount} from "svelte";
+    import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
@@ -45,31 +46,15 @@
 
     onMount(() => {
         promise = (async () => {
-            const assetList = await assets;
-            if (assetList) {
-                let marketHash: string|null = null;
-                for (const asset of assetList) {
-                    if (foil != asset.strHash.includes("Foil")) {
-                        continue;
-                    }
-
-                    if ([
-                        asset.asset_description.market_name,
-                        asset.asset_description.market_name.replace(/\s+\(.+\)/, "") // remove suffixes like (Trading Card) or (Foil)
-                    ].includes(cardName)) {
-                        marketHash = asset.strHash;
-                        uriPath = encodeURIComponent(asset.strHash);
-                        listed = asset.cSellOrders;
-                        const parsed = Price.parseFromString(asset.strMinSellSubtotal);
-                        if (parsed) {
-                            price = parsed
-                            onprice(price);
-                        }
-                    }
+            const asset = findCardListing(await assets, cardName, foil);
+            if (asset) {
+                uriPath = encodeURIComponent(asset.strHash);
+                listed = asset.cSellOrders;
+                price = Price.parseFromString(asset.strMinSellSubtotal);
+                if (price) {
+                    onprice(price);
                 }
-                if (marketHash) {
-                    card = bids.add(marketHash, isMissing);
-                }
+                card = bids.add(asset.strHash, isMissing);
             }
             isFound = true;
         })();

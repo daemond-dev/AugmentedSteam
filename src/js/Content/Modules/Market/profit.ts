@@ -2,11 +2,11 @@ import Currencies from "@Core/Currencies";
 import Price from "@Content/Modules/Currency/Price";
 import getReceivedAmount from "@Content/Modules/Market/getReceivedAmount";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+import WalletFees from "@Content/Modules/Market/WalletFees";
 
 // All amounts are in hundredths
 
 const GemsPerSack = 1000;
-export const LowestPrice = 3; // the market doesn't allow less
 
 /** Steam's fees aren't known for currencies without decimals. The currency itself is missing when it couldn't be loaded. */
 export function hasKnownFees(currency: string|undefined): boolean {
@@ -20,12 +20,12 @@ export function getGemsCost(gems: number, sackPrice: number): number {
 
 /** What's left after the fees, nothing for bids that are too low to sell to */
 export function getReceived(paid: number): number {
-    return paid < LowestPrice ? 0 : getReceivedAmount(paid);
+    return paid < WalletFees.lowestPrice ? 0 : getReceivedAmount(paid);
 }
 
 /** Making a booster pack from bought gems and selling it to the highest bid, null when that can't be said */
 export function getPackProfit(gems: number, bid: TMarketBid, sack: TMarketBid): number|null {
-    if (bid.amount < LowestPrice || sack.lowestListing <= 0 || bid.currency !== sack.currency || !hasKnownFees(bid.currency)) {
+    if (bid.amount < WalletFees.lowestPrice || sack.lowestListing <= 0 || bid.currency !== sack.currency || !hasKnownFees(bid.currency)) {
         return null;
     }
     return getReceived(bid.amount) - getGemsCost(gems, sack.lowestListing);

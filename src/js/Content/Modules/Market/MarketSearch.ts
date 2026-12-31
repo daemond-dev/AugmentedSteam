@@ -2,7 +2,6 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 
-export const ResultsPerPage = 30;
 export const MaxResultsPerPage = 100; // Steam gives no more, whatever is asked for
 
 export interface TMarketSearchAsset {

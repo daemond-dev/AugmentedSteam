@@ -17,7 +17,7 @@ import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import CardValues from "@Content/Modules/Market/CardValues";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
-import MarketSearch, {type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
 import CraftableGames from "@Content/Modules/Market/CraftableGames";
@@ -27,6 +27,8 @@ import {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
 import GemCosts, {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
+import {isMissing} from "@Content/Modules/Community/MissingCards";
 import Settings from "@Core/Storage/Settings.svelte";
 
 export interface PackCraft {
@@ -72,7 +74,15 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             console.error(e);
             return "unknown";
         });
-        const orders = CommunityUtils.userIsOwner(this.context.user) ? new GameOrders(this.context.user.steamId, this.context.appid) : null;
+        const owned = assets.then(list => Array.from(document.querySelectorAll(".badge_card_set_card"))
+            .filter(node => !isMissing(node))
+            .map(node => {
+                const name = getCardName(node) ?? "";
+                return {name, marketHash: findCardListing(list, name, this.context.isFoil)?.strHash ?? null};
+            }));
+        const orders = CommunityUtils.userIsOwner(this.context.user)
+            ? new GameOrders(this.context.user.steamId, this.context.appid, this.context.isFoil, owned)
+            : null;
         const ordersLoaded = orders ? this.#loadOrders(orders, status) : Promise.resolve();
         const tasks = document.querySelector(".badge_detail_tasks");
         if (tasks) {
@@ -264,6 +274,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const search = {
             appids: [this.context.appid],
             types: ["item_class_2", "item_class_5"], // trading card, booster pack
+            count: MaxResultsPerPage,
             language
         };
 
@@ -277,7 +288,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         try {
             const {total, results} = await MarketSearch.loadPage(search, 0);
 
-            // One page holds 30 results, a game with 15 cards has 31 (cards, foils and a booster pack)
+            // One page is enough for cards, foils and a booster pack, unless Steam returns fewer than asked for
             if (results.length > 0 && results.length < total) {
                 try {
                     results.push(...(await MarketSearch.loadPage(search, results.length)).results);
