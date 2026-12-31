@@ -54,6 +54,7 @@ export interface LocalStorageSchema extends StorageSchema {
             available: number
         }|null
     },
+    market_stats_others: Record<string, LocalStorageSchema["market_stats4"]>, // of the accounts used before, by Steam ID
     market_bids: Record<string, CacheEntry<{
         amount: number,
         lowestListing: number,
