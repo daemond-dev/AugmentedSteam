@@ -5,7 +5,7 @@
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {getLoadError} from "@Content/Modules/Market/loadError";
     import {getMarketUrl, getPackHash, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
@@ -148,7 +148,7 @@
                 isMissing = true;
             } else {
                 console.error(e);
-                error = e instanceof RateLimitError ? e.message : "Couldn't load the prices. Wait a minute, then try again.";
+                error = getLoadError(e, "Couldn't load the prices. Wait a minute, then try again.");
             }
         } finally {
             if (!signal.aborted) {

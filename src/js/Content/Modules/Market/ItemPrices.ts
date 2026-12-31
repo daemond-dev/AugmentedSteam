@@ -66,7 +66,7 @@ export default class ItemPrices {
         return result;
     }
 
-    private static async save(prices: ItemPriceMap, assets: TMarketSearchAsset[] = []): Promise<void> {
+    private static async save(prices: ItemPriceMap, assets: TMarketSearchAsset[] = [], expiry: number = Date.now() + MaxAge): Promise<void> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const counts = new Map(assets.map(({strHash, cSellOrders}) => [strHash, cSellOrders]));
@@ -76,7 +76,7 @@ export default class ItemPrices {
             );
             for (const [hash, value] of Object.entries(prices)) {
                 const forSale = counts.get(hash);
-                saved[hash] = {value, currency, expiry: now + MaxAge, ...forSale === undefined ? {} : {forSale}};
+                saved[hash] = {value, currency, expiry, ...forSale === undefined ? {} : {forSale}};
             }
             await LocalStorage.set("item_prices", saved);
         });
@@ -256,7 +256,8 @@ export default class ItemPrices {
             if (currency !== CurrencyManager.storeCurrency) {
                 throw new Error(`The gem price isn't in ${CurrencyManager.storeCurrency}`);
             }
-            await this.save({[SackHash]: lowestListing > 0 ? lowestListing / 100 : null});
+            // Another page can have loaded it a while ago
+            await this.save({[SackHash]: lowestListing > 0 ? lowestListing / 100 : null}, [], await MarketBids.getExpiry(753, SackHash));
         }
     }
 }

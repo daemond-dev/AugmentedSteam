@@ -2,7 +2,7 @@
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
     import Price from "@Content/Modules/Currency/Price";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {getLoadError} from "@Content/Modules/Market/loadError";
     import getGameValues, {type GameValue} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
     import {onDestroy, tick} from "svelte";
     import {SvelteSet} from "svelte/reactivity";
@@ -54,9 +54,7 @@
         } catch (e) {
             if (!controller.signal.aborted) {
                 console.error(e);
-                error = e instanceof RateLimitError
-                    ? e.message
-                    : "Couldn't load all prices. Wait a minute, then try again.";
+                error = getLoadError(e, "Couldn't load all prices. Wait a minute, then try again.");
             }
         }
 

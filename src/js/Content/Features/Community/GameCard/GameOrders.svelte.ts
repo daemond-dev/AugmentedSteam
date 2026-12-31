@@ -1,5 +1,5 @@
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
-import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+import {getLoadError} from "@Content/Modules/Market/loadError";
 
 const CommunityAppid = 753;
 const PackSuffix = " Booster Pack";
@@ -61,9 +61,7 @@ export default class GameOrders {
             this.#isLoaded = true;
         } catch (e) {
             console.error(e);
-            this.error = e instanceof RateLimitError
-                ? e.message
-                : "Wait a minute, then try again.";
+            this.error = getLoadError(e, "Wait a minute, then try again.");
         }
         this.loading = false;
     }

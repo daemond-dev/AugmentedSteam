@@ -54,7 +54,10 @@
                 <div>{@html L(__gamesWithBooster, {"boostergames": `<span class="as-cnt">${boosterCount}</span>`})}</div>
             {/if}
         {:catch e}
-            {e.message}
+            <div>{e.message}</div>
+            <SmallSteamButton onclick={() => promise = load()}>
+                {L(__dropCalc)}
+            </SmallSteamButton>
         {/await}
     {/if}
 </div>

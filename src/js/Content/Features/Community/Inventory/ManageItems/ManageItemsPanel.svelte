@@ -6,6 +6,7 @@
     import CardSets from "@Content/Modules/Market/CardSets";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import ItemActions from "@Content/Modules/Market/ItemActions";
+    import {getReloadMessage} from "@Content/Modules/Market/loadError";
     import MarketBids from "@Content/Modules/Market/MarketBids";
     import {hasKnownFees} from "@Content/Modules/Market/profit";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -109,7 +110,7 @@
         if (name?.endsWith("LoginError")) {
             return "Steam says you're signed out. Sign in, then reload this page.";
         }
-        return "Couldn't load your items. Wait a minute, then try again.";
+        return getReloadMessage() ?? "Couldn't load your items. Wait a minute, then try again.";
     }
 
     async function loadSackPrice(): Promise<void> {

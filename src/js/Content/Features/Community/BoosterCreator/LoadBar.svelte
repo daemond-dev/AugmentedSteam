@@ -1,5 +1,5 @@
 <script lang="ts">
-    import browser from "webextension-polyfill";
+    import {getReloadMessage} from "@Content/Modules/Market/loadError";
     import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {onMount} from "svelte";
 
@@ -38,9 +38,8 @@
                 }
             });
         } catch (e) {
-            if (!browser.runtime?.id) { // this page can't reach the extension anymore
-                error = "The extension was reloaded or updated. Reload this page to go on.";
-            } else if (!controller.signal.aborted && !(e instanceof RateLimitError)) { // that has its own message
+            error = getReloadMessage();
+            if (!error && !controller.signal.aborted && !(e instanceof RateLimitError)) { // that has its own message
                 console.error(e);
                 error = `Couldn't load ${requests === 1 ? "the" : "all"} ${loading}. Wait a minute, then try again.`;
             }

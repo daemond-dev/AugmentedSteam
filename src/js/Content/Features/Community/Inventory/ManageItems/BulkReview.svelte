@@ -9,6 +9,7 @@
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {getLoadError} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {
         countSelected, getSelectedItems, type BulkAction, type Job, type SelectedItem, type Selection
@@ -157,7 +158,7 @@
             return e.message;
         }
         if (name === null) {
-            return `Couldn't load all ${action === "gems" ? "gem values" : "prices"}. Wait a minute, then try again.`;
+            return getLoadError(e, `Couldn't load all ${action === "gems" ? "gem values" : "prices"}. Wait a minute, then try again.`);
         }
         if (e instanceof RefusedError) {
             return `Steam refused ${name}. Its reason was "${e.message}" That copy is off the list until you go back to your items.`;

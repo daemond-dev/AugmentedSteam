@@ -98,6 +98,7 @@
         const missing = unchecked.map(({hash}) => hash!);
         let request = 0;
         const progress = {
+            failed: [] as string[],
             onrequest: () => {
                 report(`Loading gem values, request ${request + 1} of ${request + requests}`); // the ones sent and the ones left
                 request++;
@@ -112,6 +113,9 @@
                 report("Loading gem values"); // could be waiting for another tab
                 await GemItems.loadGems(hashes.slice(i, i + TypesPerPage), {delay: RequestDelay, signal}, progress);
             }
+        }
+        if (progress.failed.length > 0) {
+            throw new Error("Failed to load the last gem values");
         }
     }
 
