@@ -60,18 +60,18 @@
         };
     }
 
-    function getOpen({open, isFromHighCard}: OwnedPack): Omit<Option, "key"|"title"> {
+    function getOpen({open, checkable, isFromHighCard}: OwnedPack): Omit<Option, "key"|"title"> {
         if (!open) {
             return {value: open === null ? "None of the cards are for sale" : "Not loaded", isKnown: false, notes: []};
         }
-        const {received, typical, listed, setSize, unchecked, thin, loadedAt} = open;
+        const {received, typical, listed, setSize, thin, loadedAt} = open;
         return {
             value: format(received),
             isKnown: true,
             notes: [
-                "For 3 average cards. A pack can bring more or less.",
+                "For 3 average cards at their lowest listings. A pack can bring more or less.",
                 isFromHighCard ? `An expensive card raises the average. 3 cards of the middle price bring ${format(typical)}.` : "",
-                unchecked.length > 0 ? `${count(unchecked.length)} ${unchecked.length === 1 ? "card needs its" : "cards need their"} past sales to say what people pay.` : "",
+                checkable.length > 0 ? `${count(checkable.length)} ${checkable.length === 1 ? "card needs its" : "cards need their"} past sales to say what people pay.` : "",
                 setSize !== null && listed < setSize ? `Only ${listed} of ${setSize} cards are for sale.` : "",
                 thin > 0 ? `${thin} of ${listed} cards have 2 or fewer for sale.` : "",
                 getAge("Cards", loadedAt)

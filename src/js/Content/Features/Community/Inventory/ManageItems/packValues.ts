@@ -36,11 +36,10 @@ export interface OwnedPack {
         typical: number, // three cards of the middle price
         listed: number, // different cards
         setSize: number|null,
-        unchecked: string[], // far above the rest, their sales aren't loaded
         thin: number,
         loadedAt: number
     }|null|undefined,
-    checkable: string[], // the unchecked cards that could make opening it bring the most
+    checkable: string[], // cards that could make opening it bring the most, but their sales aren't loaded
 
     best: PackOption|null, // null when that isn't certain, or when two bring the same
     isFromHighCard: boolean // opening brings the most, but not with cards of the middle price
@@ -92,7 +91,6 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
             typical: getReceived(getMiddle(game.cards.map(({price}) => price))) * CardsPerBooster,
             listed: average.listed,
             setSize: setSizes.get(appid) ?? null,
-            unchecked: average.unchecked,
             thin: average.thin,
             loadedAt: game.loadedAt
         };

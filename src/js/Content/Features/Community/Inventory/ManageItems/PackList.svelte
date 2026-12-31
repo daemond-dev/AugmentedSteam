@@ -185,9 +185,7 @@
     <p class="intro">What you receive for one pack after Steam's fees, in three ways. Opening a pack can't be undone.</p>
     <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading />
 
-    {#each packs.slice(0, limit) as pack (pack.item.hash)}
-        {@const {item, copies} = pack}
-        {@const hold = getHold(pack)}
+    {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}
         <section aria-label={item.name}>
             <div class="about">
                 {#if onshow}
