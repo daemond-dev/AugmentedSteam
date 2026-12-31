@@ -72,7 +72,10 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             console.error(e);
             return "unknown";
         });
-        const orders = CommunityUtils.userIsOwner(this.context.user) ? new GameOrders(this.context.user.steamId, this.context.appid) : null;
+        const owned = Array.from(document.querySelectorAll(".badge_card_set_card:not(.unowned)"), node => getCardName(node) ?? "");
+        const orders = CommunityUtils.userIsOwner(this.context.user)
+            ? new GameOrders(this.context.user.steamId, this.context.appid, this.context.isFoil, owned)
+            : null;
         const ordersLoaded = orders ? this.#loadOrders(orders, status) : Promise.resolve();
         const tasks = document.querySelector(".badge_detail_tasks");
         if (tasks) {
