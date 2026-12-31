@@ -78,11 +78,13 @@ export interface PackRow extends Pack {
     canBidToOpen: boolean, // a bid one step over the highest is within that
     crafters: number, // accounts that can craft it today
     bidSteps: PriceStep[]|null, // what's wanted at the best prices, without the user's own buy orders. Null when it isn't known.
+    ownOrders: OwnOrder[], // buy orders of the user's accounts that can be in the saved bids, at any price
+    wantedByOthers: number|null, // copies without those
     ownBids: OwnOrder[], // buy orders of the user's accounts at the highest bid, it's likely one of them. Nobody can sell to themselves, and between accounts it only costs fees.
     otherBid: number|null, // the best one that isn't the user's. 0 for none, null when it isn't known.
     otherProfit: number|null, // from selling to that one
     ownListings: OwnListing[], // what the user's accounts have for sale already
-    topCopies: number|null, // how many the highest bid wants
+    topCopies: number|null, // how many the highest bid wants, this and the next two without the user's own orders
     profitForAll: number|null, // every account crafts one and sells it to the bids, each copy to the best bid that's left. Null when the bids aren't known that far.
     nextBid: number|null, // the bid the second copy sells to when it's a lower one
     usualPrice: number|null, // what the next buyer should pay going by past sales, whatever it's listed for
@@ -237,7 +239,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         lastCheck: checks[checks.length - 1] ?? null,
         openBid: null, openBidLimit: null, canBidToOpen: false,
         crafters: Number(pack.isMine && pack.availableAt === null) + pack.others.filter(({availableAt}) => availableAt === null).length,
-        bidSteps: null, ownBids: [], otherBid: null, otherProfit: null, ownListings: ownListings?.get(hash) ?? [],
+        bidSteps: null, ownOrders: [], wantedByOthers: null, ownBids: [], otherBid: null, otherProfit: null, ownListings: ownListings?.get(hash) ?? [],
         topCopies: null, profitForAll: null, nextBid: null,
         usualPrice: null, listing: null, buyProfit: null, nextListing: null, isCheap: false, canBuyToSell: false, listingCopies: null, isSellingLess: false, fewListed: false, listingRatio: null
     };
@@ -345,13 +347,18 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         if (row.profit !== null) {
             row.received = getReceived(bid.amount);
             // The highest bid often wants one copy. The second account's pack sells to the next one.
-            const steps = bid.bidSteps;
-            const own = (ownOrders?.get(hash) ?? []).filter(({currency}) => currency === bid.currency);
+            // An order that was placed after the bids were loaded isn't one of them.
+            const own = (ownOrders?.get(hash) ?? []).filter(({currency, placedAt}) =>
+                currency === bid.currency && (placedAt ?? 0) <= (bid.loadedAt ?? Infinity));
+            const ordered = own.reduce((sum, {quantity}) => sum + quantity, 0);
+            row.ownOrders = own;
+            row.wantedByOthers = bid.wanted === undefined ? null : Math.max(0, bid.wanted - ordered);
             row.ownBids = own.filter(({price}) => price === bid.amount);
             row.bidSteps = getOtherSteps(bid, own);
             row.otherBid = row.ownBids.length === 0 ? bid.amount
-                : row.bidSteps?.[0]?.[0] ?? (row.bidSteps && (bid.wanted ?? 0) <= own.reduce((sum, {quantity}) => sum + quantity, 0) ? 0 : null);
+                : row.bidSteps?.[0]?.[0] ?? (row.bidSteps && (bid.wanted ?? 0) <= ordered ? 0 : null);
             row.otherProfit = row.otherBid ? getPackProfit(pack.gems, {...bid, amount: row.otherBid}, sack, gemBasis) : null;
+            const steps = row.bidSteps;
             if (steps?.[0]?.[0] === bid.amount) {
                 row.topCopies = steps[0][1];
                 if (row.crafters > 1) {

@@ -8,11 +8,11 @@ const ListedAge = 3 * Day; // the items are only loaded when the user asks for i
 interface Owner {
     steamId: string,
     name: string, // can be empty
-    loadedAt: number
+    loadedAt: number // when it was last known to be there
 }
 
 /** A buy order of one of the user's accounts. It can be filled or cancelled since. */
-export interface OwnOrder extends Owner, Pick<TBuyOrder, "price"|"quantity"|"currency"> {}
+export interface OwnOrder extends Owner, Pick<TBuyOrder, "price"|"quantity"|"currency"|"placedAt"> {}
 
 /** What one of the user's accounts had for sale when its items were loaded */
 export interface OwnListing extends Owner {
@@ -39,24 +39,23 @@ export default class OwnAccounts {
     static async getOrders(steamId: string): Promise<Map<string, OwnOrder[]>> {
         const current = await LocalStorage.get("buy_orders");
         const lists = {...await LocalStorage.get("buy_orders_others")};
-        delete lists[steamId]; // from before it signed in again
+        if (current?.loadedAt) {
+            lists[current.steamId] = {orders: current.orders, loadedAt: current.loadedAt};
+        }
+        // Without a list since it signed in again, the one from before is the best there is
+        const all = Object.entries(lists).sort(([a], [b]) => Number(b === steamId) - Number(a === steamId));
         const names = await this.getNames(steamId);
-        const all = [
-            ...current?.loadedAt ? [{steamId: current.steamId, orders: current.orders, loadedAt: current.loadedAt}] : [],
-            ...Object.entries(lists)
-                .filter(([id]) => id !== current?.steamId)
-                .map(([id, list]) => ({steamId: id, ...list}))
-        ];
 
         const result: Map<string, OwnOrder[]> = new Map();
-        for (const {steamId: id, orders, loadedAt} of all) {
+        for (const [id, list] of all) {
             const name = names.get(id);
-            if (name === undefined || loadedAt <= Date.now() - Day) {
+            if (name === undefined) {
                 continue;
             }
-            for (const {appid, marketHash, price, quantity, currency} of orders) {
-                if (appid === CommunityAppid && quantity > 0) {
-                    this.add(result, marketHash, {steamId: id, name, loadedAt, price, quantity, currency});
+            for (const {appid, marketHash, price, quantity, currency, placedAt} of list.orders) {
+                const loadedAt = Math.max(list.loadedAt, placedAt ?? 0); // it can be added to an older list
+                if (appid === CommunityAppid && quantity > 0 && loadedAt > Date.now() - Day) {
+                    this.add(result, marketHash, {steamId: id, name, loadedAt, price, quantity, currency, placedAt});
                 }
             }
         }

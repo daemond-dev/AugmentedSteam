@@ -1,5 +1,5 @@
 <script lang="ts">
-    import {getCraftPlan, getSackMoves, type PlanAccount, type PlanLine, type PlanSkip} from "@Content/Features/Community/BoosterCreator/craftPlan";
+    import {getCraftPlan, getLeftOut, getSackMoves, type PlanAccount, type PlanLine, type PlanSkip} from "@Content/Features/Community/BoosterCreator/craftPlan";
     import {getBidProfit, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
     import {getAccountLabel, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
@@ -9,7 +9,7 @@
     import Price from "@Content/Modules/Currency/Price";
 
     const PageSize = 5; // of each account
-    const MaxReady = 5; // names in one line
+    const MaxNames = 5; // names in one line
     const ReadyAge = 7 * 24 * 60 * 60 * 1000; // one that was left alone for longer isn't news
 
     interface Props {
@@ -34,13 +34,15 @@
     ))));
     const moves = $derived(getSackMoves(plan));
     const isEmpty = $derived(plan.every(({lines}) => lines.length === 0));
+    const leftOut = $derived(getLeftOut(rows, accounts[0]!.steamId).map(({name}) => name));
     let isWhole: Record<string, boolean> = $state({}); // by Steam ID, whether all of its packs are shown
 
     // Crafted before and free again, with a profit. The time is a past one for exactly those.
+    // A pack of the account that's signed in can only be crafted once Steam's form says so, that takes a reload.
     const ready = $derived(rows
         .filter(row => (getBidProfit(row) ?? 0) > 0 || (row.listProfit ?? 0) > 0)
         .flatMap(row => [
-            ...row.isMine ? [{steamId: accounts[0]!.steamId, readyAt: row.readyAt}] : [],
+            ...row.isMine && row.availableAt === null ? [{steamId: accounts[0]!.steamId, readyAt: row.readyAt}] : [],
             ...row.others
         ].filter(({readyAt}) => readyAt && readyAt <= now && readyAt > now - ReadyAge)
             .map(({steamId}) => `${row.name} on ${getLabel(steamId)}`)));
@@ -53,16 +55,20 @@
         return names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
     }
 
+    function joinSome(names: string[]): string {
+        return join(names.length > MaxNames ? [...names.slice(0, MaxNames), `${names.length - MaxNames} more`] : names);
+    }
+
     function count(amount: number, unit: string, units: string = `${unit}s`): string {
         return `${amount.toLocaleString("en-US")} ${amount === 1 ? unit : units}`;
     }
 
-    function getSkipNote({crafters, planned, reason, count: copies, nextBid}: PlanSkip): string {
+    function getSkipNote({crafters, planned, reason, count: copies, soldLong, nextBid}: PlanSkip): string {
         const why = {
             "wanted": `Only ${copies} wanted.`,
             "next-bid": `The next bid is ${formatPackPrice((nextBid ?? 0) / 100, currency)} and leaves no profit.`,
             "unknown": "The next bid isn't known.",
-            "sold": `Only ${copies} sold in 30 days.`,
+            "sold": copies > 0 ? `Only ${copies} sold in 30 days.` : `None sold in 30 days, ${soldLong.toLocaleString("en-US")} in 90 days.`,
             "listed": `Your accounts had ${copies} for sale already.`
         }[reason];
         return `${count(planned, "copy", "copies")} for ${crafters} accounts. ${why}`;
@@ -115,7 +121,7 @@
 <section class="plan" aria-labelledby="as-craft-plan">
     <h4 id="as-craft-plan">Packs to craft today</h4>
     {#if isEmpty}
-        <p class="note">No pack that can be crafted today shows a profit yet.{step ? ` Load ${step} to check more packs.` : ""}</p>
+        <p class="note">{leftOut.length > 0 ? "No other pack that can be crafted today shows a profit yet." : "No pack that can be crafted today shows a profit yet."}{step ? ` Load ${step} to check more packs.` : ""}</p>
     {:else}
         <p class="note">
             These show a profit at the saved prices. Each account can craft a game once a day.
@@ -125,8 +131,11 @@
     {/if}
     {#if ready.length > 0}
         <p class="ready">
-            Can be crafted again: {join(ready.length > MaxReady ? [...ready.slice(0, MaxReady), `${ready.length - MaxReady} more`] : ready)}.
+            Can be crafted again: {joinSome(ready)}.
         </p>
+    {/if}
+    {#if leftOut.length > 0}
+        <p class="left-out">Left out because your accounts had enough for sale for a month: {joinSome(leftOut)}.</p>
     {/if}
     <div class="accounts">
         {#each plan as account, i (account.steamId)}

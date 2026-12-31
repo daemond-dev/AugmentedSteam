@@ -752,18 +752,29 @@
     {@render listings(row)}
 {/snippet}
 
+<!-- They aren't counted as buyers, so the numbers differ from Steam's page -->
+{#snippet lowerOrders(row: PackRow)}
+    {#each row.ownOrders as own (own.steamId)}
+        <div class="note own">{@render order(own)}</div>
+    {/each}
+{/snippet}
+
 <!-- With two accounts the second pack sells to the next bid, the highest one often wants a single copy -->
 {#snippet copies(row: PackRow)}
     {#if row.crafters > 1 && row.profit !== null && row.ownBids.length === 0}
-        {#if row.wanted !== null && row.wanted < row.crafters}
-            <div class="note copies">Only {row.wanted} wanted, {row.crafters} accounts can craft it</div>
+        {@const hasOwn = row.ownOrders.length > 0}
+        {#if row.wantedByOthers !== null && row.wantedByOthers < row.crafters}
+            <div class="note copies">Only {row.wantedByOthers} wanted{hasOwn ? " by others" : ""}, {row.crafters} accounts can craft it</div>
+            {@render lowerOrders(row)}
         {:else if row.profitForAll !== null && row.nextBid !== null}
             <div class="note copies" title="Each pack sold to the best bid that's left, after fees and the gems.">
                 {formatProfit(row.profitForAll, currency)} for {row.crafters} packs
             </div>
-            <div class="note copies">{row.topCopies} wanted at the highest bid, the next bid is {formatPackPrice(row.nextBid / 100, currency)}</div>
+            <div class="note copies">{row.topCopies} wanted at the highest bid, the next bid{hasOwn ? " by others" : ""} is {formatPackPrice(row.nextBid / 100, currency)}</div>
+            {@render lowerOrders(row)}
         {:else if row.topCopies !== null && row.topCopies < row.crafters}
             <div class="note copies">{row.topCopies} wanted at the highest bid, {row.crafters} accounts can craft it</div>
+            {@render lowerOrders(row)}
         {/if}
     {/if}
 {/snippet}

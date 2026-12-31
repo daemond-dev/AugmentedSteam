@@ -18,6 +18,7 @@ export interface PlanSkip {
     planned: number, // copies
     reason: "wanted"|"next-bid"|"unknown"|"sold"|"listed",
     count: number, // wanted, sold in 30 days or for sale already
+    soldLong: number, // in 90 days
     nextBid: number|null
 }
 
@@ -89,8 +90,9 @@ function planRow(row: PackRow, copies: number): PlanLine[] {
                     planned: i,
                     reason: isByList ? (listed > 0 ? "listed" : "sold")
                         : bid !== undefined ? "next-bid"
-                        : row.bidSteps === null && (row.wanted ?? Infinity) > i ? "unknown" : "wanted",
-                    count: isByList ? (listed > 0 ? listed : sold) : i,
+                        : row.bidSteps === null && (row.wantedByOthers ?? Infinity) > i ? "unknown" : "wanted",
+                    count: isByList ? (listed > 0 ? listed : row.soldRecently ?? 0) : i,
+                    soldLong: row.soldLong ?? 0,
                     nextBid: bid ?? null
                 };
             }
@@ -140,6 +142,16 @@ export function getCraftPlan(rows: PackRow[], accounts: PlanInput[]): PlanAccoun
         }
     }
     return Array.from(result.values());
+}
+
+/** Packs with a profit if listed that nobody crafts, because what's for sale already is enough for a month. Best profit first. */
+export function getLeftOut(rows: PackRow[], own: string): PackRow[] {
+    return rows
+        .filter(row => {
+            const {length} = getCrafters(row, own);
+            return length > 0 && (row.listProfit ?? 0) > 0 && getRoom(row).listed > 0 && planRow(row, length).length === 0;
+        })
+        .sort((a, b) => b.listProfit! - a.listProfit!);
 }
 
 /** Sacks from accounts that have some left to the ones that are short. What's still missing after that has to be bought. */
