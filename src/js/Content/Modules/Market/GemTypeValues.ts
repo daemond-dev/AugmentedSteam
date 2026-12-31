@@ -20,6 +20,28 @@ export default class GemTypeValues {
     }
 
     /**
+     * Gems of a foil card by game, as far as they're known. Sends nothing.
+     * Only cards have a border of 1. A value with a border of 0 can also be of a background or an emoticon.
+     */
+    static async getFoils(): Promise<Map<number, number>> {
+        const result: Map<number, number> = new Map();
+        for (const [key, {value}] of Object.entries(await LocalStorage.get("gem_type_values") ?? {})) {
+            const appid = Number(key.match(/^(\d+)\/\d+\/1$/)?.[1]);
+            if (appid && value !== null) {
+                result.set(appid, value);
+            }
+        }
+        // Asked for a card the user has
+        for (const [key, value] of Object.entries(await LocalStorage.get("card_gems") ?? {})) {
+            const appid = Number(key.match(/^(\d+)\/1$/)?.[1]);
+            if (appid) {
+                result.set(appid, value);
+            }
+        }
+        return result;
+    }
+
+    /**
      * null when Steam didn't say, it's asked again after a while
      * @param options.throwFailed For a failed request too, which isn't saved then
      */

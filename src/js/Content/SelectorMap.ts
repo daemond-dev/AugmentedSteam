@@ -73,6 +73,7 @@ const map = {
         search: {
             container: "div._2GVSg8ucdBQ-:has(a.SxMdVrGe9aY-.mMHE23-XFxU-)"
         },
+        ordersTabs: "._3AyDIdKa0sE-", // the tabs above the list of buy orders, from Steam's own script for that page
         header: "._6ogph74EeuE-.mMHE23-XFxU-.FNhAUA3fabk-",
         sell: {
             listingTable: ".TTvtyy-O6d4-",

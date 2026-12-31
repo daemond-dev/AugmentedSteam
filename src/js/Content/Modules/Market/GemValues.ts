@@ -1,4 +1,5 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
+import GemTypeValues from "@Content/Modules/Market/GemTypeValues";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 export interface KnownGems {
@@ -86,11 +87,13 @@ export default class GemValues {
 
     /** The three places gem values are saved in, see resolveGemValues */
     static async getSaved(): Promise<SavedGems> {
-        const [saved, listGems, cardGems] = await Promise.all([
+        const [saved, listGems, cardGems, foils] = await Promise.all([
             LocalStorage.get("gem_values"),
             LocalStorage.get("item_gems"),
-            LocalStorage.get("card_gems")
+            LocalStorage.get("card_gems"),
+            GemTypeValues.getFoils() // also from foil cards the user looked at on the market
         ]);
-        return {saved: saved ?? {}, listGems: listGems ?? {}, cardGems: cardGems ?? {}};
+        const foilGems = Object.fromEntries(Array.from(foils).filter(([, value]) => value > 0).map(([appid, value]) => [`${appid}/1`, value]));
+        return {saved: saved ?? {}, listGems: listGems ?? {}, cardGems: {...foilGems, ...cardGems}};
     }
 }

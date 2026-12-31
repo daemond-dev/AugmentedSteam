@@ -1,0 +1,122 @@
+import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import GameMarkets from "@Content/Modules/Market/GameMarkets";
+import {SackHash} from "@Content/Modules/Market/GemCosts";
+import GemItems, {isFoilHash} from "@Content/Modules/Market/GemItems";
+import GemTypeValues from "@Content/Modules/Market/GemTypeValues";
+import MarketBids, {type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import MarketStatus from "@Content/Modules/Market/MarketStatus";
+import {getGemsCost, getReceived, hasKnownFees} from "@Content/Modules/Market/profit";
+import SoldCounts from "@Content/Modules/Market/SoldCounts";
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import {ItemType} from "@Background/Modules/Inventory/_types";
+import LocalStorage from "@Core/Storage/LocalStorage";
+
+const CommunityAppid = 753;
+
+export function isPackHash(marketHash: string): boolean {
+    return marketHash.endsWith(" Booster Pack");
+}
+
+/** What's known about the item of an order, everything can be missing */
+export interface OrderFacts {
+    isClosed?: boolean,
+    bid?: TMarketBid|null,
+    usual?: {amount: number, currency: string}|null, // what people paid for a pack, see RecentSales.expected
+    gems?: number|null,
+    sack?: TMarketBid|null
+}
+
+/** All amounts are in hundredths */
+export interface OrderCheck {
+    isClosed: boolean, // it can't be filled anymore
+    outbid: number|null, // by how much, null when it isn't or when that isn't known
+    isHighest: boolean|null, // or as high as the highest bid, null when no bid is known
+    loss: {usual: number, amount: number}|null, // for packs, 0 when nothing is left after the fees
+    gems: {count: number, saved: number}|null // when the order pays less than the gems cost in a sack
+}
+
+/** What there is to say about a buy order, from numbers that are there already */
+export default function checkOrder(
+    {price, currency, marketHash}: Pick<TBuyOrder, "price"|"currency"|"marketHash">,
+    {isClosed = false, bid, usual, gems, sack}: OrderFacts
+): OrderCheck {
+    const result: OrderCheck = {isClosed, outbid: null, isHighest: null, loss: null, gems: null};
+    if (isClosed) {
+        return result; // Steam keeps the old bids, they say nothing anymore
+    }
+    if (bid && bid.currency === currency) {
+        result.isHighest = bid.amount <= price;
+        result.outbid = result.isHighest ? null : bid.amount - price;
+    }
+    if (isPackHash(marketHash) && usual && usual.currency === currency && hasKnownFees(currency)) {
+        const amount = price - getReceived(usual.amount);
+        result.loss = amount >= 0 ? {usual: usual.amount, amount} : null;
+    }
+    if (gems && sack && sack.currency === currency && sack.lowestListing > 0) {
+        const saved = getGemsCost(gems, sack.lowestListing) - price;
+        result.gems = saved > 0 ? {count: gems, saved} : null;
+    }
+    return result;
+}
+
+export interface CheckedOrder {
+    order: TBuyOrder,
+    check: OrderCheck,
+    bid: KeptBid|null,
+    owned: number // copies of a card the user has
+}
+
+export interface CheckedOrders {
+    orders: CheckedOrder[],
+    itemsLoadedAt: number|null // when the user's items were, null when they aren't saved
+}
+
+/** The first ones are the most worth looking at */
+function getRank({check, owned}: CheckedOrder): number {
+    return [check.isClosed, check.loss !== null, owned > 0, check.outbid !== null, check.gems !== null, true].indexOf(true);
+}
+
+/** Checks all orders against what's saved. Sends nothing, so not everything is known about each one. */
+export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise<CheckedOrders> {
+    const appids = [...new Set(orders.map(({appid}) => appid))];
+    const [games, sales, itemGems, foilGems, inventory] = await Promise.all([
+        GameMarkets.getSaved(),
+        SoldCounts.getAllRecent(CommunityAppid),
+        GemItems.getGems(),
+        GemTypeValues.getFoils(),
+        LocalStorage.get("inventory")
+    ]);
+    const bids = new Map(await Promise.all(appids.map(async appid => [appid, await MarketBids.getAllKept(appid)] as const)));
+    const statuses = new Map(await Promise.all(appids.map(async appid => [appid, await MarketStatus.getAllSaved(appid)] as const)));
+    const sack = await MarketBids.getSaved(CommunityAppid, SackHash);
+
+    const items = inventory?.steamId === steamId ? inventory : null;
+    const cards = new Map(items?.items
+        .filter(({type}) => type === ItemType.TradingCard)
+        .map(({hash, assets}) => [hash, assets.reduce((sum, {amount}) => sum + amount, 0)]));
+
+    const checked = orders.map((order): CheckedOrder => {
+        const {appid, marketHash} = order;
+        const isSteam = appid === CommunityAppid;
+        const game = parseInt(marketHash);
+        const bid = bids.get(appid)?.[marketHash] ?? null;
+        const expected = isSteam ? sales[marketHash]?.expected : null;
+        return {
+            order,
+            bid,
+            owned: isSteam ? cards.get(marketHash) ?? 0 : 0,
+            check: checkOrder(order, {
+                isClosed: statuses.get(appid)?.[marketHash] === false || (isSteam && games.get(game) === false),
+                bid,
+                usual: expected ? {amount: expected, currency: CurrencyManager.storeCurrency} : null,
+                gems: isSteam ? itemGems[marketHash] ?? (isFoilHash(marketHash) ? foilGems.get(game) : null) : null,
+                sack
+            })
+        };
+    });
+    return {
+        orders: checked.sort((a, b) => getRank(a) - getRank(b)
+            || (b.check.outbid ?? 0) - (a.check.outbid ?? 0) || a.order.marketHash.localeCompare(b.order.marketHash)),
+        itemsLoadedAt: items?.loadedAt ?? null
+    };
+}

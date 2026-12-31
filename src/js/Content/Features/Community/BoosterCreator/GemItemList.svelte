@@ -4,12 +4,12 @@
     import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import {getMarketUrl, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
-    import getGemRows, {getMaxPrice, UsualMaxGems, type GemRow} from "@Content/Features/Community/BoosterCreator/gemList";
+    import getGemRows, {getMaxPrice, getUsualFoilGems, UsualMaxGems, type GemRow} from "@Content/Features/Community/BoosterCreator/gemList";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
-    import GemItems, {GamesPerSearch, TypesPerPage, type GemItem} from "@Content/Modules/Market/GemItems";
-    import type {TGemType} from "@Content/Modules/Market/GemTypeValues";
+    import GemItems, {GamesPerSearch, isFoilHash, TypesPerPage, type GemItem, type GemItemKind} from "@Content/Modules/Market/GemItems";
+    import GemTypeValues, {type TGemType} from "@Content/Modules/Market/GemTypeValues";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
-    import {formatProfit} from "@Content/Modules/Market/profit";
+    import {formatProfit, getGemsCost} from "@Content/Modules/Market/profit";
     import {onMount} from "svelte";
 
     const ChoicesKey = "as_gem_items";
@@ -27,17 +27,34 @@
 
     let sack: TMarketBid|null = $state.raw(null); // stays when it expires, so the results stay too
     let isSackCurrent: boolean = $state(false);
-    let items: Map<number, GemItem> = $state.raw(new Map());
-    let gems: Record<string, number> = $state.raw({});
+    let itemsOf: Record<GemItemKind, Map<number, GemItem>> = $state.raw({items: new Map(), foils: new Map()});
+    let saved: Record<string, number> = $state.raw({}); // gems by market hash
+    let foilGems: ReadonlyMap<number, number> = $state.raw(new Map()); // by game, all of its foil cards give the same
     let types: Record<string, TGemType> = $state.raw({}); // of items whose gems are still missing
     let failed: ReadonlySet<string> = $state.raw(new Set()); // Steam didn't say, asked again after a while
 
-    const choices = restoreChoices(ChoicesKey, {search: "", cheaperOnly: true, limit: PageSize});
+    const choices = restoreChoices(ChoicesKey, {search: "", cheaperOnly: true, limit: PageSize, kind: "items" as GemItemKind});
+    let kind: GemItemKind = $state(choices.kind);
     let search: string = $state(choices.search);
     let cheaperOnly: boolean = $state(choices.cheaperOnly);
     let limit: number = $state(choices.limit);
-    $effect(() => saveChoices(ChoicesKey, {search, cheaperOnly, limit}));
+    $effect(() => saveChoices(ChoicesKey, {search, cheaperOnly, limit, kind}));
     let isLoading: boolean = $state(false);
+
+    const items = $derived(itemsOf[kind]);
+    const gems = $derived.by((): Record<string, number> => {
+        if (kind === "items") { // a foil card gives far more than the other items of its game
+            return Object.fromEntries(Object.entries(saved).filter(([hash]) => !isFoilHash(hash)));
+        }
+        const result: Record<string, number> = Object.fromEntries(Array.from(foilGems, ([appid, value]) => [`${appid}-`, value]));
+        for (const [appid, {hash}] of items) {
+            const value = hash === null ? undefined : saved[hash] ?? foilGems.get(appid);
+            if (value !== undefined) {
+                result[hash!] = value;
+            }
+        }
+        return result;
+    });
 
     const rows = $derived(getGemRows(packs, {items, gems, sack}));
     const shown = $derived(rows.filter(({name, isCheaper}) =>
@@ -57,15 +74,18 @@
         : unchecked.length + Math.ceil(unchecked.filter(({hash}) => !types[hash!]).length / TypesPerPage));
 
     async function loadSaved(): Promise<void> {
-        const [savedItems, savedGems, savedTypes, savedUnknown, savedSack] = await Promise.all([
+        const [savedItems, savedFoils, savedFoilGems, savedGems, savedTypes, savedUnknown, savedSack] = await Promise.all([
             GemItems.getSaved(),
+            GemItems.getSaved("foils"),
+            GemTypeValues.getFoils(),
             GemItems.getGems(),
             GemItems.getTypes(),
             GemItems.getUnknown(),
             MarketBids.getSaved(753, SackHash)
         ]);
-        items = savedItems;
-        gems = savedGems;
+        itemsOf = {items: savedItems, foils: savedFoils};
+        foilGems = savedFoilGems;
+        saved = savedGems;
         types = savedTypes;
         failed = savedUnknown;
         isSackCurrent = savedSack?.currency === currency;
@@ -86,14 +106,20 @@
             await loadSack(signal, report);
         }
 
-        const missing = unpriced;
+        // The games with the dearest items first, so that those of one search have about the same limit
+        const packGems = new Map(packs.map(pack => [pack.appid, pack.gems]));
+        const missing = unpriced
+            .map(({appid, gems}) => ({appid, maxPrice: getMaxPrice(gems ?? (kind === "foils" ? getUsualFoilGems(packGems.get(appid)!) : UsualMaxGems), sack!)}))
+            .sort((a, b) => kind === "foils" ? b.maxPrice - a.maxPrice : 0);
         for (let i = 0; i < missing.length; i += GamesPerSearch) {
             const batch = missing.slice(i, i + GamesPerSearch);
-            const maxPrice = Math.max(...batch.map(({gems}) => getMaxPrice(gems ?? UsualMaxGems, sack!)));
-            await GemItems.loadCheapest(batch.map(({appid}) => appid), maxPrice, {delay: RequestDelay, signal}, left => {
+            // One limit for all of them, except for foil cards: how many gems those give differs more between games
+            const highest = Math.max(...batch.map(({maxPrice}) => maxPrice));
+            const maxPrices = new Map(batch.map(({appid, maxPrice}) => [appid, kind === "foils" ? maxPrice : highest]));
+            await GemItems.loadCheapest(kind, maxPrices, {delay: RequestDelay, signal}, left => {
                 report(`Loading prices, ${missing.length - i - batch.length + left} of ${missing.length} games left`);
             });
-            items = await GemItems.getSaved();
+            itemsOf = {...itemsOf, [kind]: await GemItems.getSaved(kind)};
         }
     }
 
@@ -108,7 +134,7 @@
                 request++;
             },
             onsaved: async() => {
-                [gems, types, failed] = await Promise.all([GemItems.getGems(), GemItems.getTypes(), GemItems.getUnknown()]);
+                [saved, foilGems, types, failed] = await Promise.all([GemItems.getGems(), GemTypeValues.getFoils(), GemItems.getTypes(), GemItems.getUnknown()]);
             }
         };
         for (const hashes of [missing.filter(hash => types[hash]), missing.filter(hash => !types[hash])]) {
@@ -159,13 +185,23 @@
 </script>
 
 
+<div class="bar" role="radiogroup" aria-label="Items to turn into gems">
+    <label><input type="radio" name="as-gem-kind" value="items" bind:group={kind} disabled={isLoading}> Backgrounds and emoticons</label>
+    <label><input type="radio" name="as-gem-kind" value="foils" bind:group={kind} disabled={isLoading}> Foil cards</label>
+</div>
+
 <p>
-    The cheapest background or emoticon of each game in your list, by what 1,000 gems cost when you get them from it.
+    The cheapest {kind === "foils" ? "foil card" : "background or emoticon"} of each game in your list, by what 1,000 gems cost when you get them from it.
     {#if sack && sack.lowestListing > 0}
         A Sack of Gems costs {format(sack.lowestListing)}.
-        Items over {format(getMaxPrice(UsualMaxGems, sack))}, the price of {UsualMaxGems} gems, aren't checked.
+        {#if kind === "foils"}
+            Foil cards that cost more than a third of the gems in their booster pack aren't checked, unless their gem value is known.
+        {:else}
+            Items over {format(getMaxPrice(UsualMaxGems, sack))}, the price of {UsualMaxGems} gems, aren't checked.
+        {/if}
     {/if}
     You can turn an item into gems right after buying it, only selling and trading it has to wait.
+    Gems from an item you can't trade yet may have to wait as well, and so may a booster pack made from them.
     Prices are saved for an hour. Gem values are saved for good, so the first time takes the longest.
 </p>
 
@@ -200,7 +236,7 @@
                         {:else}
                             {row.name}
                             <div class="note">
-                                {row.status === "too-few" ? `Items only give ${row.gems} gems` : row.status === "unpriced" ? "Prices not loaded" : "No item is cheap enough"}
+                                {row.status === "too-few" ? `${kind === "foils" ? "Foil cards" : "Items"} only give ${row.gems} gems` : row.status === "unpriced" ? "Prices not loaded" : "No item is cheap enough"}
                             </div>
                         {/if}
                     </td>
@@ -215,7 +251,12 @@
                             {/if}
                         </td>
                         <td class="number" data-label="Per 1,000 gems">{row.perSack === null ? "" : format(row.perSack)}</td>
-                        <td class="number" data-label="Saved per 1,000" class:profit={row.isCheaper}>{row.saved === null ? "" : formatProfit(row.saved, currency)}</td>
+                        <td class="number" data-label="Saved per 1,000" class:profit={row.isCheaper}>
+                            {row.saved === null ? "" : formatProfit(row.saved, currency)}
+                            {#if kind === "foils" && row.isCheaper && sack}
+                                <div class="note">{formatProfit(getGemsCost(row.gems!, sack.lowestListing) - row.price, currency)} for this card</div>
+                            {/if}
+                        </td>
                         <td class="number" data-label="Profit if sold as a sack" class:profit={(row.sackProfit ?? 0) > 0}>
                             {row.sackProfit === null ? "" : formatProfit(row.sackProfit, currency)}
                         </td>
@@ -249,7 +290,7 @@
 {/if}
 
 {#if cheaperOnly && tooFew > 0}
-    <p class="note">{tooFew.toLocaleString("en-US")} {tooFew === 1 ? "game is" : "games are"} left out. Their items give too few gems at any price.</p>
+    <p class="note">{tooFew.toLocaleString("en-US")} {tooFew === 1 ? "game is" : "games are"} left out. Their {kind === "foils" ? "foil cards" : "items"} give too few gems at any price.</p>
 {/if}
 
 

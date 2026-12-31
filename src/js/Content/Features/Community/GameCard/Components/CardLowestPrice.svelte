@@ -7,6 +7,8 @@
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
     import OtherAccountOrders from "@Content/Features/Community/GameCard/Components/OtherAccountOrders.svelte";
+    import OrderStatus from "@Content/Features/Community/GameCard/Components/OrderStatus.svelte";
+    import type FoilGems from "@Content/Features/Community/GameCard/FoilGems.svelte";
     import CardHighestBid from "@Content/Features/Community/GameCard/Components/CardHighestBid.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
@@ -20,6 +22,7 @@
         status: Promise<GameMarketStatus>,
         bids: CardBids,
         orders: GameOrders|null,
+        foils: FoilGems|null, // on the page of the foil badge
         isMissing: boolean,
         onprice: (price: Price) => void
     }
@@ -32,6 +35,7 @@
         status,
         bids,
         orders,
+        foils,
         isMissing,
         onprice
     }: Props = $props();
@@ -45,7 +49,11 @@
     let isFound: boolean = $state(false); // the listings are loaded, whether this card has one or not
     const order = $derived.by(() => isFound && orders ? orders.getCard(card?.marketHash ?? null, cardName, foil) : null);
 
+    const saved = $derived.by(() => card && foils ? foils.getSaved(card.marketHash) : null);
+    let isClosed: boolean = $state(false);
+
     onMount(() => {
+        status.then(market => isClosed = market === "closed");
         promise = (async () => {
             const asset = findCardListing(await assets, cardName, foil);
             if (asset) {
@@ -86,8 +94,12 @@
         <span class="for-sale"><span>For sale:</span> {forSale.toLocaleString("en-US")}</span>
     {/if}
 {/if}
+{#if saved !== null}
+    <span class="cheap" title="Compared to what its gems cost in a Sack of Gems.">Cheaper than its gems by {new Price(saved / 100, foils!.sack!.currency).toString()}</span>
+{/if}
 {#if order}
     <span class="order"><span>Your buy order:</span> {order.quantity.toLocaleString("en-US")} at {new Price(order.price / 100, order.currency).toString()}</span>
+    <OrderStatus {order} bid={card?.bid ?? null} {isClosed} isOwned={!isMissing} />
 {/if}
 {#if card && orders}
     <OtherAccountOrders orders={orders.getOthers(card.marketHash)} bid={card.bid} />
@@ -102,8 +114,14 @@
         font-size: 12px;
     }
 
-    .order {
+    .order,
+    .cheap {
         color: #a4d007;
+    }
+
+    .cheap {
+        padding: 0 2px;
+        margin-top: 2px;
     }
 
     .for-sale > span,

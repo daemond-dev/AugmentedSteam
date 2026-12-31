@@ -1,6 +1,7 @@
 import type {Pack} from "@Content/Features/Community/BoosterCreator/packList";
 import type {GemItem} from "@Content/Modules/Market/GemItems";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
 import {getReceived} from "@Content/Modules/Market/profit";
 import WalletFees from "@Content/Modules/Market/WalletFees";
 
@@ -28,6 +29,14 @@ const Order: Record<GemRow["status"], number> = {
     "none": 3,
     "too-few": 4
 };
+
+/**
+ * What a foil card is expected to give at most, for games where it isn't known: a third of the gems its booster pack costs.
+ * Only used to leave out cards that cost more. The numbers in the list come from Steam.
+ */
+export function getUsualFoilGems(packGems: number): number {
+    return Math.ceil(packGems / CardsPerBooster);
+}
 
 /** The most that number of gems is worth paying for */
 export function getMaxPrice(gems: number, sack: TMarketBid): number {

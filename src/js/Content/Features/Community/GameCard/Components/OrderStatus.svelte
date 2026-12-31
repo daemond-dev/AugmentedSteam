@@ -1,0 +1,56 @@
+<script lang="ts">
+    import Price from "@Content/Modules/Currency/Price";
+    import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+    import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import checkOrder, {isPackHash} from "@Content/Modules/Market/orderCheck";
+    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
+
+    interface Props {
+        order: TBuyOrder,
+        bid: TMarketBid|null,
+        isClosed: boolean,
+        isOwned?: boolean,
+        usual?: {amount: number, currency: string}|null // what people paid for a pack
+    }
+
+    let { order, bid, isClosed, isOwned = false, usual = null }: Props = $props();
+
+    const check = $derived(checkOrder(order, {isClosed, bid, usual}));
+
+    function format(amount: number): string {
+        return isPackHash(order.marketHash)
+            ? formatPackPrice(amount / 100, order.currency)
+            : new Price(amount / 100, order.currency).toString();
+    }
+</script>
+
+
+{#if check.isClosed}
+    <div class="order-status">This order can't be filled anymore.</div>
+{/if}
+{#if isOwned}
+    <div class="order-status">You already have this card.</div>
+{/if}
+{#if check.outbid !== null}
+    <div class="order-status">Outbid by {format(check.outbid)}</div>
+{/if}
+{#if check.loss}
+    <div class="order-status">
+        People usually pay {format(check.loss.usual)}.
+        {check.loss.amount > 0 ? `After fees that's ${format(check.loss.amount)} less than your order pays.` : "After fees that's what your order pays."}
+    </div>
+{/if}
+
+
+<style>
+    div {
+        width: 100%;
+        margin-top: 2px;
+        padding: 0 2px;
+        box-sizing: border-box;
+        color: #ffb38a;
+        font-size: 12px;
+        line-height: 1.3;
+        text-align: left;
+    }
+</style>

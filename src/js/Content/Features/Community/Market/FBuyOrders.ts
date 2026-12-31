@@ -6,6 +6,9 @@ import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Settings from "@Core/Storage/Settings.svelte";
 
+/** On the window, after the saved list could have changed */
+export const OrdersChanged = "as_ordersChanged";
+
 type OrderEvent = {
     type: "created",
     id: string,
@@ -42,11 +45,15 @@ export default class FBuyOrders extends Feature<Context> {
         document.addEventListener("as_buyOrder", e => {
             const event = JSON.parse((e as CustomEvent<string>).detail) as OrderEvent;
             // One after another, an order can be filled right after it's placed
-            this.#queue = this.#queue.then(() => this.#handle(event)).catch(e => console.error(e));
+            this.#queue = this.#queue.then(() => this.#handle(event)).catch(e => console.error(e)).then(() => this.#report());
         });
         DOMHelper.insertScript("scriptlets/Community/Market/buyOrders.js");
 
-        this.#queue = this.#queue.then(() => this.#saveFromPage()).catch(e => console.error(e));
+        this.#queue = this.#queue.then(() => this.#saveFromPage()).catch(e => console.error(e)).then(() => this.#report());
+    }
+
+    #report(): void {
+        window.dispatchEvent(new Event(OrdersChanged));
     }
 
     async #saveFromPage(): Promise<void> {

@@ -12,6 +12,8 @@ import FMarketBid from "@Content/Features/Community/Market/FMarketBid";
 import FBuyOrders from "@Content/Features/Community/Market/FBuyOrders";
 import FGemCost from "@Content/Features/Community/Market/FGemCost";
 import FFoilGemValue from "@Content/Features/Community/Market/FFoilGemValue";
+import FFlipLine from "@Content/Features/Community/Market/FFlipLine";
+import FOrderCheck from "@Content/Features/Community/Market/FOrderCheck";
 import FReceivedPrices from "@Content/Features/Community/Market/FReceivedPrices";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
@@ -20,12 +22,14 @@ export const enum MarketPage {
     Home,
     Search,
     Listing,
+    BuyOrders,
     Other
 }
 
 export const enum EItemClass {
     Card = "item_class_2",
     Background = "item_class_3",
+    Emoticon = "item_class_4",
     BoosterPack = "item_class_5"
 }
 
@@ -115,6 +119,8 @@ export default class CMarket extends Context {
             this.currentPage = MarketPage.Home;
         } else if (currentUrl.pathname.match(/\/search\/?$/)) {
             this.currentPage = MarketPage.Search;
+        } else if (currentUrl.pathname.match(/\/market\/buyorders\/?$/)) {
+            this.currentPage = MarketPage.BuyOrders;
         } else if ((m = currentUrl.pathname.match(/\/market\/listings\/(\d+)\/([^\/]+)/))) {
             this.currentPage = MarketPage.Listing;
             this.appid = Number(m[1]);
@@ -173,6 +179,8 @@ export async function run(): Promise<void> {
         FBuyOrders,
         FGemCost,
         FFoilGemValue,
+        FFlipLine,
+        FOrderCheck,
         FReceivedPrices
     ]);
     context.setReady();

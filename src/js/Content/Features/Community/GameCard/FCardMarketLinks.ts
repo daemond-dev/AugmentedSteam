@@ -12,6 +12,9 @@ import MarketNote from "@Content/Features/Community/GameCard/Components/MarketNo
 import BoosterPackPrice from "@Content/Features/Community/GameCard/Components/BoosterPackPrice.svelte";
 import MissingCardBids from "@Content/Features/Community/GameCard/Components/MissingCardBids.svelte";
 import BuyOrdersError from "@Content/Features/Community/GameCard/Components/BuyOrdersError.svelte";
+import FoilGems from "@Content/Features/Community/GameCard/FoilGems.svelte";
+import FoilGemsNote from "@Content/Features/Community/GameCard/Components/FoilGemsNote.svelte";
+import SoldCounts from "@Content/Modules/Market/SoldCounts";
 import GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
 import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
@@ -98,6 +101,15 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             return null;
         });
 
+        const foils = this.context.user.isSignedIn
+            ? new FoilGems(this.context.appid, assets, craft.then(value => value?.sack ?? null))
+            : null;
+        const sales = SoldCounts.getAllRecent(753).catch(e => {
+            console.error(e);
+            return {};
+        });
+        const isClosed = status.then(value => value === "closed");
+
         let badgeCompletion: BadgeCompletion|null = null;
         if (CommunityUtils.userIsOwner(this.context.user)) {
             const target = document.querySelector(".badge_content.gamecard_details");
@@ -126,9 +138,12 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             if (index === 0) {
                 mount(MissingCardBids, {target, anchor, props: {bids}});
             }
-            mount(BoosterPackBid, {target, props: {bids, orders, pack}}); // on its own line, both show the same bid
+            mount(BoosterPackBid, {target, props: {bids, orders, pack, sales, isClosed}}); // on its own line, both show the same bid
             if (index === 0) {
                 mount(BoosterPackCraftNote, {target, props: {craft}});
+                if (foils) {
+                    mount(FoilGemsNote, {target, props: {foils}});
+                }
                 if (orders) {
                     mount(BuyOrdersError, {target, props: {orders}});
                 }
@@ -156,6 +171,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     status,
                     bids,
                     orders,
+                    foils: this.context.isFoil ? foils : null,
                     isMissing: isUnowned,
                     onprice: (price: Price) => {
                         if (isUnowned && badgeCompletion) {
@@ -168,9 +184,10 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
     }
 
-    /** The prices come first. A closed market has no orders. */
+    /** The prices come first. Orders of a closed market can't be filled, so only the saved ones are shown and none are loaded. */
     async #loadOrders(orders: GameOrders, status: Promise<GameMarketStatus>): Promise<void> {
         if (await status === "closed") {
+            await orders.refresh();
             return;
         }
         await orders.load();

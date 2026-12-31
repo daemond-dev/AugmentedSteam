@@ -64,6 +64,12 @@ export default class BuyOrders {
         return saved?.steamId === steamId ? saved.orders : null;
     }
 
+    /** When the list was loaded from Steam, not when it was last changed here */
+    static async getLoadedAt(steamId: string): Promise<number|null> {
+        const saved = await LocalStorage.get("buy_orders");
+        return saved?.steamId === steamId ? saved.loadedAt ?? Math.max(0, saved.expiry - MaxAge) : null;
+    }
+
     /** @param loadedAt Older than the last change: the list is only good for now, and loaded again the next time */
     private static async save(steamId: string, orders: TBuyOrder[], loadedAt: number): Promise<void> {
         await this.change(async () => {

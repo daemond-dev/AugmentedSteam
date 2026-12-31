@@ -50,7 +50,6 @@
                 <div title="What you receive at that price after fees, minus the lowest listing.">
                     Buy at the lowest listing and sell at the {value.next ? "next one" : "usual price"}: {value.profit}
                 </div>
-                <div>Steam doesn't let you sell it again for 7 days.</div>
             {:else if value.listing}
                 <div title="Other copies can be for sale at the same price, and those sell first.">Lowest listing: {value.listing}</div>
             {:else if value.ratio !== null}
