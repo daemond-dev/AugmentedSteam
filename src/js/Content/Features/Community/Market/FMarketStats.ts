@@ -1,4 +1,5 @@
 import Feature from "@Content/Modules/Context/Feature";
+import {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import type CMarket from "@Content/Features/Community/Market/CMarket";
 import MarketStats from "@Content/Features/Community/Market/Components/MarketStats.svelte";
 import Settings from "@Core/Storage/Settings.svelte";
@@ -24,6 +25,15 @@ export default class FMarketStats extends Feature<CMarket> {
     }
 
     #mountStats() {
+        // Only on the market's first page. Steam changes pages without loading a new one.
+        if (this.context.currentPage !== MarketPage.Home) {
+            if (this.#stats) {
+                unmount(this.#stats);
+                this.#stats = null;
+            }
+            return;
+        }
+
         const target = document.querySelector(SelectorMap.market.header);
         if (!target) {
             throw new MountTargetError();

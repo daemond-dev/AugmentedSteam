@@ -11,10 +11,14 @@ export interface CraftAccount {
 }
 
 /** The name on Steam's own page, empty when the page doesn't have it */
-export function getAccountName(): string {
-    // The second one is in the menu on phones
-    const node = document.querySelector("#account_pulldown") ?? document.querySelector(".responsive_menu_user_persona");
-    return node?.textContent?.trim() ?? "";
+export function getAccountName(root: ParentNode = document): string {
+    const name = root.querySelector("#account_pulldown")?.textContent?.trim();
+    if (name) {
+        return name;
+    }
+    // The menu on phones. Its links are the picture, the name and "View profile" outside of this block.
+    const links = [...root.querySelectorAll(".responsive_menu_user_persona .persona a")];
+    return links.map(link => link.textContent?.trim() ?? "").filter(text => text).pop() ?? "";
 }
 
 export function getAccountLabel({steamId, name}: Pick<PackAccount, "steamId"|"name">): string {
