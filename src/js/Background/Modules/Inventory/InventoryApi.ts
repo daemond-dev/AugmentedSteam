@@ -41,10 +41,11 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
 
         let hasMoreItems = false;
         do {
-            const result: InventoryResponse|null = await SteamQueue.run(
-                () => this.loadPage(url),
-                {delay: hasMoreItems ? PageDelay : undefined}
-            );
+            if (hasMoreItems) {
+                // Between these pages only. In the queue it would start again with each request of a page that loads prices.
+                await new Promise(resolve => setTimeout(resolve, PageDelay));
+            }
+            const result: InventoryResponse|null = await SteamQueue.run(() => this.loadPage(url));
 
             if (!result?.success) {
                 // Saving only a part would show too few copies for an hour

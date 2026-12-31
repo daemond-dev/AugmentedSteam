@@ -12,6 +12,7 @@ import BlockingWaitDialog from "@Core/Modals/BlockingWaitDialog";
 import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
 import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
+import {getReloadMessage} from "@Content/Modules/Market/loadError";
 import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
@@ -44,7 +45,7 @@ export default class CBadges extends Context {
         this.pageUpdateEvent.dispatch();
     }
 
-    /** @throws RateLimitError */
+    /** @throws when none of the pages can load, with a message for the user */
     async *eachBadgePage(): AsyncGenerator<DocumentFragment> {
 
         let loaded: number = 1;
@@ -83,6 +84,10 @@ export default class CBadges extends Context {
                     this.saveLevels(dom);
                     yield dom;
                 } catch (err) {
+                    const message = getReloadMessage();
+                    if (message) {
+                        throw new Error(message);
+                    }
                     if (err instanceof RateLimitError) {
                         throw err; // none of the other pages would load either
                     }
