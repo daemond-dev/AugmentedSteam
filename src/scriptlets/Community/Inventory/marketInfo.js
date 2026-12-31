@@ -118,6 +118,49 @@
         }));
     }
 
+    /** After an item was sold, turned into gems or unpacked, with Steam's own buttons or the extension's one for gems */
+    function dispatchGone(url, data, result) {
+        const [, action] = String(url).match(/\/(market\/sellitem|ajaxgrindintogoo|ajaxunpackbooster)\/?(?:\?|$)/) ?? [];
+        // Steam only looks at the status for the other two
+        const isDone = Number(result?.success ?? (action === "market/sellitem" ? 0 : 1)) === 1;
+        if (!action || !isDone) {
+            return;
+        }
+        const params = new URLSearchParams(data);
+        const assetId = params.get(action === "ajaxunpackbooster" ? "communityitemid" : "assetid");
+        if (!assetId || (action === "market/sellitem" && params.get("appid") !== "753")) {
+            return;
+        }
+        for (let left = Number(params.get("amount") ?? 1); left > 0; left--) {
+            document.dispatchEvent(new CustomEvent("as_itemGone", {detail: assetId}));
+        }
+    }
+
+    $J(document).ajaxSuccess?.((_event, xhr, {url, data}) => {
+        if (typeof data === "string") {
+            dispatchGone(url, data, xhr.responseJSON);
+        }
+    });
+
+    // Steam's newer window to sell items
+    const pageFetch = window.fetch;
+    window.fetch = function(...args) {
+        const response = pageFetch.apply(this, args);
+        const [url, options] = args;
+        // The extension's own requests have a referrer. They only come through here in the phone app, and update the list themselves.
+        if (options?.body instanceof URLSearchParams && !options.referrer) {
+            const data = options.body.toString();
+            response
+                .then(async reply => {
+                    if (reply.ok) {
+                        dispatchGone(url, data, await reply.clone().json());
+                    }
+                })
+                .catch(() => {}); // Steam handles it
+        }
+        return response;
+    };
+
     const observer = new MutationObserver(() => {
         dispatchMarketInfo();
     });

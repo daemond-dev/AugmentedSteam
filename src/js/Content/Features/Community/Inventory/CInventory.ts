@@ -1,6 +1,7 @@
 import FInventoryGoTo from "./FInventoryGoTo";
 import FBoosterBadgeLink from "./FBoosterBadgeLink";
 import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
+import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import DOMHelper from "@Content/Modules/DOM/DOMHelper";
 import ASEventHandler from "@Content/Modules/Events/ASEventHandler";
 import Context, {type ContextParams} from "@Content/Modules/Context/Context";
@@ -45,6 +46,15 @@ export default class CInventory extends Context {
         document.addEventListener("as_marketInfo", (e: CustomEvent<MarketInfo|null>) => {
             this.onMarketInfo.dispatch(e.detail);
         });
+
+        const {user} = this;
+        if (this.myInventory && user.isSignedIn) {
+            // @ts-ignore
+            document.addEventListener("as_itemGone", (e: CustomEvent<string>) => {
+                // The saved list of items still has it
+                InventoryApiFacade.removeAsset(user.steamId, e.detail).catch(e => console.error(e));
+            });
+        }
 
         DOMHelper.insertScript("scriptlets/Community/Inventory/marketInfo.js");
     }
