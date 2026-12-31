@@ -20,6 +20,7 @@
     const LargeMaxAge = 24 * 60 * Minute;
     const Cooldown = 15 * Minute;
     const MaxSaved = 12;
+    const ReloadSuffix = "~reload"; // a reload is saved under its own key until it has everything
     const LimitedKey = "as_trade_limited_until";
     const GoneKey = "as_trade_gone";
 
@@ -106,10 +107,38 @@
             });
         },
 
+        /** A finished reload takes the place of the copy that was kept until now, in one step */
+        replace(key, fromKey, id) {
+            return this.run("readwrite", (metas, parts) => {
+                const request = metas.get(fromKey);
+                request.onsuccess = () => {
+                    const meta = request.result;
+                    if (meta?.id !== id || meta.next !== null) {
+                        return;
+                    }
+                    const loaded = parts.getAll(this.range(fromKey));
+                    loaded.onsuccess = () => {
+                        if (loaded.result.length !== meta.partCount) {
+                            return;
+                        }
+                        parts.delete(this.range(key));
+                        loaded.result.forEach((data, index) => parts.put(data, [key, index]));
+                        metas.put({...meta, key});
+                        metas.delete(fromKey);
+                        parts.delete(this.range(fromKey));
+                    };
+                };
+            });
+        },
+
         async cleanUp() {
-            const metas = await this.run("readonly", meta => meta.getAll());
+            const all = await this.run("readonly", meta => meta.getAll());
+            // A reload that never finished is of no use to a later page
+            const unfinished = all.filter(meta => meta.key.endsWith(ReloadSuffix));
+            const metas = all.filter(meta => !unfinished.includes(meta));
             metas.sort((a, b) => b.savedAt - a.savedAt);
             const outdated = metas.filter((meta, i) => i >= MaxSaved || Date.now() - meta.savedAt > LargeMaxAge);
+            outdated.push(...unfinished.filter(meta => Math.abs(Date.now() - meta.savedAt) > SmallMaxAge));
             for (const meta of outdated) {
                 await this.remove(meta.key);
             }
@@ -191,6 +220,7 @@
             const count = contextData?.[appid]?.rgContexts?.[contextid]?.asset_count;
             this.count = count === undefined || count === null ? null : Number(count);
             this.key = [g_steamID, isTheirs ? g_ulTradePartnerSteamID : g_steamID, appid, contextid].join("_");
+            this.saveKey = this.key;
 
             this.reset();
             this.saving = Promise.resolve();
@@ -302,8 +332,12 @@
                 localStorage.setItem(GoneKey, JSON.stringify({...gone, [this.key]: {ids, at: Date.now()}}));
             }
             if (this.count !== null) {
-                const {key, count, savedAt, next, partCount, saveId: id} = this;
+                const {saveKey: key, count, savedAt, next, partCount, saveId: id} = this;
                 this.saving = this.saving.then(() => store.addPart({key, count, savedAt, next, partCount, id}, text)).catch(() => {});
+                if (next === null && key !== this.key) {
+                    this.saveKey = this.key;
+                    this.saving = this.saving.then(() => store.replace(this.key, key, id)).catch(() => {});
+                }
             }
             return part;
         }
@@ -479,6 +513,8 @@
             }
             const previous = {...this};
             this.reset();
+            // The saved copy stays until this one is complete: failing or stopping part way must not cost it
+            this.saveKey = this.key + ReloadSuffix;
             this.isLoading = true;
             sendState();
 
@@ -489,6 +525,8 @@
                     sendState();
                 } while (this.next !== null && !this.canShow());
             } catch {
+                const {saveKey} = this;
+                this.saving = this.saving.then(() => store.remove(saveKey)).catch(() => {});
                 Object.assign(this, previous, {isLoading: false, hasFailed: true}); // that list is still shown
                 sendState();
                 return;
@@ -533,6 +571,7 @@
             const isTraded = getOffered(loader.isTheirs).some(asset => String(asset.appid) === loader.appid);
             if (!loader.isTheirs || (isTraded && !loader.isLarge)) {
                 store.remove(loader.key).catch(() => {});
+                store.remove(loader.key + ReloadSuffix).catch(() => {});
             }
         }
     }

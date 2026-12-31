@@ -67,14 +67,15 @@
     }
 
     onMount(() => {
-        if (loadOnMount) {
-            MarketHistory.getSaved(steamId).then(saved => {
-                if (saved?.isComplete && !promise) {
-                    totals = saved.totals;
+        // What's saved is shown without a request. Newer sales and purchases are added on a click, or by themselves with the option.
+        MarketHistory.getSaved(steamId).then(saved => {
+            if (saved?.isComplete && !promise) {
+                totals = saved.totals;
+                if (loadOnMount) {
                     promise = load(MaxAutomaticPages);
                 }
-            });
-        }
+            }
+        });
         return () => abortController.abort(); // what's loaded by then is saved
     });
 
@@ -88,7 +89,9 @@
     <header>
         {L(__market_marketTransactions)}
 
-        {#if promise}
+        {#if !promise && totals}
+            <SmallSteamButton onclick={() => promise = load()}>Update</SmallSteamButton>
+        {:else if promise}
             {#await promise}
                 <div role="status">
                     {L(__loading)}
@@ -112,7 +115,7 @@
         {/if}
     </header>
 
-    {#if !promise}
+    {#if !promise && !totals}
         <div>
             <LargeSteamButton onclick={onload}>{L(__market_loadMarketStats)}</LargeSteamButton>
             <p>Loads your market history, 50 transactions every 2 seconds. You can leave this page and load the rest later.</p>
@@ -157,6 +160,7 @@
 <style>
     section {
         width: var(--store-page-width);
+        max-width: 100%;
         box-sizing: border-box;
         background: rgb(from var(--color-dull-1) r g b / 20%);
         padding: var(--spacing-5);
@@ -165,6 +169,7 @@
 
     header {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
         box-sizing: border-box;
         color: var(--color-text-body-title);
@@ -216,6 +221,26 @@
 
         & div {
             font-size: var(--text-size-4);
+        }
+    }
+
+    /* A phone: the three numbers next to each other in a smaller size, on a second row if they still don't fit */
+    @media (max-width: 500px) {
+        section {
+            padding: var(--spacing-3, 12px);
+        }
+
+        ul {
+            flex-wrap: wrap;
+            gap: var(--spacing-2, 8px) var(--spacing-5, 24px);
+
+            & li {
+                font-size: var(--text-size-6, 20px);
+            }
+
+            & div {
+                font-size: var(--text-size-3, 12px);
+            }
         }
     }
 </style>
