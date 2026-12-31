@@ -24,7 +24,8 @@ export interface RecentSales {
 }
 
 interface SavedRecentSales extends RecentSales {
-    currency: string
+    currency: string,
+    at?: number // when the history was loaded
 }
 
 interface PriceHistory {
@@ -64,7 +65,9 @@ export default class SoldCounts {
         const result: Record<string, RecentSales> = {};
         for (const [key, {recent, expiry}] of Object.entries(await LocalStorage.get("sold_counts") ?? {})) {
             // Older saved ones have no count of 90 days
-            if (recent?.longCount !== undefined && recent.currency === currency && key.startsWith(`${appid}/`) && expiry > now) {
+            // A newer count of 24 hours keeps the entry, the history still gets old
+            const isRecent = expiry > now && (recent?.at === undefined || recent.at > now - MaxAge);
+            if (recent?.longCount !== undefined && recent.currency === currency && key.startsWith(`${appid}/`) && isRecent) {
                 result[key.slice(`${appid}/`.length)] = {count: recent.count, median: recent.median, longCount: recent.longCount, expected: recent.expected ?? null, usual: recent.usual};
             }
         }
@@ -84,7 +87,9 @@ export default class SoldCounts {
                 Object.entries(await LocalStorage.get("sold_counts") ?? {}).filter(([, {expiry}]) => expiry > now)
             );
             if ((counts[key]?.expiry ?? 0) < expiry) {
-                const known = recent ?? counts[key]?.recent; // only comes with the history
+                const old = counts[key];
+                // Only comes with the history. Older saved ones don't say when, they can't be newer than their entry.
+                const known = recent ? {...recent, at: loadedAt} : old?.recent && {...old.recent, at: old.recent.at ?? old.expiry - MaxAge};
                 counts[key] = {data: count, expiry, ...known ? {recent: known} : {}};
                 await LocalStorage.set("sold_counts", counts);
             }

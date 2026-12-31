@@ -153,7 +153,7 @@
                 <span>{getMarkedText()}</span>
                 <SmallSteamButton onclick={toggle}>{isHidden ? "Show" : "Hide"} {marked === 1 ? "it" : "them"}</SmallSteamButton>
             {:else if unknown.length === 0}
-                <span>All games here can be bought and sold on the market.</span>
+                <span>The cards of all games here can be bought and sold on the market.</span>
             {/if}
             {#if requests > 0}
                 <SmallSteamButton onclick={load}>

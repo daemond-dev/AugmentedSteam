@@ -26,11 +26,13 @@ export default class CacheApi implements MessageHandlerInterface{
                 "sold_counts",
                 "missing_items",
                 "craftable_games",
-                "craftable_packs"
+                "craftable_packs",
+                "badge_levels_others"
             );
         }
         await LocalStorage.remove(
             "currency",
+            "wallet_currency",
             "inventory",
             "buy_orders",
             "buy_orders_placed",

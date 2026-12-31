@@ -87,6 +87,8 @@ export interface LocalStorageSchema extends StorageSchema {
         packs: Array<{appid: number, name: string, gems: number, availableAt: string|null}>
     }>,
     price_currency: string, // of the saved bids
+    wallet_currency: string, // read from a page with the user's wallet, "currency" can also be a guess
+    badge_levels_others: Record<string, Record<string, {level: number, changedAt: number}>>, // by Steam ID, of the accounts that aren't the one in badge_levels
     gem_price_retry: number,
     gem_values: Record<string, number>, // gems an item can be turned into
     gem_type_values: Record<string, { // by game, item type and border, "782250/16/1"
@@ -110,7 +112,8 @@ export interface LocalStorageSchema extends StorageSchema {
             longCount?: number,
             expected?: number|null,
             usual?: number|null,
-            currency: string
+            currency: string,
+            at?: number // when the history was loaded, missing in older ones
         }
     }>,
     set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game

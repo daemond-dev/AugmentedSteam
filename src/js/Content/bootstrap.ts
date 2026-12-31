@@ -136,8 +136,9 @@ export async function bootstrap(config: {
             CurrencyManager.init()
         ]);
 
-        // The store can show the currency of another country
-        if (window.location.hostname === "steamcommunity.com" && CurrencyManager.storeCurrency) {
+        // Only for the currency of the wallet. Without one it's a guess, and the store can show the currency of another country.
+        if (window.location.hostname === "steamcommunity.com" && CurrencyManager.storeCurrency
+            && await LocalStorage.get("wallet_currency") === CurrencyManager.storeCurrency) {
             await keepBidsIn(CurrencyManager.storeCurrency).catch(e => console.error(e));
         }
     } catch (err) {

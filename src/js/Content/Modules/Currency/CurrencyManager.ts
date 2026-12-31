@@ -104,6 +104,7 @@ export default class CurrencyManager {
     private static async _saveWalletCurrency(code: string): Promise<void> {
         try {
             await LocalStorage.set("currency", {data: code, expiry: TimeUtils.now() + WalletCurrencyMaxAge});
+            await LocalStorage.set("wallet_currency", code);
         } catch (err) {
             console.error(err);
         }

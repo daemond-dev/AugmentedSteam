@@ -12,7 +12,9 @@ export default class BadgeLevels {
 
     static async getSaved(steamId: string): Promise<BadgeLevelMap> {
         const saved = await LocalStorage.get("badge_levels");
-        return saved?.steamId === steamId ? saved.levels : {};
+        return saved?.steamId === steamId
+            ? saved.levels
+            : (await LocalStorage.get("badge_levels_others"))?.[steamId] ?? {};
     }
 
     private static async save(steamId: string, levels: Record<string, number>): Promise<void> {
@@ -28,6 +30,12 @@ export default class BadgeLevels {
                 if (!previous || level > previous.level) {
                     saved[key] = {level, changedAt: previous ? Date.now() : 0};
                 }
+            }
+            // The levels of another account are put aside, they're still right when it signs in again
+            const last = await LocalStorage.get("badge_levels");
+            if (last && last.steamId !== steamId) {
+                const {[steamId]: _, ...others} = await LocalStorage.get("badge_levels_others") ?? {};
+                await LocalStorage.set("badge_levels_others", {...others, [last.steamId]: last.levels});
             }
             await LocalStorage.set("badge_levels", {steamId, levels: saved});
         });

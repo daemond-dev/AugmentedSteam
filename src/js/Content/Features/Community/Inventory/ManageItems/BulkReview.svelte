@@ -8,6 +8,7 @@
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import RefusedError from "@Content/Modules/Market/RefusedError";
+    import SignedOutError from "@Content/Modules/Market/SignedOutError";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
@@ -154,7 +155,7 @@
     }
 
     function getErrorMessage(e: unknown, name: string|null): string {
-        if (e instanceof RateLimitError) {
+        if (e instanceof RateLimitError || e instanceof SignedOutError) {
             return e.message;
         }
         if (name === null) {
@@ -353,7 +354,7 @@
                         refused = new Set([...refused, job.assetId]);
                         oncopies(job.item.hash, (selection.get(job.item.hash) ?? 1) - 1);
                         gemValues = await ItemActions.getSavedGemValues(); // without the one that was refused
-                    } else if (!(e instanceof RateLimitError) && !(e instanceof OutdatedError) && !(e instanceof DOMException && e.name === "AbortError")) {
+                    } else if (!(e instanceof RateLimitError) && !(e instanceof OutdatedError) && !(e instanceof SignedOutError) && !(e instanceof DOMException && e.name === "AbortError")) {
                         // Counts as gone, trying again could cost one copy too many
                         await remove(job);
                     }
@@ -526,7 +527,7 @@
                 {:else}
                     You can't turn gems back into items.
                 {/if}
-                This sends Steam {readyCopies} {readyCopies === 1 ? "request" : "requests"} and takes about {formatDuration(readyCopies)}. Keep this panel open until it's done.
+                This sends Steam {readyCopies} {readyCopies === 1 ? "request" : "requests"} and takes about {formatDuration(readyCopies)}. Keep this page open until it's done.
                 If your list of items is out of date, it's loaded again first. That's 1 more request and about 5 seconds for every 2,000 items.
             </div>
         {/if}

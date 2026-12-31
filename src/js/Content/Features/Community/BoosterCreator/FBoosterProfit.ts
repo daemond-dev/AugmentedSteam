@@ -38,11 +38,11 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
 
         // Badge pages don't say which packs can be crafted, and Steam doesn't know about the user's other accounts
         const {user} = this.context;
-        const name = getAccountName();
+        let name = getAccountName();
         let others: CraftAccount[] = [];
         if (user.isSignedIn) {
             try {
-                await CraftablePacks.save(user.steamId, name, own);
+                name = await CraftablePacks.save(user.steamId, name, own);
                 others = await CraftablePacks.getOthers(user.steamId);
             } catch (e) {
                 console.error(e); // the list works without them
