@@ -1,13 +1,16 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
-import getCardAverage, {type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import getCardAverage, {FewListings, type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import {getBidPrice, getStep} from "@Content/Modules/Market/bidPrice";
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import type {CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
-import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+import type {PriceStep, TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 import {isBidProfit, isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
-import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/profit";
+import {getGemsCost, getPackProfit, getReceived, getSackPrice, type GemBasis} from "@Content/Modules/Market/profit";
+
+const HighListing = 1.5; // times the usual price, the same line as for a card that's listed far above its set
 
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
 export const PacksChanged = "as_packsChanged";
@@ -69,6 +72,17 @@ export interface PackRow extends Pack {
     pastBidProfits: number, // and how many of those from selling to the highest bid, the others only if listed
     pastFlips: number, // and from buying it at the highest bid
     lastCheck: PackCheck|null,
+    openBid: number|null, // the highest bid when it's loaded, 0 for none. Null when it isn't.
+    openBidLimit: number|null, // the most a buy order can pay and still leave something after three average cards are sold
+    canBidToOpen: boolean, // a bid one step over the highest is within that
+    crafters: number, // accounts that can craft it today
+    topCopies: number|null, // how many the highest bid wants
+    profitForAll: number|null, // every account crafts one and sells it to the bids, each copy to the best bid that's left. Null when the bids aren't known that far.
+    nextBid: number|null, // the bid the second copy sells to when it's a lower one
+    buyProfit: number|null, // bought at the lowest listing and sold at the usual price
+    listingCopies: number|null, // for sale at the lowest listing
+    fewListed: boolean, // one or two copies for sale, their price says little
+    listingRatio: number|null, // the lowest listing divided by the usual price, only when it's far above it
     status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"|"closed"
 }
 
@@ -93,7 +107,26 @@ export interface PackData {
     games: ReadonlyMap<number, boolean>, // the same for all items of a game
     sack: TMarketBid|null,
     cardTimes?: ReadonlyMap<number, number>, // when a game's cards were loaded
-    results?: PackChecks
+    results?: PackChecks,
+    gemBasis?: GemBasis // which price of the sack the gems are counted at, its lowest listing when missing
+}
+
+/**
+ * What a number of copies brings when each one is sold to the best bid that's left.
+ * Null when the saved bids don't reach that far, only the first few prices are kept.
+ */
+export function getReceivedFor(steps: PriceStep[], copies: number): number|null {
+    let left = copies;
+    let total = 0;
+    for (const [price, wanted] of steps) {
+        const sold = Math.min(left, wanted);
+        total += sold * getReceived(price);
+        left -= sold;
+        if (left === 0) {
+            return total;
+        }
+    }
+    return null;
 }
 
 /** Steam puts the names on the page as HTML */
@@ -140,7 +173,7 @@ export function isPackOpen(appid: number, hash: string, {isOpen, games}: Pick<Pa
     return isOpen[hash] ?? (games.get(appid) === false ? false : undefined);
 }
 
-function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results}: PackData): PackRow {
+function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results, gemBasis = "listing"}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const checks = results?.[pack.appid] ?? [];
     const hash = price?.hash ?? getPackHash(pack);
@@ -169,7 +202,11 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         pastProfits: checks.filter(isCraftProfit).length,
         pastBidProfits: checks.filter(isBidProfit).length,
         pastFlips: checks.filter(isFlipProfit).length,
-        lastCheck: checks[checks.length - 1] ?? null
+        lastCheck: checks[checks.length - 1] ?? null,
+        openBid: null, openBidLimit: null, canBidToOpen: false,
+        crafters: Number(pack.isMine && pack.availableAt === null) + pack.others.filter(({availableAt}) => availableAt === null).length,
+        topCopies: null, profitForAll: null, nextBid: null,
+        buyProfit: null, listingCopies: null, fewListed: false, listingRatio: null
     };
 
     // The bid is usually newer, the last copy could have been sold since the prices were loaded.
@@ -192,14 +229,26 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     if (isUnsure) {
         row.wanted = null;
     }
-    if (!sack || sack.lowestListing <= 0) {
+    const sackPrice = sack ? getSackPrice(sack, gemBasis) : null;
+    if (!sack || sackPrice === null) {
         return row;
     }
-    row.cost = getGemsCost(pack.gems, sack.lowestListing);
+    row.cost = getGemsCost(pack.gems, sackPrice);
 
     // A cheaper copy sells first. Anybody can ask for a high price, so a listing alone says nothing about what people pay.
     const listing = !isListed ? 0 : lister ? lister.lowestListing : Math.round((price?.value ?? 0) * 100);
     const expected = recent[hash]?.expected ?? null;
+    // One or two sellers can ask anything. It's a note next to the sales, a small market can still be a good one.
+    row.fewListed = row.forSale !== null && row.forSale > 0 && row.forSale <= FewListings;
+    const usual = recent[hash]?.usual ?? recent[hash]?.median ?? null;
+    if (listing > 0 && usual && listing > usual * HighListing) {
+        row.listingRatio = listing / usual;
+    }
+    // The usual price is already the lowest of what people paid lately, so a falling price doesn't look cheap
+    if (listing > 0 && expected !== null && !isUnsure) {
+        row.buyProfit = getReceived(expected) - listing;
+        row.listingCopies = lister?.listingSteps?.[0]?.[0] === listing ? lister.listingSteps[0][1] : null;
+    }
     if ((isListed || isUnlisted) && !isUnsure) {
         row.listLimit = listing > 0 ? getReceived(listing) : Infinity;
     }
@@ -229,6 +278,15 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         if (Math.round(row.cards.highest * CardsPerBooster) > row.openCost) {
             row.cardsToCheck = row.cards.unchecked;
         }
+        // A buy order is a third way to a pack. One step under what the cards bring, so that something is left.
+        const limit = Math.floor(row.cards.average * CardsPerBooster) - getStep(sack.currency);
+        if (limit >= getBidPrice({...sack, amount: 0}, "lowest")) { // Steam takes no orders under that
+            row.openBidLimit = limit;
+        }
+    }
+    if (bid && !isUnsure) {
+        row.openBid = bid.amount;
+        row.canBidToOpen = row.openBidLimit !== null && getBidPrice(bid, "above") <= row.openBidLimit;
     }
 
     if (isUnlisted && notFound.has(hash)) {
@@ -237,9 +295,19 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         row.needsStatus = true;
         row.status = "unchecked";
     } else if (bid) {
-        row.profit = getPackProfit(pack.gems, bid, sack);
+        row.profit = getPackProfit(pack.gems, bid, sack, gemBasis);
         if (row.profit !== null) {
             row.received = getReceived(bid.amount);
+            // The highest bid often wants one copy. The second account's pack sells to the next one.
+            const steps = bid.bidSteps;
+            if (steps?.[0]?.[0] === bid.amount) {
+                row.topCopies = steps[0][1];
+                if (row.crafters > 1) {
+                    const total = getReceivedFor(steps, row.crafters);
+                    row.profitForAll = total === null ? null : total - row.crafters * row.cost;
+                    row.nextBid = row.topCopies < row.crafters ? steps[1]?.[0] ?? null : null;
+                }
+            }
         }
         row.status = row.profit === null ? "no-bids" : "checked";
     } else if (price?.value === null) {
@@ -311,7 +379,7 @@ export function getSetSize({gems}: Pack): number {
 }
 
 export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"received"|"profit"|"listProfit"
-    |"bid"|"listPrice"|"listReceived"|"flipProfit"|"openCost"|"openReceived"|"openProfit";
+    |"bid"|"listPrice"|"listReceived"|"flipProfit"|"openCost"|"openReceived"|"openBidLimit"|"openProfit";
 
 /** What isn't known goes last in both directions, equal ones keep their order */
 export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {

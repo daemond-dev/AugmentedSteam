@@ -12,15 +12,37 @@ export interface TMarketBid {
     currency: string,
     // Copies, not saved by older versions
     forSale?: number,
-    wanted?: number
+    wanted?: number,
+    // The first prices of each side with the copies at each, best price first. Not saved by older versions.
+    bidSteps?: PriceStep[],
+    listingSteps?: PriceStep[]
 }
+
+/** A price in hundredths and how many copies are wanted or for sale at it */
+export type PriceStep = [price: number, copies: number];
+
+const MaxSteps = 5; // of each side, a list of a thousand packs keeps them all
 
 interface OrderBook {
     amtMaxBuyOrder: number,
     amtMinSellOrder: number,
     eCurrency: number,
     cSellOrders?: number,
-    cBuyOrders?: number
+    cBuyOrders?: number,
+    rgCompactBuyOrders?: number[], // a price, then the copies at it, then the next price
+    rgCompactSellOrders?: number[]
+}
+
+/** Nothing when the list isn't the pairs it's expected to be */
+function getSteps(compact: number[]|undefined): PriceStep[]|null {
+    if (!Array.isArray(compact) || compact.length % 2 !== 0 || !compact.every(value => Number.isFinite(value) && value > 0)) {
+        return null;
+    }
+    const steps: PriceStep[] = [];
+    for (let i = 0; i < compact.length && steps.length < MaxSteps; i += 2) {
+        steps.push([compact[i]!, compact[i + 1]!]);
+    }
+    return steps;
 }
 
 /** Steam has no market page with this name */
@@ -53,7 +75,14 @@ export default class MarketBids {
     }
 
     private static parse(data: OrderBook): TMarketBid {
+        const amount = Number(data.amtMaxBuyOrder) || 0;
+        const lowestListing = Number(data.amtMinSellOrder) || 0;
+        // Only kept when they start at the same prices as the rest of the answer
+        const bidSteps = getSteps(data.rgCompactBuyOrders);
+        const listingSteps = getSteps(data.rgCompactSellOrders);
         return {
+            ...bidSteps && (bidSteps[0]?.[0] ?? 0) === amount ? {bidSteps} : {},
+            ...listingSteps && (listingSteps[0]?.[0] ?? 0) === lowestListing ? {listingSteps} : {},
             amount: Number(data.amtMaxBuyOrder) || 0,
             lowestListing: Number(data.amtMinSellOrder) || 0,
             currency: CurrencyManager.currencyIdToCode(data.eCurrency),

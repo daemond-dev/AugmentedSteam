@@ -65,6 +65,15 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         }
         mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {
             packs,
+            steamId: user.isSignedIn ? user.steamId : null,
+            // Steam's form changes these when a pack is made, so they're read again every time
+            getGems: async () => {
+                const [tradable, untradable] = (await Promise.all([
+                    SteamFacade.global<number|undefined>("CBoosterCreatorPage.sm_flUserTradableGooAmount"),
+                    SteamFacade.global<number|undefined>("CBoosterCreatorPage.sm_flUserUntradableGooAmount")
+                ])).map(amount => typeof amount === "number" ? Math.floor(amount) : NaN) as [number, number];
+                return Number.isFinite(tradable) && Number.isFinite(untradable) ? {tradable, untradable} : null;
+            },
             accounts: others.length > 0 ? [{steamId: user.steamId, name}, ...others.map(({steamId, name}) => ({steamId, name}))] : []
         }});
     }

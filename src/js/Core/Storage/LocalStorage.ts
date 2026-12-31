@@ -61,7 +61,9 @@ export interface LocalStorageSchema extends StorageSchema {
         lowestListing: number,
         currency: string,
         forSale?: number,
-        wanted?: number
+        wanted?: number,
+        bidSteps?: Array<[number, number]>, // the first prices of each side, each with its copies
+        listingSteps?: Array<[number, number]>
     }>>,
     buy_orders: { // the active ones
         steamId: string,
@@ -142,7 +144,7 @@ export interface LocalStorageSchema extends StorageSchema {
     }>,
     set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game
     card_values: Record<number, { // by game, its normal cards that are for sale
-        cards?: Array<{hash: string, price: number}>, // lowest listings in hundredths, missing in entries of an older version
+        cards?: Array<{hash: string, price: number, forSale?: number}>, // lowest listings in hundredths, missing in entries of an older version
         currency: string,
         expiry: number // an hour after it was loaded. It stays saved for a day, see CardValues.getKept.
     }>,

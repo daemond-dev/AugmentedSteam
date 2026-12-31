@@ -7,6 +7,7 @@ import type {RecentSales} from "@Content/Modules/Market/SoldCounts";
 const HighRatio = 1.5;
 const HighDifference = 2; // hundredths, the lowest prices are only a cent or two apart
 const MinToCompare = 3; // cards, with fewer there's no usual price
+export const FewListings = 2; // copies, one or two sellers can ask anything
 
 export interface CardAverage {
     average: number, // after fees, this and the ones below are in hundredths
@@ -15,7 +16,8 @@ export interface CardAverage {
     high: number,
     listed: number, // different cards that are for sale
     unchecked: string[], // market hashes of the ones that need their sales to say what they are worth
-    lowered: number // cards that count for less than their listing, because of their sales
+    lowered: number, // cards that count for less than their listing, because of their sales
+    thin: number // cards with so few copies for sale that one listing sets the price
 }
 
 function getMiddle(amounts: number[]): number {
@@ -62,6 +64,7 @@ export default function getCardAverage(cards: PricedCard[], sales: Record<string
         high: Math.max(...prices),
         listed: cards.length,
         unchecked,
-        lowered
+        lowered,
+        thin: cards.filter(({forSale}) => forSale !== undefined && forSale <= FewListings).length
     };
 }

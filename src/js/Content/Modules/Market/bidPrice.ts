@@ -13,7 +13,7 @@ export const BidHashes: Record<BidType, string> = {
 };
 
 /** In hundredths, even for currencies that don't use decimals */
-function getStep(currency: string): number {
+export function getStep(currency: string): number {
     return CurrencyManager.getCurrencyInfo(currency).format.places === 0 ? 100 : 1;
 }
 

@@ -13,7 +13,8 @@ const MaxGames = 40; // per request, keeps the address short
 /** A normal card with its lowest listing */
 export interface PricedCard {
     hash: string,
-    price: number // in hundredths
+    price: number, // in hundredths
+    forSale?: number // copies at any price, not saved by older versions
 }
 
 export interface CardGame {
@@ -100,8 +101,8 @@ export default class CardValues {
     /** @param assets Everything that's for sale of these games, foil cards and packs are left out */
     static async saveFromSearch(appids: number[], assets: TMarketSearchAsset[]): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
-        const prices: Map<number, Map<string, number>> = new Map(appids.map(appid => [appid, new Map()]));
-        for (const {strHash, strMinSellSubtotal, eCurrency} of assets) {
+        const prices: Map<number, Map<string, PricedCard>> = new Map(appids.map(appid => [appid, new Map()]));
+        for (const {strHash, strMinSellSubtotal, eCurrency, cSellOrders} of assets) {
             if (/ \((?:Foil|Foil Trading Card)\)$| Booster Pack$/.test(strHash)) {
                 continue;
             }
@@ -110,7 +111,7 @@ export default class CardValues {
             }
             const price = Math.round((Price.parseFromString(strMinSellSubtotal, currency)?.value ?? 0) * 100);
             if (price > 0) {
-                prices.get(parseInt(strHash))?.set(strHash, price);
+                prices.get(parseInt(strHash))?.set(strHash, {hash: strHash, price, ...Number.isFinite(cSellOrders) ? {forSale: cSellOrders} : {}});
             }
         }
 
@@ -121,7 +122,7 @@ export default class CardValues {
             );
             for (const [appid, cards] of prices) {
                 saved[appid] = {
-                    cards: Array.from(cards, ([hash, price]) => ({hash, price})),
+                    cards: Array.from(cards.values()),
                     currency,
                     expiry: now + MaxAge
                 };

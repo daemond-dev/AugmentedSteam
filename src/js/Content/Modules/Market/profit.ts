@@ -1,5 +1,6 @@
 import Currencies from "@Core/Currencies";
 import Price from "@Content/Modules/Currency/Price";
+import {getBidPrice} from "@Content/Modules/Market/bidPrice";
 import getReceivedAmount from "@Content/Modules/Market/getReceivedAmount";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import WalletFees from "@Content/Modules/Market/WalletFees";
@@ -13,6 +14,24 @@ export function hasKnownFees(currency: string|undefined): boolean {
     return (Currencies.find(({abbr}) => abbr === currency)?.format.places ?? 0) > 0;
 }
 
+/**
+ * Three prices for the same gems, all from the one saved answer about the sack:
+ * its lowest listing, a buy order one step over the highest bid, and what a sack sells for after fees.
+ * The last one is what gems the user already has are worth, since selling them is the other thing to do with them.
+ */
+export type GemBasis = "listing"|"bid"|"held";
+
+/** For a sack, in hundredths. Null when that side of the market is empty. */
+export function getSackPrice(sack: TMarketBid, basis: GemBasis): number|null {
+    if (basis === "listing") {
+        return sack.lowestListing > 0 ? sack.lowestListing : null;
+    }
+    if (sack.amount <= 0) {
+        return null;
+    }
+    return basis === "bid" ? getBidPrice(sack, "above") : getReceived(sack.amount);
+}
+
 /** What the gems cost when they're bought in sacks. Rounded, so that the numbers on the page add up. */
 export function getGemsCost(gems: number, sackPrice: number): number {
     return Math.round(gems * sackPrice / GemsPerSack);
@@ -24,11 +43,12 @@ export function getReceived(paid: number): number {
 }
 
 /** Making a booster pack from bought gems and selling it to the highest bid, null when that can't be said */
-export function getPackProfit(gems: number, bid: TMarketBid, sack: TMarketBid): number|null {
-    if (bid.amount < WalletFees.lowestPrice || sack.lowestListing <= 0 || bid.currency !== sack.currency || !hasKnownFees(bid.currency)) {
+export function getPackProfit(gems: number, bid: TMarketBid, sack: TMarketBid, basis: GemBasis = "listing"): number|null {
+    const sackPrice = getSackPrice(sack, basis);
+    if (bid.amount < WalletFees.lowestPrice || sackPrice === null || bid.currency !== sack.currency || !hasKnownFees(bid.currency)) {
         return null;
     }
-    return getReceived(bid.amount) - getGemsCost(gems, sack.lowestListing);
+    return getReceived(bid.amount) - getGemsCost(gems, sackPrice);
 }
 
 /** "+$0.05" or "-$0.12" */
