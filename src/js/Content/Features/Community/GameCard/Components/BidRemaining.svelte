@@ -33,7 +33,7 @@
     // A card with a buy order is on its way already
     const cards = $derived(allCards.filter(({marketHash}) => !orders?.had(marketHash)));
     const ordered = $derived(allCards.filter(({marketHash}) => orders?.has(marketHash)).length);
-    const ended = $derived(allCards.length - cards.length - ordered); // filled or cancelled
+    const ended = $derived(orders?.isLoaded ? allCards.length - cards.length - ordered : 0); // filled or cancelled
 
     let loading: BidType|null = $state(null);
     const loaded = $derived(cards.filter(card => card.bid).length);

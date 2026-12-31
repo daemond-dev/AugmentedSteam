@@ -2,7 +2,8 @@ import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
-import GemCosts, {SackHash} from "@Content/Modules/Market/GemCosts";
+import {SackHash} from "@Content/Modules/Market/GemCosts";
+import MarketBids from "@Content/Modules/Market/MarketBids";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
@@ -251,7 +252,7 @@ export default class ItemPrices {
         // Last, so that a failure doesn't hold up the games
         if (sack && !signal.aborted) {
             nextRequest();
-            const {lowestListing, currency} = await GemCosts.getSack();
+            const {lowestListing, currency} = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {signal}); // the user asked, so it isn't held back
             if (currency !== CurrencyManager.storeCurrency) {
                 throw new Error(`The gem price isn't in ${CurrencyManager.storeCurrency}`);
             }

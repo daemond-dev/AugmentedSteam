@@ -13,6 +13,17 @@ function findCard(orders: TBuyOrder[], appid: number, name: string, isFoil: bool
     }) ?? null;
 }
 
+/** When Steam made this page. The back button can show it as it was, in a new document. */
+function getPageTime(): number {
+    const key = `as_page_time_${location.pathname}${location.search}`;
+    const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    if (entry?.type === "back_forward") {
+        return Number(sessionStorage.getItem(key) ?? performance.timeOrigin);
+    }
+    sessionStorage.setItem(key, String(performance.timeOrigin));
+    return performance.timeOrigin;
+}
+
 export interface OwnedCard {
     name: string,
     marketHash: string|null // when it's for sale
@@ -25,7 +36,8 @@ export default class GameOrders {
     loading: boolean = $state(false);
     #orders: TBuyOrder[] = $state.raw([]);
     #seen: ReadonlySet<string> = $state.raw(new Set());
-    #isLoaded: boolean = false;
+    #isLoaded: boolean = $state(false);
+    readonly #pageTime: number = getPageTime();
 
     readonly #steamId: string;
     readonly #appid: number;
@@ -44,6 +56,7 @@ export default class GameOrders {
         this.loading = true;
         this.error = null;
         try {
+            await this.#addPlaced();
             this.#set(await this.#getOrders());
             this.#isLoaded = true;
         } catch (e) {
@@ -90,9 +103,7 @@ export default class GameOrders {
 
     /** What changed in other tabs. Sends nothing. */
     async refresh(): Promise<void> {
-        const placed = await BuyOrders.getPlacedSince(this.#steamId, performance.timeOrigin);
-        this.#seen = new Set([...this.#seen, ...placed]);
-
+        await this.#addPlaced();
         // After a failed load an old list would look like the current one
         const saved = this.#isLoaded ? await BuyOrders.getLatest(this.#steamId) : await BuyOrders.getSaved(this.#steamId);
         if (saved) {
@@ -100,6 +111,16 @@ export default class GameOrders {
             this.#isLoaded = true;
             this.error = null;
         }
+    }
+
+    async #addPlaced(): Promise<void> {
+        const placed = await BuyOrders.getPlacedSince(this.#steamId, this.#pageTime);
+        this.#seen = new Set([...this.#seen, ...placed]);
+    }
+
+    /** Without the list, nobody knows if an order is still active */
+    get isLoaded(): boolean {
+        return this.#isLoaded;
     }
 
     #set(orders: TBuyOrder[]): void {

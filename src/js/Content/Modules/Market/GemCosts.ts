@@ -50,7 +50,8 @@ export default class GemCosts {
                 }
             });
         } catch (e) {
-            if (!isWaiting && !(e instanceof RateLimitError)) {
+            // Without a connection (TypeError) Steam wasn't asked
+            if (!isWaiting && !(e instanceof RateLimitError) && !(e instanceof TypeError)) {
                 await LocalStorage.set("gem_price_retry", Date.now() + RetryDelay);
             }
             throw e;
