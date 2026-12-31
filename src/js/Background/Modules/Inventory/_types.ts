@@ -17,6 +17,8 @@ export interface Asset {
  * Only partial description of actual object returned from Steam
  */
 export interface Description {
+    sealed?: boolean|number,
+    sealed_type?: number, // 1 when it's listed on the market
     classid: string,
     instanceid: string
     icon_url: string,

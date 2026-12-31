@@ -46,6 +46,10 @@ export default function summarizeInventory({assets, descriptions}: InventoryData
         if (!description?.market_hash_name) {
             continue;
         }
+        // Already up for sale, so it can't be sold again or turned into gems. Steam's own inventory page marks these.
+        if (description.sealed && Number(description.sealed_type) === 1) {
+            continue;
+        }
 
         let item = items.get(description.market_hash_name);
         if (!item) {
