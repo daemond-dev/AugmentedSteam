@@ -48,6 +48,9 @@
 
     // Same setting as the Quick Sell button
     const difference = Math.round(Number(Settings.quickinv_diff) * 100) || 0;
+    const differencePrice = $derived(new Price(Math.abs(difference) / 100).toString());
+    // The usual difference of 0.01 doesn't show in currencies without decimals, Steam rounds to the next price down
+    const isDifferenceVisible = $derived(differencePrice !== new Price(0).toString());
 
     let priceBy: "listing"|"bid" = $state("listing");
     let bids: Record<string, TMarketBid> = $state.raw({});
@@ -397,8 +400,10 @@
             <input type="radio" value="listing" bind:group={priceBy}>
             {#if difference === 0}
                 Lowest price on the market
+            {:else if !isDifferenceVisible}
+                {difference < 0 ? "Just below" : "About"} the lowest price on the market
             {:else}
-                {new Price(Math.abs(difference) / 100).toString()} {difference < 0 ? "below" : "above"} the lowest price on the market
+                {differencePrice} {difference < 0 ? "below" : "above"} the lowest price on the market
             {/if}
         </label>
         <label>
