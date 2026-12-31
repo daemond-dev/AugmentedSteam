@@ -387,7 +387,8 @@
 
 
 <div class="bar">
-    <button type="button" class="btn_grey_grey btn_medium" class:btn_disabled={task !== null} disabled={task !== null} onclick={onback}>
+    <!-- The phone app presses this for its Back button -->
+    <button type="button" class="btn_grey_grey btn_medium" class:btn_disabled={task !== null} disabled={task !== null} onclick={onback} data-back>
         <span>Back to items</span>
     </button>
     <h2 tabindex="-1" bind:this={heading}>{action === "gems" ? "Turn into gems" : "Put up for sale"}</h2>
