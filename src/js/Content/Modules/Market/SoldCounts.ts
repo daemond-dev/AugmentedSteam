@@ -148,7 +148,8 @@ export default class SoldCounts {
 
         // The currency isn't named. It should be the one of the user's wallet, prices with another sign are left out.
         const currency = CurrencyManager.storeCurrency;
-        const symbol = Currencies.find(({abbr}) => abbr === currency)?.symbol;
+        const info = Currencies.find(({abbr}) => abbr === currency);
+        const symbol = info?.symbol ?? info?.format.symbolFormat; // the yuan only has the second one
         const isKnown = (prefix || suffix || "").trim() === symbol?.trim();
 
         const now = Date.now();
