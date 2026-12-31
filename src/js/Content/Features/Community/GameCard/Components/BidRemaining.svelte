@@ -31,8 +31,9 @@
 
     let prices: Map<string, number> = $state.raw(new Map());
     // A card with a buy order is on its way already
-    const cards = $derived(allCards.filter(({marketHash}) => !orders?.has(marketHash)));
-    const ordered = $derived(allCards.length - cards.length);
+    const cards = $derived(allCards.filter(({marketHash}) => !orders?.had(marketHash)));
+    const ordered = $derived(allCards.filter(({marketHash}) => orders?.has(marketHash)).length);
+    const ended = $derived(allCards.length - cards.length - ordered); // filled or cancelled
 
     let loading: BidType|null = $state(null);
     const loaded = $derived(cards.filter(card => card.bid).length);
@@ -49,7 +50,7 @@
         const quantities = result.searchParams.getAll("qty[]");
         result.searchParams.delete("qty[]");
         for (const [i, name] of names.entries()) {
-            result.searchParams.append("qty[]", orders?.has(name) ? "0" : quantities[i] ?? "1");
+            result.searchParams.append("qty[]", orders?.had(name) ? "0" : quantities[i] ?? "1");
         }
         return result.href;
     }
@@ -60,7 +61,7 @@
         total.data = found.length > 0
             ? ` (${formatCardsPrice(found.reduce((sum, price) => sum + price, 0), found.length, undefined, found.length < cards.length)})`
             : "";
-        link.href = ordered > 0 ? getUrl() : url;
+        link.href = cards.length < allCards.length ? getUrl() : url;
         link.style.display = cards.length > 0 ? "" : "none";
     });
 
@@ -122,11 +123,16 @@
         {/each}
         {#if ordered > 0}
             <span class="note">
-                {#if cards.length === 0}
+                {#if cards.length + ended === 0}
                     You have a buy order for every remaining card.
                 {:else}
                     Leaves out {ordered} {ordered === 1 ? "card" : "cards"} you have a buy order for.
                 {/if}
+            </span>
+        {/if}
+        {#if ended > 0}
+            <span class="note">
+                {ended === 1 ? "A buy order was" : `${ended} buy orders were`} filled or cancelled. Reload this page to update the remaining cards.
             </span>
         {/if}
         {#if error}

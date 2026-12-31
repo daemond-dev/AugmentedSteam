@@ -24,6 +24,7 @@ export default class GameOrders {
     error: string|null = $state(null);
     loading: boolean = $state(false);
     #orders: TBuyOrder[] = $state.raw([]);
+    #seen: ReadonlySet<string> = $state.raw(new Set());
     #isLoaded: boolean = false;
 
     readonly #steamId: string;
@@ -102,10 +103,16 @@ export default class GameOrders {
         this.#orders = orders.filter(({appid, marketHash}) =>
             appid === CommunityAppid && marketHash.startsWith(`${this.#appid}-`)
         );
+        this.#seen = new Set([...this.#seen, ...this.#orders.map(({marketHash}) => marketHash)]);
     }
 
     get pack(): TBuyOrder|null {
         return this.#orders.find(({marketHash}) => marketHash.endsWith(PackSuffix)) ?? null;
+    }
+
+    /** Also when it's gone since the page was opened. It could be filled, and the page doesn't show the card as owned until it's loaded again. */
+    had(marketHash: string): boolean {
+        return this.#seen.has(marketHash);
     }
 
     has(marketHash: string): boolean {

@@ -234,10 +234,8 @@
     }
 
     /** Prices last an hour, the review can stay open for longer */
-    async function checkPrices(jobs: Job[]): Promise<void> {
+    async function checkPrices(jobs: Job[], oldPrices: ItemPriceMap): Promise<void> {
         const hashes = new Set(jobs.map(({item}) => item.hash));
-        // Has to come first, both can change while something loads
-        const oldPrices = prices;
         const oldBids = bids;
         const savedPrices = await ItemPrices.getSaved();
         await readSaved();
@@ -320,10 +318,11 @@
         unconfirmed = 0;
 
         return perform("run", async signal => {
+            const oldPrices = prices; // can change while something loads
             await checkItems(jobs);
             signal.throwIfAborted();
             if (action === "sell") {
-                await checkPrices(jobs);
+                await checkPrices(jobs, oldPrices);
             }
 
             let lastActive = Date.now();
