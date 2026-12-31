@@ -110,6 +110,9 @@
         if (name?.endsWith("LoginError")) {
             return "Steam says you're signed out. Sign in, then reload this page.";
         }
+        if (e instanceof OtherAccountError) {
+            return "You signed in to another account since this page opened. Reload the page to see its items.";
+        }
         return getReloadMessage() ?? "Couldn't load your items. Wait a minute, then try again.";
     }
 
@@ -166,9 +169,18 @@
     // Items can be traded or used for a badge on other pages. The list was saved before this one opened, or before the user came back.
     let returnedAt = Date.now();
 
+    class OtherAccountError extends Error {}
+
     async function loadItems(refresh: boolean): Promise<void> {
         const old = items;
-        summary = await InventoryApiFacade.getItems(refresh);
+        const loaded = await InventoryApiFacade.getItems(refresh);
+        if (loaded.steamId !== user.steamId) {
+            // The prices, fees and badge levels here are of the account the page was opened with
+            summary = null;
+            selection = new Map();
+            throw new OtherAccountError();
+        }
+        summary = loaded;
         selection = withoutMissing(selection, old, summary.items);
     }
 
