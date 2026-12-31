@@ -8,7 +8,7 @@
     import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
     import {formatAge, getDaysSince, getLongGap, isOld} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
-    import {getMarketUrl, getPackHash, isPackOpen, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
+    import {getBadgeUrl, getMarketUrl, getPackHash, isPackOpen, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -224,6 +224,7 @@
 {#if pack}
     <section aria-label="Market prices for {pack.name}">
         <a href={link} target="_blank">{isMissing ? "Search the market for this game" : "View on the market"}</a>
+        <a href={getBadgeUrl(pack.appid)} target="_blank">View badge</a>
         {#if isMissing}
             <p>This pack wasn't found on the market. The game may have been renamed.</p>
         {:else if isClosed}
@@ -298,6 +299,10 @@
         color: #66c0f4;
     }
 
+    a + a {
+        margin-left: 16px;
+    }
+
     a:hover {
         text-decoration: underline;
     }
@@ -313,13 +318,16 @@
         color: #acb2b8;
     }
 
+    /* A number that moves to the next line on a phone starts under the price */
     dd {
+        display: flex;
+        flex-wrap: wrap;
+        column-gap: 8px;
         margin: 0;
         color: #ffffff;
     }
 
     dd span {
-        margin-left: 8px;
         color: #acb2b8;
         white-space: nowrap;
     }

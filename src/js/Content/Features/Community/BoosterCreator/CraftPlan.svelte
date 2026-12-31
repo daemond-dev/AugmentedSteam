@@ -1,6 +1,6 @@
 <script lang="ts">
     import {getCraftPlan, getLeftOut, getSackMoves, type PlanAccount, type PlanLine, type PlanSkip} from "@Content/Features/Community/BoosterCreator/craftPlan";
-    import {getBidProfit, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
+    import {getBadgeUrl, getBidProfit, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
     import {getAccountLabel, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
     import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -103,6 +103,8 @@
                 <span>{row.name}</span>
             {/if}
             <span class="amount">{formatProfit(profit, currency)}</span>
+            <a class="market btn_grey_grey btn_small_thin" href={getBadgeUrl(row.appid)}
+               target="_blank" rel="noopener" aria-label="Badge page of {row.name}"><span>Badge</span></a>
         </div>
         <div class="note">
             {row.gems.toLocaleString("en-US")} gems, {isListed ? "if listed at" : "to a bid of"} {formatPackPrice(price / 100, currency)}
@@ -260,7 +262,13 @@
         color: #a4d007;
     }
 
-    .line .amount {
+    .line > :first-child {
+        min-width: 0;
+        margin-right: auto;
+        overflow-wrap: anywhere;
+    }
+
+    .line .amount, .line .market {
         flex: none;
     }
 </style>

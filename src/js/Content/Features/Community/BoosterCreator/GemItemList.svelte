@@ -3,7 +3,7 @@
     import Price from "@Content/Modules/Currency/Price";
     import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
-    import {getMarketUrl, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
+    import {getBadgeUrl, getMarketUrl, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import getGemRows, {getMaxPrice, getUsualFoilGems, UsualMaxGems, type GemRow} from "@Content/Features/Community/BoosterCreator/gemList";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import GemItems, {GamesPerSearch, TypesPerPage, type GemItem, type GemItemKind} from "@Content/Modules/Market/GemItems";
@@ -18,10 +18,11 @@
     const SearchesPerBatch = 4; // about, games leave the search once they're found
 
     interface Props {
-        packs: Pack[]
+        packs: Pack[],
+        hasShared: boolean // several accounts can craft some of them
     }
 
-    let { packs }: Props = $props();
+    let { packs, hasShared }: Props = $props();
 
     const currency = CurrencyManager.storeCurrency;
 
@@ -72,6 +73,22 @@
     const requests = $derived(step === "gem price" ? 1 : step === "prices"
         ? Math.ceil(unpriced.length / GamesPerSearch) * SearchesPerBatch + (isSackCurrent ? 0 : 1)
         : unchecked.length + Math.ceil(unchecked.filter(({hash}) => !types[hash!]).length / TypesPerPage));
+
+    const countOf = (amount: number, unit: string) => `${amount.toLocaleString("en-US")} ${unit}${amount === 1 ? "" : "s"}`;
+    const what = $derived(step === "prices" ? `prices for ${countOf(unpriced.length, "game")}`
+        : step === "gem values" ? `gem values for ${countOf(unchecked.length, "item")}` : "gem price");
+    const leftOut = $derived.by(() => {
+        if (step !== "prices" && step !== "gem values") {
+            return "";
+        }
+        const saved = rows.filter(({appid}) => items.has(appid)).length;
+        return [
+            step === "gem values" ? "Items with a saved gem value are left out."
+                : saved > 0 ? `${countOf(saved, "game")} with a saved price ${saved === 1 ? "is" : "are"} left out.` : "",
+            step === "prices" && !isSackCurrent ? "One of the requests is for the gem price." : "",
+            hasShared ? "A game that several accounts can craft counts once." : ""
+        ].filter(Boolean).join(" ");
+    });
 
     async function loadSaved(): Promise<void> {
         const [savedItems, savedFoils, savedFoilGems, savedGems, savedTypes, savedUnknown, savedSack] = await Promise.all([
@@ -205,7 +222,7 @@
     Prices are saved for an hour. Gem values are saved for good, so the first time takes the longest.
 </p>
 
-<LoadBar {step} {requests} delay={RequestDelay} {load} {onloaded}
+<LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} {load} {onloaded}
          note={unknown > 0 ? `Steam gave no gem value for ${unknown} ${unknown === 1 ? "item" : "items"}. You can try again in about half an hour.` : ""} bind:isLoading />
 
 <div class="bar">
@@ -230,15 +247,21 @@
             {#each shown.slice(0, limit) as row (row.appid)}
                 <tr>
                     <td>
-                        {#if row.hash}
-                            <a href={getMarketUrl(row.appid, row.hash, false)} target="_blank" rel="noopener">{getName(row)}</a>
-                            <div class="note">{row.name}</div>
-                        {:else}
-                            {row.name}
-                            <div class="note">
-                                {row.status === "too-few" ? `${kind === "foils" ? "Foil cards" : "Items"} only give ${row.gems} gems` : row.status === "unpriced" ? "Prices not loaded" : "No item is cheap enough"}
+                        <div class="name">
+                            <a class="market btn_grey_grey btn_small_thin" href={getBadgeUrl(row.appid)}
+                               target="_blank" rel="noopener" aria-label="Badge page of {row.name}"><span>Badge</span></a>
+                            <div>
+                                {#if row.hash}
+                                    <a class="item" href={getMarketUrl(row.appid, row.hash, false)} target="_blank" rel="noopener">{getName(row)}</a>
+                                    <div class="note">{row.name}</div>
+                                {:else}
+                                    {row.name}
+                                    <div class="note">
+                                        {row.status === "too-few" ? `${kind === "foils" ? "Foil cards" : "Items"} only give ${row.gems} gems` : row.status === "unpriced" ? "Prices not loaded" : "No item is cheap enough"}
+                                    </div>
+                                {/if}
                             </div>
-                        {/if}
+                        </div>
                     </td>
                     {#if row.hash}
                         <td class="number" data-label="For sale">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
@@ -351,7 +374,17 @@
         text-align: right;
     }
 
-    a {
+    .name {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .market {
+        flex: none;
+    }
+
+    .item {
         color: #66c0f4;
     }
 

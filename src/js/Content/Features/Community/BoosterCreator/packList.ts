@@ -202,6 +202,11 @@ export function getMarketUrl(appid: number, hash: string, isMissing: boolean): s
         : `https://steamcommunity.com/market/listings/753/${encodeURIComponent(hash)}`;
 }
 
+/** Steam sends this on to the badge page of whoever is signed in */
+export function getBadgeUrl(appid: number): string {
+    return `https://steamcommunity.com/my/gamecards/${appid}`;
+}
+
 /** undefined when it isn't known. An open game doesn't say it about its pack. */
 export function isPackOpen(appid: number, hash: string, {isOpen, games}: Pick<PackData, "isOpen"|"games">): boolean|undefined {
     return isOpen[hash] ?? (games.get(appid) === false ? false : undefined);

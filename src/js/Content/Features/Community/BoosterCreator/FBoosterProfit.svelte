@@ -24,7 +24,7 @@
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import SoldCounts, {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
-    import getPackRows, {getBidProfit, getListNote, getMarketUrl, getPackHash, getSetSize, getStaleRows, mergePacks, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import getPackRows, {getBadgeUrl, getBidProfit, getListNote, getMarketUrl, getPackHash, getSetSize, getStaleRows, mergePacks, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -246,6 +246,41 @@
         : step === "cards" ? cardBatches.length : step === "card sales" ? cardsToCheck.length : step === "bids" ? unchecked.length
         : step === "newer cards" ? staleCardBatches.length : step === "newer bids" ? oldBids.length
         : step === "newer prices" ? Math.ceil(oldPrices.length / PacksPerSearch) : withoutSales.length);
+
+    // One request can have the prices of many packs, so the button gives both numbers
+    const what = $derived.by(() => {
+        switch (step) {
+            case "prices": return unpriced.length > 0 ? `prices for ${countOf(unpriced.length, "pack")}` : "gem price";
+            case "cards": return `cards for ${countOf(cardBatches.flat().length, "pack")}`;
+            case "newer cards": return `newer cards for ${countOf(staleCardBatches.flat().length, "pack")}`;
+            case "card sales": return `sales for ${countOf(cardsToCheck.length, "card")}`;
+            case "bids": return `bids for ${countOf(unchecked.length, "pack")}`;
+            case "newer bids": return `newer bids for ${countOf(oldBids.length, "pack")}`;
+            case "newer prices": return `newer prices for ${countOf(oldPrices.length, "pack")}`;
+            default: return `sales for ${countOf(withoutSales.length, "pack")}`;
+        }
+    });
+
+    // With two accounts the user knows how many packs there are, and the button has fewer
+    const hasShared = $derived(!account && rows.some(({isMine, others}) => Number(isMine) + others.length > 1));
+    const leftOut = $derived.by(() => {
+        const saved = rows.filter(({appid, status}) => status !== "closed" && prices.has(appid)).length;
+        const reasons: Record<string, string[]> = {
+            "prices": [
+                saved > 0 && unpriced.length > 0 ? `${countOf(saved, "pack")} with a saved price ${saved === 1 ? "is" : "are"} left out.` : "",
+                unpriced.length > 0 && (!sack || isSackOld) ? "One of the requests is for the gem price." : ""
+            ],
+            "bids": ["Packs with a saved bid are left out, and so are packs that can't make a profit at their lowest listing."],
+            "sales": ["Packs with saved sales are left out, and so are packs that can't make a profit."],
+            "cards": ["Packs with saved card prices are left out."],
+            "card sales": ["Only cards listed far above the rest of their set are checked."],
+            "newer bids": ["Only bids older than an hour are loaded again."],
+            "newer prices": ["Only prices older than an hour are loaded again."],
+            "newer cards": ["Only card prices older than an hour are loaded again."]
+        };
+        const isShared = hasShared && step !== "card sales" && what !== "gem price";
+        return [...reasons[step ?? ""] ?? [], isShared ? "A game that several accounts can craft counts once." : ""].filter(Boolean).join(" ");
+    });
 
     // Loose gems under a sack can't be sold, and only the ones that can be traded can go into a sack
     const sackable = $derived(held ? Math.floor(held.tradable / 1000) * 1000 : 0);
@@ -612,6 +647,10 @@
         sortColumn = column;
     }
 
+    function countOf(amount: number, unit: string): string {
+        return `${amount.toLocaleString("en-US")} ${unit}${amount === 1 ? "" : "s"}`;
+    }
+
     function formatAmount(amount: number): string {
         return new Price(amount / 100, currency).toString();
     }
@@ -871,7 +910,7 @@
 
     {#if wasGemsOpened}
         <div hidden={view !== "gems"}>
-            <GemItemList packs={packs.filter(({appid}) => games.get(appid) !== false)} />
+            <GemItemList packs={packs.filter(({appid}) => games.get(appid) !== false)} {hasShared} />
         </div>
     {/if}
 
@@ -943,11 +982,11 @@
         {/if}
     {/if}
 
-    <LoadBar {step} {requests} delay={step === "sales" || step === "card sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
+    <LoadBar {step} {what} {requests} {leftOut} delay={step === "sales" || step === "card sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
              note={view !== "open" && step === "prices" && unchecked.length > 0 ? "Bids can be loaded once all prices are." : ""} />
 
     {#if sack && isSackOld}
-        <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}. The costs use it until you load prices.</p>
+        <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}. The costs use it until you load it again.</p>
     {/if}
     {#if repeated > 0}
         <p class="repeated">
@@ -1003,6 +1042,8 @@
                             <div class="name">
                                 <a class="market btn_grey_grey btn_small_thin" href={getMarketUrl(row.appid, row.hash, row.status === "not-found")}
                                    target="_blank" rel="noopener" aria-label="Market page of {row.name}'s booster pack"><span>Market</span></a>
+                                <a class="market btn_grey_grey btn_small_thin" href={getBadgeUrl(row.appid)}
+                                   target="_blank" rel="noopener" aria-label="Badge page of {row.name}"><span>Badge</span></a>
                                 <div>
                                     <button type="button" class="game" title={row.isMine ? "Select this game in the form above" : undefined} onclick={() => pick(row)}>{row.name}</button>
                                     {#if row.availableAt !== null}
