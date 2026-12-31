@@ -6,6 +6,7 @@
     import getGemRows, {getMaxPrice, UsualMaxGems, type GemRow} from "@Content/Features/Community/BoosterCreator/gemList";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import GemItems, {GamesPerSearch, TypesPerPage, type GemItem} from "@Content/Modules/Market/GemItems";
+    import type {TGemType} from "@Content/Modules/Market/GemTypeValues";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatProfit} from "@Content/Modules/Market/profit";
     import {onMount} from "svelte";
@@ -26,7 +27,8 @@
     let isSackCurrent: boolean = $state(false);
     let items: Map<number, GemItem> = $state.raw(new Map());
     let gems: Record<string, number> = $state.raw({});
-    let failed: ReadonlySet<string> = $state.raw(new Set()); // Steam didn't say, not asked again until a reload
+    let types: Record<string, TGemType> = $state.raw({}); // of items whose gems are still missing
+    let failed: ReadonlySet<string> = $state.raw(new Set()); // Steam didn't say, asked again after a while
 
     let search: string = $state("");
     let cheaperOnly: boolean = $state(true);
@@ -39,6 +41,7 @@
     ));
     const unpriced = $derived(rows.filter(({appid, status}) => status === "unpriced" && !items.has(appid)));
     const unchecked = $derived(rows.filter(({status, hash}) => status === "unchecked" && !failed.has(hash!)));
+    const unknown = $derived(rows.filter(({status, hash}) => status === "unchecked" && failed.has(hash!)).length);
     const tooFew = $derived(rows.filter(({status}) => status === "too-few").length);
 
     // How many prices are needed depends on the price of gems, unless none of the games were checked yet
@@ -47,16 +50,20 @@
     const step = $derived(isSackFirst ? "gem price" : !isSackCurrent || unpriced.length > 0 ? "prices" : unchecked.length > 0 ? "gem values" : null);
     const requests = $derived(step === "gem price" ? 1 : step === "prices"
         ? Math.ceil(unpriced.length / GamesPerSearch) * SearchesPerBatch + (isSackCurrent ? 0 : 1)
-        : unchecked.length + Math.ceil(unchecked.length / TypesPerPage));
+        : unchecked.length + Math.ceil(unchecked.filter(({hash}) => !types[hash!]).length / TypesPerPage));
 
     async function loadSaved(): Promise<void> {
-        const [savedItems, savedGems, savedSack] = await Promise.all([
+        const [savedItems, savedGems, savedTypes, savedUnknown, savedSack] = await Promise.all([
             GemItems.getSaved(),
             GemItems.getGems(),
+            GemItems.getTypes(),
+            GemItems.getUnknown(),
             MarketBids.getSaved(753, SackHash)
         ]);
         items = savedItems;
         gems = savedGems;
+        types = savedTypes;
+        failed = savedUnknown;
         isSackCurrent = savedSack?.currency === currency;
         sack = isSackCurrent ? savedSack : sack;
     }
@@ -89,21 +96,21 @@
     /** The cheapest items come first, those are the most likely to be worth it */
     async function loadGems(signal: AbortSignal, report: (text: string) => void): Promise<void> {
         const missing = unchecked.map(({hash}) => hash!);
-        const total = requests;
         let request = 0;
-        for (let i = 0; i < missing.length; i += TypesPerPage) {
-            signal.throwIfAborted();
-            const batch = missing.slice(i, i + TypesPerPage);
-            report(`Loading gem values, request ${++request} of ${total}`);
-            const types = await GemItems.loadTypes(batch, {delay: RequestDelay, signal});
-            for (const hash of batch) {
+        const progress = {
+            onrequest: () => {
+                report(`Loading gem values, request ${request + 1} of ${request + requests}`); // the ones sent and the ones left
+                request++;
+            },
+            onsaved: async() => {
+                [gems, types, failed] = await Promise.all([GemItems.getGems(), GemItems.getTypes(), GemItems.getUnknown()]);
+            }
+        };
+        for (const hashes of [missing.filter(hash => types[hash]), missing.filter(hash => !types[hash])]) {
+            for (let i = 0; i < hashes.length; i += TypesPerPage) {
                 signal.throwIfAborted();
-                report(`Loading gem values, request ${++request} of ${total}`);
-                const type = types.get(hash);
-                if (type === undefined || !await GemItems.loadGems(hash, type, {delay: RequestDelay, signal})) {
-                    failed = new Set([...failed, hash]);
-                }
-                gems = await GemItems.getGems();
+                report("Loading gem values"); // could be waiting for another tab
+                await GemItems.loadGems(hashes.slice(i, i + TypesPerPage), {delay: RequestDelay, signal}, progress);
             }
         }
     }
@@ -154,7 +161,8 @@
     Prices are saved for an hour. Gem values are saved for good, so the first time takes the longest.
 </p>
 
-<LoadBar {step} {requests} delay={RequestDelay} {load} {onloaded} bind:isLoading />
+<LoadBar {step} {requests} delay={RequestDelay} {load} {onloaded}
+         note={unknown > 0 ? `Steam gave no gem value for ${unknown} ${unknown === 1 ? "item" : "items"}. You can try again in about half an hour.` : ""} bind:isLoading />
 
 <div class="bar">
     <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
@@ -214,6 +222,8 @@
                             No games match. Clear the search{cheaperOnly ? " or untick Cheaper than a sack only" : ""} to see more.
                         {:else if step}
                             Nothing found yet. Load {step} to check more games.
+                        {:else if unknown > 0}
+                            Nothing found yet. Some gem values are missing.
                         {:else}
                             No item is cheaper than a Sack of Gems at the moment.
                         {/if}

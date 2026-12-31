@@ -107,6 +107,8 @@ export interface LocalStorageSchema extends StorageSchema {
         expiry: number
     }>,
     item_gems: Record<string, number>, // by market hash, gems a background or emoticon turns into, 0 when it can't be
+    item_gem_types: Record<string, {appid: number, itemType: number, border: number}>, // by market hash, until their gems are known
+    unknown_item_gems: Record<string, number>, // by market hash, when to ask again for the ones Steam didn't say
     inventory: InventorySummary,
     badge_levels: {
         steamId: string,

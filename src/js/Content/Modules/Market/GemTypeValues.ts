@@ -3,7 +3,7 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
-const RetryDelay = 30 * 60 * 1000;
+export const RetryDelay = 30 * 60 * 1000;
 
 export interface TGemType {
     appid: number, // the game
@@ -42,8 +42,8 @@ export default class GemTypeValues {
             }
             value = gems;
         } catch (e) {
-            if (e instanceof HTTPError && e.code === 429) {
-                throw e; // the queue takes care of it
+            if (e instanceof HTTPError ? e.code === 429 : e instanceof TypeError) {
+                throw e; // the queue takes care of too many requests, and without a connection Steam wasn't asked
             }
             console.error(e);
         }
