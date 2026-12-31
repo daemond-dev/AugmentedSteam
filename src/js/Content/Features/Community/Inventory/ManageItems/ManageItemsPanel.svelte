@@ -5,6 +5,7 @@
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import CardSets from "@Content/Modules/Market/CardSets";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
+    import GemValues, {resolveGemValues, type SavedGems} from "@Content/Modules/Market/GemValues";
     import ItemActions from "@Content/Modules/Market/ItemActions";
     import {getReloadMessage} from "@Content/Modules/Market/loadError";
     import MarketBids from "@Content/Modules/Market/MarketBids";
@@ -48,7 +49,7 @@
     let error: string|null = $state(null);
 
     let prices: ItemPriceMap = $state.raw({});
-    let gemValues: Record<string, number> = $state.raw({});
+    let savedGems: SavedGems = $state.raw({saved: {}, listGems: {}, cardGems: {}});
     let sackPrice: number|null = $state(null);
     const canCompare = hasKnownFees(CurrencyManager.storeCurrency);
 
@@ -70,6 +71,8 @@
     let limit: number = $state(PageSize);
 
     const items = $derived(summary?.items ?? []);
+    // A card counts with the gems of another card of its game, which Steam gives the same
+    const gemValues = $derived(resolveGemValues(items, savedGems.saved, savedGems.listGems, savedGems.cardGems).values);
     const types = $derived(
         Array.from(new Map(items.map(({type, typeName}) => [type, typeName] as const)))
             .sort((a, b) => a[1].localeCompare(b[1]))
@@ -123,11 +126,11 @@
 
     async function loadSaved(): Promise<void> {
         await loadSackPrice();
-        [levels, setSizes, prices, gemValues] = await Promise.all([
+        [levels, setSizes, prices, savedGems] = await Promise.all([
             BadgeLevels.getSaved(user.steamId),
             CardSets.getSavedSizes(),
             ItemPrices.getSaved(),
-            ItemActions.getSavedGemValues()
+            GemValues.getSaved()
         ]);
     }
 

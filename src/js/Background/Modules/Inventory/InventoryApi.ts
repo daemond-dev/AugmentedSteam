@@ -19,7 +19,7 @@ import {Unrecognized} from "@Background/background";
 
 const LockName = "as_inventory";
 const PageDelay = 4000;
-const RetryDelay = 30 * 60 * 1000;
+const CountsAge = 10 * 365 * 24 * 60 * 60; // in seconds
 
 export default class InventoryApi extends Api implements MessageHandlerInterface {
 
@@ -104,7 +104,8 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
             item.hash,
             item.assets.reduce((sum, asset) => sum + asset.amount, 0)
         ]));
-        await IndexedDB.setStoreExpiry("inv", 60*60);
+        // The database empties a store when its time is up, these stay until the items are loaded again
+        await IndexedDB.setStoreExpiry("inv", CountsAge);
         await LocalStorage.set("inventory_counts", {steamId, retryAfter: 0});
     }
 
@@ -177,6 +178,10 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         });
     }
 
+    /**
+     * Only what's saved, whatever its age. Counting isn't worth loading every item for, that happens when the user asks for the items.
+     * Sales and gems made here keep the counts current, trades and market buys only show after the next load.
+     */
     private async getItemCounts(hashes: string[]): Promise<ItemCountsResponse> {
         const login = await LocalStorage.get("login");
         const saved = await LocalStorage.get("inventory_counts");
@@ -187,22 +192,17 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
             return {};
         }
 
-        const isOwn = saved?.steamId === login.steamId;
-        const canRetry = !isOwn || saved.retryAfter <= Date.now();
-        if (canRetry && (!isOwn || await IndexedDB.isStoreExpired("inv"))) {
-            try {
-                await this.loadOnce(login.steamId);
-            } catch (e) {
-                // Market pages ask again whenever their results change
-                console.error(e);
-                if (!isOwn) {
-                    await IndexedDB.clear("inv");
-                }
-                await LocalStorage.set("inventory_counts", {
-                    steamId: login.steamId,
-                    retryAfter: Date.now() + RetryDelay
-                });
+        if (saved?.steamId !== login.steamId) {
+            return {}; // none saved, or another account's
+        }
+
+        // An older version let the counts expire after an hour, which empties them. The saved items have the same numbers.
+        if (await IndexedDB.isStoreExpired("inv")) {
+            const items = await LocalStorage.get("inventory");
+            if (items?.steamId !== login.steamId) {
+                return {};
             }
+            await navigator.locks.request(LockName, () => this.saveCounts(items));
         }
 
         return Object.fromEntries(await Promise.all(hashes.map(async hash => {

@@ -14,6 +14,7 @@ export default class CacheApi implements MessageHandlerInterface{
         if (isManual) {
             await LocalStorage.remove(
                 "gem_values",
+                "card_gems",
                 "gem_type_values",
                 "item_gems",
                 "item_gem_types",

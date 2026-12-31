@@ -1,8 +1,7 @@
-import RequestData from "@Content/Modules/Data/RequestData";
-import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamFacade from "@Content/Facades/SteamFacade";
 import type {MarketInfo} from "@Content/Features/Community/Inventory/CInventory";
 import Settings from "@Core/Storage/Settings.svelte";
+import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
 
 interface IPriceResponse {
     low: number,
@@ -41,20 +40,19 @@ export default class MarketPrices {
     }
 
     private async fetchPrices(): Promise<IPriceResponse|null> {
-        const globalId = this.info.globalId;
-        const hashName = this.info.hashName;
-        const walletCurrency = this.info.walletCurrency;
-
-        const response = await RequestData.getJson<IOrderBookResponse>(
-            `https://steamcommunity.com/market/orderbook?q=Load&qp=${encodeURIComponent(JSON.stringify([globalId,hashName]))}`
-        );
-        const orderbook = parseOrderBookResponse(response);
-        if (!orderbook) {
-            return null;
+        // A bid that was saved in the last few minutes does, on any page. A new one waits its turn in the queue and is saved for the others.
+        let bid: TMarketBid;
+        try {
+            bid = await MarketBids.getForOrder(this.info.globalId, this.info.hashName);
+        } catch (e) {
+            if (e instanceof ItemNotFoundError) {
+                return null;
+            }
+            throw e;
         }
 
-        let priceLow = Number(orderbook.data.amtMaxBuyOrder);
-        let priceHigh = Number(orderbook.data.amtMinSellOrder);
+        let priceLow = bid.amount;
+        let priceHigh = bid.lowestListing;
 
         if (priceHigh > 0) {
             const diff = Settings.quickinv_diff;
@@ -62,11 +60,10 @@ export default class MarketPrices {
             priceHigh = Number(priceHigh.toFixed(2)) * 100;
         }
 
-        const currencyCode = CurrencyManager.currencyIdToCode(orderbook.data.eCurrency); // walletCurrency?
         return await SteamFacade.getMarketPrices(
             priceLow,
             priceHigh,
-            currencyCode,
+            bid.currency,
             this.info.publisherFee
         );
     }

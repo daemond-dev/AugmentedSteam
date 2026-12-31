@@ -1,6 +1,6 @@
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 export interface TBuyOrder {
@@ -107,7 +107,11 @@ export default class BuyOrders {
             url.searchParams.set("q", "QueryMyBuyOrders");
             url.searchParams.set("qp", JSON.stringify([page * PageSize, PageSize, true])); // true: with the orders, not only their number
 
-            const {data} = await SteamQueue.run(() => RequestData.getJson<{data: OrderList|null}>(url));
+            // Most lists fit in one page, which shouldn't wait longer than any single request. The pages after it are a row of requests.
+            const {data} = await SteamQueue.run(
+                () => RequestData.getJson<{data: OrderList|null}>(url),
+                page === 0 ? undefined : {delay: BulkDelay}
+            );
             if (data?.eResult !== 1 || !Array.isArray(data.rgItems)) {
                 throw new Error("Steam didn't return the buy orders");
             }

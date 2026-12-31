@@ -3,6 +3,7 @@ import Feature from "@Content/Modules/Context/Feature";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import HTML from "@Core/Html/Html";
 import RequestData from "@Content/Modules/Data/RequestData";
+import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import { mount } from "svelte";
 import {MountTargetError} from "@Core/Errors/Errors";
 import "./FBadgeCalculations.css";
@@ -64,7 +65,8 @@ export default class FBadgeCalculations extends Feature<CBadges> {
 
     async #getBoosterCountEligibility(): Promise<number> {
         try {
-            const response = await RequestData.getText("https://steamcommunity.com/my/ajaxgetboostereligibility/");
+            // In the queue, so it waits its turn and isn't sent while Steam is limiting requests
+            const response = await SteamQueue.run(() => RequestData.getText("https://steamcommunity.com/my/ajaxgetboostereligibility/"));
 
             const dummyPage = HTML.toDom(response);
             return dummyPage.querySelectorAll(".booster_eligibility_game").length;

@@ -92,6 +92,7 @@ export interface LocalStorageSchema extends StorageSchema {
     badge_levels_others: Record<string, Record<string, {level: number, changedAt: number}>>, // by Steam ID, of the accounts that aren't the one in badge_levels
     gem_price_retry: number,
     gem_values: Record<string, number>, // gems an item can be turned into
+    card_gems: Record<string, number>, // by game and border, "782250/1", gems any of its cards turns into
     gem_type_values: Record<string, { // by game, item type and border, "782250/16/1"
         value: number|null,
         expiry: number|null // null for the ones Steam gave, those don't change

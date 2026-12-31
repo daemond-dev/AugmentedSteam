@@ -25,6 +25,8 @@
     import RequestData from "@Content/Modules/Data/RequestData";
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
     import type UserInterface from "@Content/Modules/User/UserInterface";
+    import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {HTTPError} from "@Core/Errors/Errors";
 
     interface Props {
         marketInfo: MarketInfo;
@@ -56,16 +58,28 @@
         let response: Response|null = null;
         try {
             // https://github.com/SteamDatabase/SteamTracking/blob/13e4e0c8f8772ef316f73881af8c546218cf7117/steamcommunity.com/public/javascript/economy_v2.js#L4268
-            response = await RequestData.post("https://steamcommunity.com/market/sellitem/", {
-                sessionid: item.sessionId,
-                appid: String(item.globalId),
-                contextid: String(item.contextId),
-                assetid: item.assetId,
-                amount: "1", // TODO support stacked items, e.g. sack of gems
-                price: String(Math.floor(sellPrice))
+            // In the queue, so it isn't sent while Steam is limiting requests, and the queue hears about a new limit
+            response = await SteamQueue.run(async () => {
+                const response = await RequestData.post("https://steamcommunity.com/market/sellitem/", {
+                    sessionid: item.sessionId,
+                    appid: String(item.globalId),
+                    contextid: String(item.contextId),
+                    assetid: item.assetId,
+                    amount: "1", // TODO support stacked items, e.g. sack of gems
+                    price: String(Math.floor(sellPrice))
+                });
+                if (response.status === 429) {
+                    throw new HTTPError(429, "HTTP 429 for market/sellitem");
+                }
+                return response;
             });
         } catch(e) {
             console.error(e);
+            if (e instanceof RateLimitError) {
+                selling = false;
+                status = e.message;
+                return;
+            }
         }
 
         const result = await response?.json();
@@ -102,6 +116,8 @@
         if (!prices) {
             prices = new MarketPrices(marketInfo);
             marketPrices.set(key, prices);
+            // A failed one is asked for again the next time the item is selected
+            prices.promise.catch(() => marketPrices.delete(key));
         }
         return prices;
     }
@@ -146,6 +162,10 @@
                     {/if}
                 </div>
             {/if}
+        {/if}
+    {:catch e}
+        {#if e instanceof RateLimitError}
+            {e.message}
         {/if}
     {/await}
 </div>

@@ -54,9 +54,12 @@ export default class GemItems {
         return result;
     }
 
-    /** By market hash, 0 for items that can't be turned into gems */
+    /**
+     * By market hash, 0 for items that can't be turned into gems.
+     * With the values that were asked for the user's own items, those aren't asked for again.
+     */
     static async getGems(): Promise<Record<string, number>> {
-        return await LocalStorage.get("item_gems") ?? {};
+        return {...await LocalStorage.get("gem_values"), ...await LocalStorage.get("item_gems")};
     }
 
     /** Market hashes of items Steam gave no gem value for a short while ago */
