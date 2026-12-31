@@ -34,6 +34,9 @@ export interface Description {
     owner_actions?: Array<{
         link: string
     }>,
+    owner_descriptions?: Array<{
+        value: string
+    }>|string,
     market_hash_name: string,
     tradable: 0|1,
     marketable: 0|1,
@@ -61,6 +64,7 @@ export interface InventoryAsset {
     id: string,
     amount: number,
     isTradable: boolean,
+    tradableAt?: number|null, // only of trade locked copies, see getTradableAt. Missing in older saved items.
     isMarketable: boolean,
     hasGems?: boolean // whether Steam offers to turn this copy into gems, missing in older saved items
 }

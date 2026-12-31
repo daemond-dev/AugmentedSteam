@@ -1,0 +1,87 @@
+<script lang="ts">
+    import {formatAge} from "@Content/Modules/Market/age";
+    import type CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
+
+    interface Props {
+        locks: CardLocks
+    }
+
+    let { locks }: Props = $props();
+
+    const totals = $derived(locks.totals);
+    // Items loaded later can have copies this page doesn't count yet
+    const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > performance.timeOrigin);
+    const canLoad = $derived(!locks.summary || totals.unchecked > 0 || (totals.hasGone && !isPageOlder) || totals.hasUnread);
+</script>
+
+
+{#if locks.isRead}
+    <div class="as-card-locks">
+        {#if !locks.summary}
+            <div>
+                Trade locks aren't known, because your items {locks.isTooLarge ? "were too many to save" : "aren't loaded"}.
+            </div>
+        {:else if !totals.isPending}
+            <div>
+                {#if totals.locked > 0}
+                    {totals.locked.toLocaleString("en-US")} of your cards on this page {totals.locked === 1 ? "is" : "are"} trade locked.
+                    {totals.hasDates ? "Steam gives no time zone for the unlock time, so a card can unlock up to about a day before the date shown." : ""}
+                {:else if totals.unchecked === 0 && !totals.hasGone}
+                    None of your cards on this page were trade locked when your items were loaded.
+                {/if}
+                {#if totals.unchecked > 0}
+                    {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card isn't" : "cards aren't"} in your saved items. {totals.unchecked === 1 ? "It hasn't" : "They haven't"} been checked for trade locks.
+                {/if}
+                {#if totals.hasGone}
+                    Some cards have fewer copies on this page than in your saved items.
+                    {isPageOlder ? "Reload this page to update it." : ""}
+                {/if}
+                {#if totals.hasUnread}
+                    Load your items again to see the missing dates.
+                {/if}
+                Items loaded {formatAge(locks.summary.loadedAt, Date.now())}.
+            </div>
+        {/if}
+        {#if canLoad && !(locks.summary && totals.isPending)}
+            <button type="button" disabled={locks.loading} onclick={() => locks.load()}>
+                {#if locks.loading}
+                    Loading your items…
+                {:else}
+                    Load items ({locks.requests === null ? "1 request for every 2,000 items" : `${locks.requests} ${locks.requests === 1 ? "request" : "requests"}`})
+                {/if}
+            </button>
+        {/if}
+        {#if locks.error}
+            <div role="alert">{locks.error}</div>
+        {/if}
+    </div>
+{/if}
+
+
+<style>
+    .as-card-locks {
+        width: 100%;
+        margin-top: 8px;
+        font-size: 12px;
+        line-height: 1.4;
+        text-align: left;
+    }
+
+    button {
+        padding: 0;
+        border: 0;
+        background: none;
+        font: inherit;
+        color: #ebebeb;
+        text-decoration: underline;
+        cursor: pointer;
+
+        &:hover {
+            color: #fff;
+        }
+
+        &:disabled {
+            cursor: wait;
+        }
+    }
+</style>

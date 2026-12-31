@@ -1,4 +1,5 @@
 import type {Description, InventoryData, InventoryItem} from "@Background/Modules/Inventory/_types";
+import {getTradableAt} from "@Background/Modules/Inventory/tradeLock";
 
 function getTag(description: Description, category: string) {
     return description.tags?.find(tag => tag.category === category);
@@ -54,7 +55,7 @@ export function getListedItems({assets, descriptions}: InventoryData): Record<st
 }
 
 /** Steam sends about 1.5 kB per item. This keeps what's needed, with copies of the same item together. */
-export default function summarizeInventory({assets, descriptions}: InventoryData): InventoryItem[] {
+export default function summarizeInventory({assets, descriptions}: InventoryData, now: number = Date.now()): InventoryItem[] {
     const descriptionByClass = new Map(descriptions.map(d => [`${d.classid}_${d.instanceid}`, d]));
 
     // Copies that can't be sold or traded have a description of their own, but the same hash
@@ -79,6 +80,7 @@ export default function summarizeInventory({assets, descriptions}: InventoryData
             id: asset.assetid,
             amount: Number(asset.amount) || 1,
             isTradable: Boolean(description.tradable),
+            ...(description.tradable ? {} : {tradableAt: getTradableAt(description, now)}), // few have one, so the others don't carry it
             isMarketable: Boolean(description.marketable),
             hasGems: gemAppid !== null
         });
