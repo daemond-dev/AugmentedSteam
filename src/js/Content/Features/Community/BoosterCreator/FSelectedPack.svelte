@@ -1,12 +1,13 @@
 <script lang="ts">
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+    import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {getMarketUrl, getPackHash, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
+    import {getLoadError} from "@Content/Modules/Market/loadError";
+    import {getMarketUrl, getPackHash, isPackOpen, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -41,20 +42,21 @@
         return Promise.all([
             ItemPrices.getSavedPacks(), MarketBids.getAllSaved(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid), MarketStatus.getAllSaved(CommunityAppid),
-            MarketBids.getAllMissing(CommunityAppid)
-        ]).then(([prices, bids, sold, isOpen, missing]) => {
+            MarketBids.getAllMissing(CommunityAppid), GameMarkets.getSaved()
+        ]).then(([prices, bids, sold, isOpen, missing, games]) => {
             const price = prices.get(selected.appid);
             const hash = price?.hash ?? defaultHash;
             const bid = bids[hash]?.currency === currency ? bids[hash] : null;
             const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
             const isUnlisted = !isListed && (bid !== null || price?.value === null);
+            const canBeSold = isPackOpen(selected.appid, hash, {isOpen, games});
             return {
                 hash,
                 bid,
                 sold: sold[hash] ?? null,
-                isClosed: !isListed && isOpen[hash] === false,
+                isClosed: !isListed && canBeSold === false,
                 isMissing: missing.has(hash),
-                needsStatus: isUnlisted && isOpen[hash] === undefined
+                needsStatus: isUnlisted && canBeSold === undefined
             };
         });
     }
@@ -148,7 +150,7 @@
                 isMissing = true;
             } else {
                 console.error(e);
-                error = e instanceof RateLimitError ? e.message : "Couldn't load the prices. Wait a minute, then try again.";
+                error = getLoadError(e, "Couldn't load the prices. Wait a minute, then try again.");
             }
         } finally {
             if (!signal.aborted) {
@@ -295,6 +297,7 @@
     dd span {
         margin-left: 8px;
         color: #acb2b8;
+        white-space: nowrap;
     }
 
     p {

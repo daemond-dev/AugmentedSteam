@@ -48,7 +48,19 @@ export default class MarketHistory {
 
     static async getSaved(steamId: string): Promise<SavedHistory|null> {
         const saved = await LocalStorage.get("market_stats4");
-        return saved?.steamId === steamId ? saved : null;
+        return saved?.steamId === steamId
+            ? saved
+            : (await LocalStorage.get("market_stats_others"))?.[steamId] ?? null;
+    }
+
+    /** Loading it again takes a lot of requests, so another account's history is put aside */
+    private static async save(history: SavedHistory): Promise<void> {
+        const last = await LocalStorage.get("market_stats4");
+        if (last && last.steamId !== history.steamId) {
+            const others = await LocalStorage.get("market_stats_others");
+            await LocalStorage.set("market_stats_others", {...others, [last.steamId]: last});
+        }
+        await LocalStorage.set("market_stats4", history);
     }
 
     private static fetchPage(offset: number, signal: AbortSignal): Promise<TMarketHistory["data"]> {
@@ -158,7 +170,7 @@ export default class MarketHistory {
                     saved.isComplete = true;
                     saved.pending = null;
                 }
-                await LocalStorage.set("market_stats4", saved);
+                await this.save(saved);
                 if (isDone) {
                     return saved.totals;
                 }

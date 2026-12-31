@@ -32,6 +32,7 @@ interface OrderList {
 const PageSize = 50; // the same as on Steam's own list
 const MaxPages = 20;
 const MaxAge = 60 * 60 * 1000;
+const PlacedMaxAge = 24 * 60 * 60 * 1000;
 
 /**
  * The user's active buy orders. All of them come with one request (for every 50), saved for an hour.
@@ -154,6 +155,22 @@ export default class BuyOrders {
     /** Steam allows one order for each item */
     static async add(steamId: string, order: TBuyOrder): Promise<void> {
         await this.applyAction(steamId, saved => this.replaceItem(saved, order.appid, order.marketHash, [order]));
+        if (order.appid === 753) {
+            await this.change(async () => {
+                const now = Date.now();
+                const saved = await LocalStorage.get("buy_orders_placed");
+                const recent = Object.entries(saved?.steamId === steamId ? saved.times : {}).filter(([, time]) => time > now - PlacedMaxAge);
+                await LocalStorage.set("buy_orders_placed", {steamId, times: {...Object.fromEntries(recent), [order.marketHash]: now}});
+            });
+        }
+    }
+
+    /** An order at the lowest listing is filled within a second, so the saved list never has it for long */
+    static async getPlacedSince(steamId: string, time: number): Promise<string[]> {
+        const saved = await LocalStorage.get("buy_orders_placed");
+        return saved?.steamId === steamId
+            ? Object.entries(saved.times).filter(([, placedAt]) => placedAt >= time).map(([marketHash]) => marketHash)
+            : [];
     }
 
     static async remove(steamId: string, id: string): Promise<void> {

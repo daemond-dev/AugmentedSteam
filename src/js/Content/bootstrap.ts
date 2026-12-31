@@ -7,6 +7,7 @@ import type UserInterface from "@Content/Modules/User/UserInterface";
 import Settings, {SettingsStore} from "@Core/Storage/Settings.svelte";
 import bootstrapDomPurify from "./bootstrapDomPurify";
 import Localization from "@Core/Localization/Localization";
+import keepBidsIn from "@Content/Modules/Market/keepBidsIn";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Config from "config";
 import Info from "@Core/Info";
@@ -134,6 +135,11 @@ export async function bootstrap(config: {
             Localization.init(language),
             CurrencyManager.init()
         ]);
+
+        // The store can show the currency of another country
+        if (window.location.hostname === "steamcommunity.com" && CurrencyManager.storeCurrency) {
+            await keepBidsIn(CurrencyManager.storeCurrency).catch(e => console.error(e));
+        }
     } catch (err) {
         console.group("Augmented Steam initialization");
         console.error("Failed to initialize Augmented Steam");

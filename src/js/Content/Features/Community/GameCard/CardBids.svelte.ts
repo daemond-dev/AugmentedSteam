@@ -1,5 +1,5 @@
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
-import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+import {getLoadError} from "@Content/Modules/Market/loadError";
 
 const CommunityAppid = 753;
 
@@ -59,7 +59,7 @@ export default class CardBids {
     async loadFresh(cards: CardBid[]): Promise<void> {
         await Promise.all(cards.map(async card => {
             if (!card.loading) {
-                card.bid = await MarketBids.getSaved(CommunityAppid, card.marketHash);
+                card.bid = await MarketBids.getSaved(CommunityAppid, card.marketHash).catch(() => null); // load() says what's wrong
             }
         }));
         for (const card of cards) {
@@ -88,9 +88,7 @@ export default class CardBids {
             card.bid = await MarketBids.getSavedOrFetch(CommunityAppid, card.marketHash);
         } catch (e) {
             console.error(e);
-            card.error = e instanceof RateLimitError
-                ? e.message
-                : "Couldn't load the bid. Wait a minute, then try again.";
+            card.error = getLoadError(e, "Couldn't load the bid. Wait a minute, then try again.");
             this.#lastFailure = performance.now();
         }
         card.loading = false;

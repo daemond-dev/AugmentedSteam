@@ -61,7 +61,8 @@ export interface InventoryAsset {
     id: string,
     amount: number,
     isTradable: boolean,
-    isMarketable: boolean
+    isMarketable: boolean,
+    hasGems?: boolean // whether Steam offers to turn this copy into gems, missing in older saved items
 }
 
 export interface InventoryItem {

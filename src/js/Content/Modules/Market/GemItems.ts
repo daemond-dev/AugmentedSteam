@@ -1,3 +1,4 @@
+import {HTTPError} from "@Core/Errors/Errors";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import RequestData from "@Content/Modules/Data/RequestData";
@@ -27,7 +28,10 @@ interface Options {
     signal?: AbortSignal
 }
 
+const MaxFailures = 3;
+
 interface GemsProgress {
+    failed: string[], // the last requests in a row that failed
     onrequest: () => void, // before each request
     onsaved: () => Promise<void> // also at the start, another tab could have saved some
 }
@@ -198,7 +202,8 @@ export default class GemItems {
      * Every item has a type of its own, so that's one request for each on top of the one for their types.
      * @param hashes Up to TypesPerPage of them
      */
-    static async loadGems(hashes: string[], options: Options, {onrequest, onsaved}: GemsProgress): Promise<void> {
+    static async loadGems(hashes: string[], options: Options, progress: GemsProgress): Promise<void> {
+        const {onrequest, onsaved} = progress;
         // Held until they're all saved, so another tab doesn't load the same ones
         await navigator.locks.request(LoadGemsLockName, {signal: options.signal}, async () => {
             await onsaved();
@@ -220,7 +225,19 @@ export default class GemItems {
             for (const hash of missing.filter(hash => types[hash])) {
                 options.signal?.throwIfAborted();
                 onrequest();
-                const value = await GemTypeValues.get(types[hash]!, options);
+                let value: number|null;
+                try {
+                    value = await GemTypeValues.get(types[hash]!, {...options, throwFailed: true});
+                } catch (e) {
+                    // Only what a single item can cause. Several in a row mean that something else is wrong.
+                    if (!(e instanceof HTTPError || e instanceof SyntaxError) || progress.failed.length + 1 === MaxFailures) {
+                        throw e;
+                    }
+                    console.error(e);
+                    progress.failed.push(hash);
+                    continue;
+                }
+                await this.saveUnknown(progress.failed.splice(0));
                 await (value === null ? this.saveUnknown([hash]) : this.saveGems({[hash]: value}));
                 await onsaved();
             }

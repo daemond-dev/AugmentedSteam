@@ -6,6 +6,7 @@
     import CardSets from "@Content/Modules/Market/CardSets";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import ItemActions from "@Content/Modules/Market/ItemActions";
+    import {getReloadMessage} from "@Content/Modules/Market/loadError";
     import MarketBids from "@Content/Modules/Market/MarketBids";
     import {hasKnownFees} from "@Content/Modules/Market/profit";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -30,6 +31,7 @@
     import {onMount, tick} from "svelte";
 
     const PageSize = 200;
+    const MaxAge = 5 * 60 * 1000; // someone can accept a trade offer at any time
 
     interface Props {
         user: UserInterface,
@@ -108,7 +110,10 @@
         if (name?.endsWith("LoginError")) {
             return "Steam says you're signed out. Sign in, then reload this page.";
         }
-        return "Couldn't load your items. Wait a minute, then try again.";
+        if (e instanceof OtherAccountError) {
+            return "You signed in to another account since this page opened. Reload the page to see its items.";
+        }
+        return getReloadMessage() ?? "Couldn't load your items. Wait a minute, then try again.";
     }
 
     async function loadSackPrice(): Promise<void> {
@@ -161,13 +166,45 @@
         }
     }
 
+    // Items can be traded or used for a badge on other pages. The list was saved before this one opened, or before the user came back.
+    let returnedAt = Date.now();
+
+    class OtherAccountError extends Error {}
+
+    async function loadItems(refresh: boolean): Promise<void> {
+        const old = items;
+        const loaded = await InventoryApiFacade.getItems(refresh);
+        if (loaded.steamId !== user.steamId) {
+            // The prices, fees and badge levels here are of the account the page was opened with
+            const e = new OtherAccountError();
+            summary = null;
+            selection = new Map();
+            action = null; // an open review goes away with its own message, so it's shown here
+            isBusy = false;
+            error = getErrorMessage(e);
+            throw e;
+        }
+        summary = loaded;
+        selection = withoutMissing(selection, old, summary.items);
+    }
+
+    async function checkItems(): Promise<void> {
+        const loadedAt = summary?.loadedAt ?? 0;
+        if (loadedAt < returnedAt || loadedAt < Date.now() - MaxAge) {
+            try {
+                await loadItems(true);
+            } catch (e) {
+                console.error(e);
+                throw new Error(getErrorMessage(e));
+            }
+        }
+    }
+
     async function load(refresh: boolean): Promise<void> {
         isLoading = true;
         error = null;
         try {
-            const old = items;
-            summary = await InventoryApiFacade.getItems(refresh);
-            selection = withoutMissing(selection, old, summary.items);
+            await loadItems(refresh);
             await loadSaved();
         } catch (e) {
             console.error(e);
@@ -227,10 +264,17 @@
             }
         };
         document.addEventListener("visibilitychange", handler);
+        const returned = () => {
+            returnedAt = Date.now();
+        };
+        window.addEventListener("focus", returned);
+        document.addEventListener("visibilitychange", returned);
         const timer = setInterval(() => dropExpiredPrices().catch(e => console.error(e)), 60 * 1000);
         return () => {
             clearInterval(timer);
             document.removeEventListener("visibilitychange", handler);
+            document.removeEventListener("visibilitychange", returned);
+            window.removeEventListener("focus", returned);
             returnKeyboard();
         };
     });
@@ -266,6 +310,7 @@
         {#if summary}
             {#if action}
                 <BulkReview {user} {action} {items} {selection} {setSizes} {prices} {isLoading} bind:isBusy bind:this={review}
+                            oncheck={checkItems}
                             onprices={loaded => prices = loaded}
                             oncopies={(hash, copies) => select([[hash, copies]])}
                             ongone={({item, assetId}) => {

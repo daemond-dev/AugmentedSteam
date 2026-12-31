@@ -6,6 +6,7 @@
     import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {getLoadError} from "@Content/Modules/Market/loadError";
     import LocalStorage from "@Core/Storage/LocalStorage";
     import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
 
@@ -102,11 +103,9 @@
                 }
             }
         } catch (e) {
-            if (e instanceof RateLimitError) {
-                error = e.message;
-            } else if (!signal.aborted) {
+            if (e instanceof RateLimitError || !signal.aborted) {
                 console.error(e);
-                error = "Couldn't check all games. Wait a minute, then try again.";
+                error = getLoadError(e, "Couldn't check all games. Wait a minute, then try again.");
             }
         }
         await refresh().catch(e => console.error(e));

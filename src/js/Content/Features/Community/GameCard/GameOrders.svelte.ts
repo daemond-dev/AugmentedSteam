@@ -1,5 +1,5 @@
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
-import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+import {getLoadError} from "@Content/Modules/Market/loadError";
 
 const CommunityAppid = 753;
 const PackSuffix = " Booster Pack";
@@ -13,6 +13,17 @@ function findCard(orders: TBuyOrder[], appid: number, name: string, isFoil: bool
     }) ?? null;
 }
 
+/** When Steam made this page. The back button can show it as it was, in a new document. */
+function getPageTime(): number {
+    const key = `as_page_time_${location.pathname}${location.search}`;
+    const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    if (entry?.type === "back_forward") {
+        return Number(sessionStorage.getItem(key) ?? performance.timeOrigin);
+    }
+    sessionStorage.setItem(key, String(performance.timeOrigin));
+    return performance.timeOrigin;
+}
+
 export interface OwnedCard {
     name: string,
     marketHash: string|null // when it's for sale
@@ -24,7 +35,9 @@ export default class GameOrders {
     error: string|null = $state(null);
     loading: boolean = $state(false);
     #orders: TBuyOrder[] = $state.raw([]);
-    #isLoaded: boolean = false;
+    #seen: ReadonlySet<string> = $state.raw(new Set());
+    #isLoaded: boolean = $state(false);
+    readonly #pageTime: number = getPageTime();
 
     readonly #steamId: string;
     readonly #appid: number;
@@ -43,13 +56,12 @@ export default class GameOrders {
         this.loading = true;
         this.error = null;
         try {
+            await this.#addPlaced();
             this.#set(await this.#getOrders());
             this.#isLoaded = true;
         } catch (e) {
             console.error(e);
-            this.error = e instanceof RateLimitError
-                ? e.message
-                : "Wait a minute, then try again.";
+            this.error = getLoadError(e, "Wait a minute, then try again.");
         }
         this.loading = false;
     }
@@ -89,6 +101,7 @@ export default class GameOrders {
 
     /** What changed in other tabs. Sends nothing. */
     async refresh(): Promise<void> {
+        await this.#addPlaced();
         // After a failed load an old list would look like the current one
         const saved = this.#isLoaded ? await BuyOrders.getLatest(this.#steamId) : await BuyOrders.getSaved(this.#steamId);
         if (saved) {
@@ -98,14 +111,30 @@ export default class GameOrders {
         }
     }
 
+    async #addPlaced(): Promise<void> {
+        const placed = await BuyOrders.getPlacedSince(this.#steamId, this.#pageTime);
+        this.#seen = new Set([...this.#seen, ...placed]);
+    }
+
+    /** Without the list, nobody knows if an order is still active */
+    get isLoaded(): boolean {
+        return this.#isLoaded;
+    }
+
     #set(orders: TBuyOrder[]): void {
         this.#orders = orders.filter(({appid, marketHash}) =>
             appid === CommunityAppid && marketHash.startsWith(`${this.#appid}-`)
         );
+        this.#seen = new Set([...this.#seen, ...this.#orders.map(({marketHash}) => marketHash)]);
     }
 
     get pack(): TBuyOrder|null {
         return this.#orders.find(({marketHash}) => marketHash.endsWith(PackSuffix)) ?? null;
+    }
+
+    /** Also when it's gone since the page was opened. It could be filled, and the page doesn't show the card as owned until it's loaded again. */
+    had(marketHash: string): boolean {
+        return this.#seen.has(marketHash);
     }
 
     has(marketHash: string): boolean {

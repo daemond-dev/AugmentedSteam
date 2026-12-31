@@ -12,7 +12,8 @@ import BlockingWaitDialog from "@Core/Modals/BlockingWaitDialog";
 import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
 import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
-import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+import {getLoadError} from "@Content/Modules/Market/loadError";
+import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
@@ -44,7 +45,7 @@ export default class CBadges extends Context {
         this.pageUpdateEvent.dispatch();
     }
 
-    /** @throws RateLimitError */
+    /** @throws when a page can't load, with a message for the user */
     async *eachBadgePage(): AsyncGenerator<DocumentFragment> {
 
         let loaded: number = 1;
@@ -83,10 +84,9 @@ export default class CBadges extends Context {
                     this.saveLevels(dom);
                     yield dom;
                 } catch (err) {
-                    if (err instanceof RateLimitError) {
-                        throw err; // none of the other pages would load either
-                    }
+                    // Without this page, the list and the totals would only look complete
                     console.error(`Failed to request ${url.toString()}: ${err}`);
+                    throw new Error(getLoadError(err, "A page of badges didn't load. Check your connection, then try again."));
                 }
                 loaded++;
                 dialog.update();

@@ -59,6 +59,9 @@ export default class MarketStatus {
                     if (isOpen !== undefined) {
                         return {isOpen};
                     }
+                    if (appid === CommunityAppid && (await GameMarkets.getSaved()).get(parseInt(marketHash)) === false) {
+                        return {isOpen: false};
+                    }
                     if ((await MarketBids.getAllMissing(appid)).has(marketHash)) {
                         throw new ItemNotFoundError(marketHash);
                     }

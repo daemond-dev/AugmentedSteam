@@ -1,6 +1,7 @@
 <script lang="ts">
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
+    import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import {getMarketUrl, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import getGemRows, {getMaxPrice, UsualMaxGems, type GemRow} from "@Content/Features/Community/BoosterCreator/gemList";
@@ -11,6 +12,7 @@
     import {formatProfit} from "@Content/Modules/Market/profit";
     import {onMount} from "svelte";
 
+    const ChoicesKey = "as_gem_items";
     const PageSize = 100;
     const RequestDelay = 2000;
     const SearchesPerBatch = 4; // about, games leave the search once they're found
@@ -30,9 +32,11 @@
     let types: Record<string, TGemType> = $state.raw({}); // of items whose gems are still missing
     let failed: ReadonlySet<string> = $state.raw(new Set()); // Steam didn't say, asked again after a while
 
-    let search: string = $state("");
-    let cheaperOnly: boolean = $state(true);
-    let limit: number = $state(PageSize);
+    const choices = restoreChoices(ChoicesKey, {search: "", cheaperOnly: true, limit: PageSize});
+    let search: string = $state(choices.search);
+    let cheaperOnly: boolean = $state(choices.cheaperOnly);
+    let limit: number = $state(choices.limit);
+    $effect(() => saveChoices(ChoicesKey, {search, cheaperOnly, limit}));
     let isLoading: boolean = $state(false);
 
     const rows = $derived(getGemRows(packs, {items, gems, sack}));
@@ -98,6 +102,7 @@
         const missing = unchecked.map(({hash}) => hash!);
         let request = 0;
         const progress = {
+            failed: [] as string[],
             onrequest: () => {
                 report(`Loading gem values, request ${request + 1} of ${request + requests}`); // the ones sent and the ones left
                 request++;
@@ -112,6 +117,9 @@
                 report("Loading gem values"); // could be waiting for another tab
                 await GemItems.loadGems(hashes.slice(i, i + TypesPerPage), {delay: RequestDelay, signal}, progress);
             }
+        }
+        if (progress.failed.length > 0) {
+            throw new Error("Failed to load the last gem values");
         }
     }
 

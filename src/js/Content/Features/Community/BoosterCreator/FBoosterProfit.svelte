@@ -1,18 +1,21 @@
 <script lang="ts">
+    import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
+    import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
+    import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatPerCard} from "@Content/Modules/Market/packPrice";
     import {formatProfit} from "@Content/Modules/Market/profit";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
-    import getPackRows, {getMarketUrl, getPackHash, getSetSize, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import SoldCounts, {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
+    import getPackRows, {getListNote, getMarketUrl, getPackHash, getSetSize, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -55,7 +58,7 @@
         {key: "wanted", label: "Wanted", title: "How many copies people want to buy, at any price"},
         {key: "sold", label: "Sold in 24 hours"},
         {key: "bid", label: "Highest bid"},
-        {key: "listPrice", label: "Usual price", title: "The lowest listing, or the median price of the last 30 days if that's lower"},
+        {key: "listPrice", label: "Usual price", title: "What people recently paid, or the lowest listing if that's lower"},
         {key: "listReceived", label: "You receive"},
         {key: "flipProfit", label: "Profit"}
     ];
@@ -69,11 +72,27 @@
 
     const DefaultSort: Record<Exclude<View, "gems">, SortColumn> = {craft: "profit", flip: "flipProfit", open: "openProfit"};
 
-    interface Props {
-        packs: Pack[]
+    const ChoicesKey = "as_booster_profit";
+
+    interface Account {
+        steamId: string,
+        name: string
     }
 
-    let { packs }: Props = $props();
+    /** The phone app can change the account by itself, the browser can't */
+    interface AppAccounts {
+        steamIds: string[],
+        switchTo: (steamId: string, appid: number) => void
+    }
+
+    interface Props {
+        packs: Pack[],
+        accounts: Account[] // the one that's signed in comes first, empty when there are no others
+    }
+
+    let { packs: allPacks, accounts }: Props = $props();
+
+    const appAccounts = (window as Window & {appAccounts?: AppAccounts}).appAccounts;
 
     const currency = CurrencyManager.storeCurrency;
 
@@ -84,27 +103,44 @@
     let cards: Map<number, PricedCard[]> = $state.raw(new Map());
     let notFound: ReadonlySet<string> = $state.raw(new Set());
     let isOpen: Record<string, boolean> = $state.raw({});
+    let games: Map<number, boolean> = $state.raw(new Map());
     let sack: TMarketBid|null = $state.raw(null);
     let unreadable: ReadonlySet<string> = $state.raw(new Set()); // market hashes whose sales failed to load, tried again after a reload
 
-    let view: View = $state("craft");
-    let wasGemsOpened: boolean = $state(false); // loading goes on when another one is picked
-    let search: string = $state("");
-    let profitableOnly: boolean = $state(false);
-    let sortColumn: SortColumn = $state("profit");
-    let isDescending: boolean = $state(true);
-    let limit: number = $state(PageSize);
+    const choices = restoreChoices(ChoicesKey, {
+        view: "craft" as View,
+        search: "",
+        profitableOnly: false,
+        sortColumn: "profit" as SortColumn,
+        isDescending: true,
+        limit: PageSize,
+        account: ""
+    });
+    const isKnown = (id: string) => accounts.some(({steamId}) => steamId === id);
+    let view: View = $state(choices.view);
+    let wasGemsOpened: boolean = $state(choices.view === "gems"); // loading goes on when another one is picked
+    let search: string = $state(choices.search);
+    let profitableOnly: boolean = $state(choices.profitableOnly);
+    let sortColumn: SortColumn = $state(choices.sortColumn);
+    let isDescending: boolean = $state(choices.isDescending);
+    let limit: number = $state(choices.limit);
+    let account: string = $state(isKnown(choices.account) ? choices.account : ""); // all of them when it's empty
+    $effect(() => saveChoices(ChoicesKey, {view, search, profitableOnly, sortColumn, isDescending, limit, account}));
+    let notMine: number|null = $state(null); // the game that was picked, but only another account can craft
+
+    const packs = $derived(!account ? allPacks : allPacks.filter(({isMine, others}) =>
+        account === accounts[0]!.steamId ? isMine : others.some(({steamId}) => steamId === account)));
     let isLoading: boolean = $state(false);
 
     const columns = $derived.by(() => view === "flip" ? FlipColumns : view === "open" ? OpenColumns : CraftColumns);
 
-    const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, cards, notFound, isOpen, sack}));
+    const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack}));
     // Only for the list, bids are loaded in the order of the rows
     const shown = $derived(sortRows(rows.filter(row =>
         row.name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || isProfitable(row))
     ), sortColumn, isDescending));
 
-    const unpriced = $derived(packs.filter(({appid}) => !prices.has(appid)));
+    const unpriced = $derived(rows.filter(({appid, status}) => status !== "closed" && !prices.has(appid)));
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
     const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !unreadable.has(row.hash)));
     const cardBatches = $derived(CardValues.getBatches(rows
@@ -136,14 +172,15 @@
     }
 
     async function loadSaved(): Promise<void> {
-        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus] = await Promise.all([
+        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus, savedGames] = await Promise.all([
             ItemPrices.getSavedPacks(),
             MarketBids.getAllSaved(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid),
             SoldCounts.getAllRecent(CommunityAppid),
             CardValues.getSaved(),
             MarketBids.getAllMissing(CommunityAppid),
-            MarketStatus.getAllSaved(CommunityAppid)
+            MarketStatus.getAllSaved(CommunityAppid),
+            GameMarkets.getSaved()
         ]);
         prices = savedPrices;
         bids = savedBids;
@@ -152,6 +189,7 @@
         cards = savedCards;
         notFound = savedMissing;
         isOpen = savedStatus;
+        games = savedGames;
         const savedSack = savedBids[SackHash];
         sack = savedSack?.currency === currency ? savedSack : null;
     }
@@ -295,19 +333,23 @@
         return new Price(amount / 100, currency).toString();
     }
 
-    function getFlipNote({status, bid, listPrice}: PackRow): string {
-        switch (status) {
+    function getFlipNote(row: PackRow): string {
+        switch (row.status) {
             case "closed": return "Can't be sold";
             case "not-found": return "Not found";
             case "no-profit": return "Bids not checked";
             case "unchecked": return "Bids not loaded";
             case "unknown": return "";
         }
-        return bid === null ? "No bids" : listPrice === null ? "None for sale" : "";
+        return row.bid === null ? "No bids" : getListNote(row, true);
     }
 
     /** Steam's form listens to its own list */
-    function pick({appid}: PackRow): void {
+    function pick({appid, isMine}: PackRow): void {
+        notMine = isMine ? null : appid;
+        if (!isMine) {
+            return;
+        }
         const select = document.querySelector<HTMLSelectElement>("#booster_game_selector");
         if (!select) {
             return;
@@ -316,6 +358,11 @@
         select.dispatchEvent(new Event("change", {bubbles: true}));
         select.scrollIntoView({block: "center"});
         select.focus({preventScroll: true});
+    }
+
+    function getCrafters({isMine, others}: PackRow): string {
+        const names = [...isMine ? [accounts[0]!] : [], ...others].map(getAccountLabel);
+        return names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
     }
 
     onMount(() => {
@@ -348,7 +395,11 @@
     {#if row.sold !== null}
         {row.sold.toLocaleString("en-US")}
         {#if row.soldRecently !== null}
-            <div class="note">{row.soldRecently.toLocaleString("en-US")} in 30 days</div>
+            {#if row.soldRecently > 0 || row.soldLong === null}
+                <div class="note">{row.soldRecently.toLocaleString("en-US")} in 30 days</div>
+            {:else}
+                <div class="note">{row.soldLong.toLocaleString("en-US")} in 90 days</div>
+            {/if}
         {/if}
     {/if}
 {/snippet}
@@ -362,9 +413,21 @@
         {/each}
     </fieldset>
 
+    {#if accounts.length > 0}
+        <label class="account">
+            Account
+            <select bind:value={account} onchange={() => limit = PageSize}>
+                <option value="">All {accounts.length} accounts</option>
+                {#each accounts as {steamId, name}, i (steamId)}
+                    <option value={steamId}>{getAccountLabel({steamId, name})}{i === 0 ? " (signed in)" : ""}</option>
+                {/each}
+            </select>
+        </label>
+    {/if}
+
     {#if wasGemsOpened}
         <div hidden={view !== "gems"}>
-            <GemItemList {packs} />
+            <GemItemList packs={packs.filter(({appid}) => games.get(appid) !== false)} />
         </div>
     {/if}
 
@@ -372,6 +435,8 @@
     <p>
         {#if view === "flip"}
             The profit is from buying a pack at the highest bid and selling it at its usual price, after fees.
+            The usual price is what people recently paid, or the lowest listing if that's lower.
+            It stays empty with fewer than {MinSales} sales in 90 days.
             Your order waits until somebody sells to you.
             Steam doesn't let you sell a pack from the market again for 7 days.
             Bids are only loaded for packs that could also make a profit when crafted.
@@ -384,7 +449,8 @@
         {:else}
             Both profits are after fees and the price of the gems. "Profit now" is from selling to the highest bid.
             "Profit if listed" is from putting the pack up for sale, once somebody buys it.
-            It uses the lowest listing, or the median price of the last 30 days if that's lower.
+            It uses what people recently paid, or the lowest listing if that's lower.
+            A pack with fewer than {MinSales} sales in 90 days gets no price, whatever it's listed for.
         {/if}
         Prices are saved for an hour.
     </p>
@@ -395,6 +461,17 @@
     <div class="bar">
         <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
+        <!-- In place of the column names on a phone -->
+        <div class="sort-by">
+            <select aria-label="Sort by" value={sortColumn} onchange={e => sortBy(e.currentTarget.value as SortColumn)}>
+                {#each columns as {key, label} (key)}
+                    <option value={key}>Sort by {label.toLowerCase()}</option>
+                {/each}
+            </select>
+            <button type="button" class="btn_grey_grey btn_medium" onclick={() => sortBy(sortColumn)}>
+                <span>{sortColumn === "name" ? (isDescending ? "Z to A" : "A to Z") : isDescending ? "Highest first" : "Lowest first"}</span>
+            </button>
+        </div>
     </div>
 
     <div class="scroll">
@@ -419,9 +496,31 @@
                                 <a class="market btn_grey_grey btn_small_thin" href={getMarketUrl(row.appid, row.hash, row.status === "not-found")}
                                    target="_blank" rel="noopener" aria-label="Market page of {row.name}'s booster pack"><span>Market</span></a>
                                 <div>
-                                    <button type="button" class="game" title="Select this game in the form above" onclick={() => pick(row)}>{row.name}</button>
+                                    <button type="button" class="game" title={row.isMine ? "Select this game in the form above" : undefined} onclick={() => pick(row)}>{row.name}</button>
                                     {#if row.availableAt !== null}
                                         <span class="note">Crafted already.{row.availableAt ? ` Available again ${row.availableAt}.` : ""}</span>
+                                    {/if}
+                                    {#if accounts.length > 0}
+                                        <div class="note">Craft with {getCrafters(row)}</div>
+                                        {#each row.others.filter(({availableAt}) => availableAt !== null) as other (other.steamId)}
+                                            <div class="note">Crafted already on {getAccountLabel(other)}.{other.availableAt ? ` Available again ${other.availableAt}.` : ""}</div>
+                                        {/each}
+                                    {/if}
+                                    {#if notMine === row.appid}
+                                        <div class="not-mine" role="status">
+                                            The account you're signed in to can't craft this pack.
+                                            {#each row.others as other (other.steamId)}
+                                                {#if appAccounts?.steamIds.includes(other.steamId)}
+                                                    <div>
+                                                        <button type="button" class="btn_grey_grey btn_medium" onclick={() => appAccounts.switchTo(other.steamId, row.appid)}>
+                                                            <span>Switch to {getAccountLabel(other)}</span>
+                                                        </button>
+                                                    </div>
+                                                {:else}
+                                                    <div>Sign in to {getAccountLabel(other)} to craft it.</div>
+                                                {/if}
+                                            {/each}
+                                        </div>
                                     {/if}
                                 </div>
                             </div>
@@ -476,15 +575,13 @@
                                 {/if}
                             </td>
                         {:else}
-                            <td class="number">{row.gems.toLocaleString("en-US")}</td>
-                            <td class="number">{@render packPrice(row.cost)}</td>
-                            <td class="number">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
-                            <td class="number">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
-                            <td class="number">
-                                {@render sales(row)}
-                            </td>
-                            <td class="number">{@render packPrice(row.received)}</td>
-                            <td class="number" class:profit={(row.profit ?? 0) > 0}>
+                            <td class="number" data-label="Gems">{row.gems.toLocaleString("en-US")}</td>
+                            <td class="number" data-label="Cost">{@render packPrice(row.cost)}</td>
+                            <td class="number" data-label="For sale">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
+                            <td class="number" data-label="You receive">{@render packPrice(row.received)}</td>
+                            <td class="number" data-label="Profit now" class:profit={(row.profit ?? 0) > 0}>
                                 {#if row.profit !== null}
                                     {formatProfit(row.profit, currency)}
                                 {:else if row.status === "unchecked"}
@@ -499,11 +596,13 @@
                                     <span class="note" title="Steam has no market page with this name. The game may have been renamed.">Not found</span>
                                 {/if}
                             </td>
-                            <td class="number" class:profit={(row.listProfit ?? 0) > 0}>
+                            <td class="number" data-label="Profit if listed" class:profit={(row.listProfit ?? 0) > 0}>
                                 {#if row.listProfit !== null && row.listPrice !== null}
                                     {formatProfit(row.listProfit, currency)}
                                     <div class="note">at {new Price(row.listPrice / 100, currency).toString()}</div>
                                     <div class="note">{formatPerCard(row.listPrice / 100, currency)}</div>
+                                {:else if getListNote(row, false)}
+                                    <span class="note">{getListNote(row, false)}</span>
                                 {/if}
                             </td>
                         {/if}
@@ -593,6 +692,50 @@
 
     input[type="search"] {
         width: 220px;
+        padding: 6px 8px;
+        border: 1px solid #000000;
+        border-radius: 3px;
+        background: #1b1d22;
+        color: #dfe3e6;
+        font: inherit;
+    }
+
+    .account {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+        color: #acb2b8;
+    }
+
+    .account select {
+        max-width: 100%;
+        padding: 6px 8px;
+        border: 1px solid #000000;
+        border-radius: 3px;
+        background: #1b1d22;
+        color: #dfe3e6;
+        font: inherit;
+    }
+
+    .not-mine {
+        margin: 4px 0;
+        color: #ffffff;
+    }
+
+    .not-mine button {
+        margin-top: 6px;
+    }
+
+    .sort-by {
+        display: none;
+        gap: 8px;
+    }
+
+    .sort-by select {
+        flex: 1;
+        min-width: 0;
         padding: 6px 8px;
         border: 1px solid #000000;
         border-radius: 3px;

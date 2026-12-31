@@ -1,7 +1,7 @@
 <script lang="ts">
     import type {BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
     import MissingCards, {type TMissingCards} from "@Content/Modules/Community/MissingCards";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {getLoadError} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
 
     interface Props {
@@ -39,9 +39,7 @@
             onload();
         } catch (e) {
             console.error(e);
-            error = e instanceof RateLimitError
-                ? e.message
-                : "Couldn't load the missing cards. Wait a minute, then try again.";
+            error = getLoadError(e, "Couldn't load the missing cards. Wait a minute, then try again.");
         }
         isLoading = false;
     }

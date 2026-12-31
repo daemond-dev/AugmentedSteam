@@ -2,7 +2,8 @@ import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
-import GemCosts, {SackHash} from "@Content/Modules/Market/GemCosts";
+import {SackHash} from "@Content/Modules/Market/GemCosts";
+import MarketBids from "@Content/Modules/Market/MarketBids";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
@@ -65,7 +66,7 @@ export default class ItemPrices {
         return result;
     }
 
-    private static async save(prices: ItemPriceMap, assets: TMarketSearchAsset[] = []): Promise<void> {
+    private static async save(prices: ItemPriceMap, assets: TMarketSearchAsset[] = [], expiry: number = Date.now() + MaxAge): Promise<void> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const counts = new Map(assets.map(({strHash, cSellOrders}) => [strHash, cSellOrders]));
@@ -75,7 +76,7 @@ export default class ItemPrices {
             );
             for (const [hash, value] of Object.entries(prices)) {
                 const forSale = counts.get(hash);
-                saved[hash] = {value, currency, expiry: now + MaxAge, ...forSale === undefined ? {} : {forSale}};
+                saved[hash] = {value, currency, expiry, ...forSale === undefined ? {} : {forSale}};
             }
             await LocalStorage.set("item_prices", saved);
         });
@@ -251,11 +252,12 @@ export default class ItemPrices {
         // Last, so that a failure doesn't hold up the games
         if (sack && !signal.aborted) {
             nextRequest();
-            const {lowestListing, currency} = await GemCosts.getSack();
+            const {lowestListing, currency} = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {signal}); // the user asked, so it isn't held back
             if (currency !== CurrencyManager.storeCurrency) {
                 throw new Error(`The gem price isn't in ${CurrencyManager.storeCurrency}`);
             }
-            await this.save({[SackHash]: lowestListing > 0 ? lowestListing / 100 : null});
+            // Another page can have loaded it a while ago
+            await this.save({[SackHash]: lowestListing > 0 ? lowestListing / 100 : null}, [], await MarketBids.getExpiry(753, SackHash));
         }
     }
 }

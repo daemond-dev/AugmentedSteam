@@ -86,12 +86,12 @@ export default class ItemActions {
         });
     }
 
-    /** The same for every copy, so it's saved for good */
+    /** The same for every copy that has gems, so it's saved for good */
     static async loadGemValue(user: UserInterface, item: InventoryItem, signal: AbortSignal): Promise<number> {
         const url = new URL(`${this.getProfileUrl(user)}/ajaxgetgoovalue/`);
         url.searchParams.set("sessionid", this.getSessionId(user));
         url.searchParams.set("appid", String(item.gemAppid));
-        url.searchParams.set("assetid", item.assets[0]!.id);
+        url.searchParams.set("assetid", (item.assets.find(({hasGems}) => hasGems) ?? item.assets[0]!).id);
         url.searchParams.set("contextid", ContextId);
 
         const result = await SteamQueue.run(() => RequestData.getJson<{goo_value?: string|number}>(url), {signal});

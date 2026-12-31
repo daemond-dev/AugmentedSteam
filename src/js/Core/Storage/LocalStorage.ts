@@ -54,6 +54,7 @@ export interface LocalStorageSchema extends StorageSchema {
             available: number
         }|null
     },
+    market_stats_others: Record<string, LocalStorageSchema["market_stats4"]>, // of the accounts used before, by Steam ID
     market_bids: Record<string, CacheEntry<{
         amount: number,
         lowestListing: number,
@@ -66,16 +67,26 @@ export interface LocalStorageSchema extends StorageSchema {
         orders: TBuyOrder[],
         expiry: number
     },
+    buy_orders_placed: { // also the ones that were filled or cancelled since
+        steamId: string,
+        times: Record<string, number> // by market hash, of Steam items
+    },
     buy_orders_changed: number, // when the user last placed or cancelled one, or one was filled
     card_sets: Record<number, {
         size: number|null,
         isCertain: boolean,
         expiry: number|null
     }>,
-    craftable_games: {
+    craftable_games: { // older version of craftable_packs
         steamId: string,
         appids: number[]
     },
+    craftable_packs: Record<string, { // by Steam ID, of every account that opened the Booster Pack Creator
+        name: string,
+        savedAt: number,
+        packs: Array<{appid: number, name: string, gems: number, availableAt: string|null}>
+    }>,
+    price_currency: string, // of the saved bids
     gem_price_retry: number,
     gem_values: Record<string, number>, // gems an item can be turned into
     gem_type_values: Record<string, { // by game, item type and border, "782250/16/1"
@@ -92,7 +103,16 @@ export interface LocalStorageSchema extends StorageSchema {
     game_markets: Record<string, CacheEntry<boolean>>, // by app id, false when its cards can no longer be bought or sold, whatever the expiry
     market_status: Record<string, CacheEntry<boolean>>, // false when it can no longer be bought or sold, whatever the expiry
     missing_items: Record<string, number>, // expiry of market items Steam doesn't know
-    sold_counts: Record<string, CacheEntry<number> & {recent?: {count: number, median: number|null, usual?: number|null, currency: string}}>, // in 24 hours, and in 30 days with the median price in hundredths
+    sold_counts: Record<string, CacheEntry<number> & { // in 24 hours
+        recent?: { // see RecentSales, longCount and expected are missing in older ones
+            count: number,
+            median: number|null,
+            longCount?: number,
+            expected?: number|null,
+            usual?: number|null,
+            currency: string
+        }
+    }>,
     set_prices: Record<string, CacheEntry<TMarketSearchAsset[]>>, // cards and booster pack of a game
     card_values: Record<number, { // by game, its normal cards that are for sale
         cards?: Array<{hash: string, price: number}>, // lowest listings in hundredths, missing in entries of an older version

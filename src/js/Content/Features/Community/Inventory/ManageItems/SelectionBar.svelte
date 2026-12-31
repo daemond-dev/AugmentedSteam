@@ -3,18 +3,19 @@
 
     interface Props {
         count: number,
+        isWaiting?: boolean, // a press on the review buttons does nothing yet
         onreview: (action: BulkAction) => void,
         onclear: () => void
     }
 
-    let { count, onreview, onclear }: Props = $props();
+    let { count, isWaiting = false, onreview, onclear }: Props = $props();
 </script>
 
 
 <div class="selection">
     <span role="status">{count.toLocaleString("en-US")} {count === 1 ? "item" : "items"} selected</span>
-    <button type="button" class="btn_darkblue_white_innerfade btn_medium" onclick={() => onreview("sell")}><span>Review sale</span></button>
-    <button type="button" class="btn_darkblue_white_innerfade btn_medium" onclick={() => onreview("gems")}><span>Review gems</span></button>
+    <button type="button" class="btn_darkblue_white_innerfade btn_medium" class:btn_disabled={isWaiting} aria-disabled={isWaiting} onclick={() => onreview("sell")}><span>Review sale</span></button>
+    <button type="button" class="btn_darkblue_white_innerfade btn_medium" class:btn_disabled={isWaiting} aria-disabled={isWaiting} onclick={() => onreview("gems")}><span>Review gems</span></button>
     <button type="button" class="btn_grey_grey btn_medium" onclick={onclear}><span>Clear selection</span></button>
 </div>
 

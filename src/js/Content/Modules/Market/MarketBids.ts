@@ -57,6 +57,10 @@ export default class MarketBids {
         return saved && saved.expiry > Date.now() && saved.data.lowestListing !== undefined ? saved.data : null;
     }
 
+    static async getExpiry(appid: number, marketHash: string): Promise<number> {
+        return (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)]?.expiry ?? 0;
+    }
+
     static async getAllSaved(appid: number): Promise<Record<string, TMarketBid>> {
         const now = Date.now();
         const result: Record<string, TMarketBid> = {};
@@ -89,7 +93,7 @@ export default class MarketBids {
             return null;
         }
 
-        const expiry = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)]?.expiry ?? 0;
+        const expiry = await this.getExpiry(appid, marketHash);
         if (expiry > page.loadedAt + MaxAge) {
             const saved = await this.getSaved(appid, marketHash);
             if (saved) {
@@ -125,7 +129,7 @@ export default class MarketBids {
         if (page) {
             return page;
         }
-        const expiry = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)]?.expiry ?? 0;
+        const expiry = await this.getExpiry(appid, marketHash);
         const isRecent = expiry - MaxAge > Date.now() - OrderMaxAge;
         return (isRecent ? await this.getSaved(appid, marketHash) : null) ?? await this.fetch(appid, marketHash);
     }

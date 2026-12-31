@@ -56,12 +56,14 @@ export default function summarizeInventory({assets, descriptions}: InventoryData
             item = createItem(description);
             items.set(item.hash, item);
         }
-        item.gemAppid ??= getGemAppid(description);
+        const gemAppid = getGemAppid(description);
+        item.gemAppid ??= gemAppid;
         item.assets.push({
             id: asset.assetid,
             amount: Number(asset.amount) || 1,
             isTradable: Boolean(description.tradable),
-            isMarketable: Boolean(description.marketable)
+            isMarketable: Boolean(description.marketable),
+            hasGems: gemAppid !== null
         });
     }
     return Array.from(items.values());

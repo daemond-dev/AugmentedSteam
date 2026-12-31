@@ -6,7 +6,10 @@ import {Unrecognized} from "@Background/background";
 
 export default class CacheApi implements MessageHandlerInterface{
 
-    /** @param isManual Also what's the same for every account, which is otherwise kept when another one signs in or nobody is */
+    /**
+     * @param isManual Also what isn't about one account, which is otherwise kept when another one signs in or nobody is.
+     * Saved prices say their currency, see keepBidsIn for the bids.
+     */
     private async clearCache(isManual: boolean): Promise<void> {
         if (isManual) {
             await LocalStorage.remove(
@@ -14,20 +17,23 @@ export default class CacheApi implements MessageHandlerInterface{
                 "gem_type_values",
                 "item_gems",
                 "item_gem_types",
-                "unknown_item_gems"
+                "unknown_item_gems",
+                "market_bids",
+                "item_prices",
+                "set_prices",
+                "card_values",
+                "gem_items",
+                "sold_counts",
+                "missing_items",
+                "craftable_games",
+                "craftable_packs"
             );
         }
         await LocalStorage.remove(
             "currency",
             "inventory",
-            "market_bids",
             "buy_orders",
-            "item_prices",
-            "set_prices",
-            "card_values",
-            "gem_items",
-            "sold_counts",
-            "missing_items",
+            "buy_orders_placed",
             // @ts-expect-error
             "market_stats", // deprecated entry, remove after some time
             "market_stats2"

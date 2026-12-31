@@ -19,15 +19,21 @@ export default class GemTypeValues {
         return saved && (saved.expiry === null || saved.expiry > Date.now()) ? saved : null;
     }
 
-    /** null when Steam didn't say, it's asked again after a while */
-    static async get(type: TGemType, options: {delay?: number, signal?: AbortSignal} = {}): Promise<number|null> {
+    /**
+     * null when Steam didn't say, it's asked again after a while
+     * @param options.throwFailed For a failed request too, which isn't saved then
+     */
+    static async get(
+        type: TGemType,
+        {throwFailed = false, ...options}: {throwFailed?: boolean, delay?: number, signal?: AbortSignal} = {}
+    ): Promise<number|null> {
         const key = `${type.appid}/${type.itemType}/${type.border}`;
         const saved = await this.getSaved(key)
-            ?? await SteamQueue.run(() => this.load(type, key), {...options, getSaved: () => this.getSaved(key)});
+            ?? await SteamQueue.run(() => this.load(type, key, throwFailed), {...options, getSaved: () => this.getSaved(key)});
         return saved.value;
     }
 
-    private static async load({appid, itemType, border}: TGemType, key: string): Promise<{value: number|null}> {
+    private static async load({appid, itemType, border}: TGemType, key: string, throwFailed: boolean): Promise<{value: number|null}> {
         const url = new URL("https://steamcommunity.com/auction/ajaxgetgoovalueforitemtype/");
         url.searchParams.set("appid", String(appid));
         url.searchParams.set("item_type", String(itemType));
@@ -44,6 +50,9 @@ export default class GemTypeValues {
         } catch (e) {
             if (e instanceof HTTPError ? e.code === 429 : e instanceof TypeError) {
                 throw e; // the queue takes care of too many requests, and without a connection Steam wasn't asked
+            }
+            if (throwFailed && (e instanceof HTTPError || e instanceof SyntaxError)) {
+                throw e;
             }
             console.error(e);
         }

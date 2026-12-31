@@ -103,8 +103,8 @@ export default class CardSets {
         try {
             set = await this.request(appid, marketHash);
         } catch (e) {
-            if (e instanceof HTTPError && e.code === 429) {
-                throw e; // the queue takes care of it
+            if (e instanceof HTTPError ? e.code === 429 : e instanceof TypeError) {
+                throw e; // the queue takes care of too many requests, and without a connection Steam wasn't asked
             }
             console.error(e);
             // Don't ask again on every page. An outdated size is still better than none.

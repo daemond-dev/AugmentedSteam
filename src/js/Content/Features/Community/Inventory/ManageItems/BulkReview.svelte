@@ -9,6 +9,7 @@
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {
         countSelected, getSelectedItems, type BulkAction, type Job, type SelectedItem, type Selection
@@ -33,6 +34,7 @@
         prices: ItemPriceMap,
         isBusy: boolean,
         isLoading: boolean, // the items themselves
+        oncheck: () => Promise<void>, // loads the items again when some could be gone, fails with a message for the user
         onprices: (prices: ItemPriceMap) => void,
         oncopies: (hash: string, copies: number) => void,
         ongone: (job: Job) => void, // sold, used up, or Steam's reply is missing
@@ -40,7 +42,7 @@
     }
 
     let {
-        user, action, items, selection, setSizes, prices, isBusy = $bindable(), isLoading, onprices, oncopies, ongone, onback
+        user, action, items, selection, setSizes, prices, isBusy = $bindable(), isLoading, oncheck, onprices, oncopies, ongone, onback
     }: Props = $props();
 
     // The computer can sleep and a phone can pause a page halfway, prices are too old when it wakes up
@@ -156,13 +158,13 @@
             return e.message;
         }
         if (name === null) {
-            return `Couldn't load all ${action === "gems" ? "gem values" : "prices"}. Wait a minute, then try again.`;
+            return getLoadError(e, `Couldn't load all ${action === "gems" ? "gem values" : "prices"}. Wait a minute, then try again.`);
         }
         if (e instanceof RefusedError) {
             return `Steam refused ${name}. Its reason was "${e.message}" That copy is off the list until you go back to your items.`;
         }
         return `Steam's reply about ${name} didn't arrive, so it may be ${action === "gems" ? "gems" : "up for sale"} already. `
-            + "That copy is off the list. Press Refresh to see if you still have it.";
+            + `That copy is off the list. ${getReloadMessage() ?? "Press Refresh to see if you still have it."}`;
     }
 
     async function perform(kind: "load"|"run", work: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -217,11 +219,24 @@
         gemValues = await ItemActions.getSavedGemValues();
     }
 
-    /** Prices last an hour, the review can stay open for longer */
-    async function checkPrices(jobs: Job[]): Promise<void> {
+    /** With a copy traded away or used for a badge, this could use up the last one */
+    async function checkItems(jobs: Job[]): Promise<void> {
         const hashes = new Set(jobs.map(({item}) => item.hash));
-        // Has to come first, both can change while something loads
-        const oldPrices = prices;
+        const before = selection;
+        progress = "Checking that you still have these items";
+        try {
+            await oncheck();
+        } catch (e) {
+            throw new OutdatedError(e instanceof Error ? e.message : "");
+        }
+        if (Array.from(hashes).some(hash => selection.get(hash) !== before.get(hash))) {
+            throw new OutdatedError("You don't have some of these items any more. Check the list, then try again.");
+        }
+    }
+
+    /** Prices last an hour, the review can stay open for longer */
+    async function checkPrices(jobs: Job[], oldPrices: ItemPriceMap): Promise<void> {
+        const hashes = new Set(jobs.map(({item}) => item.hash));
         const oldBids = bids;
         const savedPrices = await ItemPrices.getSaved();
         await readSaved();
@@ -304,8 +319,11 @@
         unconfirmed = 0;
 
         return perform("run", async signal => {
+            const oldPrices = prices; // can change while something loads
+            await checkItems(jobs);
+            signal.throwIfAborted();
             if (action === "sell") {
-                await checkPrices(jobs);
+                await checkPrices(jobs, oldPrices);
             }
 
             let lastActive = Date.now();
@@ -509,6 +527,7 @@
                     You can't turn gems back into items.
                 {/if}
                 This sends Steam {readyCopies} {readyCopies === 1 ? "request" : "requests"} and takes about {formatDuration(readyCopies)}. Keep this panel open until it's done.
+                If your list of items is out of date, it's loaded again first. That's 1 more request and about 5 seconds for every 2,000 items.
             </div>
         {/if}
         <div class="bar">

@@ -3,7 +3,7 @@
  * replaces the part that waits. Placing the orders, the address and the confirmation on the phone are all still Steam's.
  */
 (function() {
-    const {prices, type} = JSON.parse(document.currentScript.dataset.params);
+    const {prices, type, placed} = JSON.parse(document.currentScript.dataset.params);
 
     function addNote(html) {
         const table = document.querySelector(".market_multi_table") ?? document.querySelector("#multibuy_ctn");
@@ -74,8 +74,11 @@
             for (const order of window.g_rgOrders ?? []) {
                 const status = document.querySelector(`#buy_${order?.m_llNameId}_status`)?.parentElement.querySelector(".as-multibuy-status");
                 if (order?.asIsChecked && order.m_bPollComplete && !status) { // filled at once
-                    document.querySelector(`#buy_${order.m_llNameId}_qty`).value = 0;
-                    setStatus(order.m_llNameId, "placed", "Bought");
+                    const quantity = document.querySelector(`#buy_${order.m_llNameId}_qty`);
+                    const bought = Number(quantity.value); // Steam's code took off what's still open
+                    const isPart = bought > 0 && bought < Number(order.m_nQuantity);
+                    quantity.value = 0;
+                    setStatus(order.m_llNameId, "placed", isPart ? `Bought ${bought} of ${order.m_nQuantity}` : "Bought");
                 }
             }
             window.UpdateOrderTotal();
@@ -84,10 +87,16 @@
 
         const currency = window.GetCurrencyCode(window.g_rgWalletInfo.wallet_currency);
         const left = [];
+        const ordered = [];
         for (let i = 0; i < ids.length; i++) {
             const price = document.querySelector(`#buy_${ids[i]}_price`);
             const quantity = document.querySelector(`#buy_${ids[i]}_qty`);
             if (!price || !quantity || !(Number(quantity.value) > 0)) {
+                continue;
+            }
+            if (placed.includes(names[i])) {
+                quantity.value = 0;
+                ordered.push(names[i].replace(/^\d+-/, ""));
                 continue;
             }
             const bid = prices[names[i]];
@@ -108,6 +117,11 @@
         window.UpdateOrderTotal();
 
         const note = addNote("Each price is " + (type === "above" ? "just above" : "the same as") + " the highest bid from the last hour. Your bids stay open until someone sells to you. You can cancel them in the <a href=\"https://steamcommunity.com/market/buyorders\">list of your buy orders</a>.");
+        if (ordered.length > 0) {
+            const line = document.createElement("div");
+            line.textContent = `You already ordered ${ordered.join(", ")}, so the quantity is 0.`;
+            note.append(line);
+        }
         if (left.length > 0) {
             const line = document.createElement("div");
             line.textContent = `The bids for ${left.join(", ")} aren't loaded, so the quantity is 0. Go back to the badge page and press the bid button again.`;
