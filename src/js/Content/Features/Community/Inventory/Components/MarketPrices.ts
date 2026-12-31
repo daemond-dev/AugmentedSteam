@@ -2,6 +2,7 @@ import SteamFacade from "@Content/Facades/SteamFacade";
 import type {MarketInfo} from "@Content/Features/Community/Inventory/CInventory";
 import Settings from "@Core/Storage/Settings.svelte";
 import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 
 interface IPriceResponse {
     low: number,
@@ -33,17 +34,42 @@ export default class MarketPrices {
 
     private readonly info: MarketInfo;
     private readonly _promise: Promise<IPriceResponse|null>;
+    private readonly abort: AbortController = new AbortController();
+    private isPending: boolean = true;
+
+    /** How many item panels show these prices */
+    public users: number = 0;
 
     constructor(marketInfo: MarketInfo) {
         this.info = marketInfo;
-        this._promise = this.fetchPrices();
+        this._promise = this.fetchPrices().finally(() => this.isPending = false);
+    }
+
+    /**
+     * For when another item was selected. A request that's still waiting for its turn isn't sent.
+     * @returns Whether there was something left to cancel
+     */
+    cancel(): boolean {
+        if (!this.isPending) {
+            return false;
+        }
+        this.abort.abort();
+        return true;
     }
 
     private async fetchPrices(): Promise<IPriceResponse|null> {
+        const {globalId, hashName} = this.info;
+        const {signal} = this.abort;
+
         // A bid that was saved in the last few minutes does, on any page. A new one waits its turn in the queue and is saved for the others.
         let bid: TMarketBid;
         try {
-            bid = await MarketBids.getForOrder(this.info.globalId, this.info.hashName);
+            // Saved bids aren't kept by account. The prices on the buttons are worked out with this page's wallet, so the currency has to be its own.
+            const currency = CurrencyManager.currencyIdToCode(this.info.walletCurrency);
+            bid = await MarketBids.getForOrder(globalId, hashName, {currency, signal});
+            if (bid.currency !== currency) {
+                return null;
+            }
         } catch (e) {
             if (e instanceof ItemNotFoundError) {
                 return null;

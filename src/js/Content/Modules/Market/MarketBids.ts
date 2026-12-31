@@ -156,15 +156,26 @@ export default class MarketBids {
         }
     }
 
-    /** At most a few minutes old, for filling in an order */
-    static async getForOrder(appid: number, marketHash: string): Promise<TMarketBid> {
+    /**
+     * At most a few minutes old, for filling in an order
+     * @param options.currency Ignores what was saved in a different one. A new bid can still be in another currency.
+     * @param options.signal Cancels a new request while it's waiting for its turn
+     */
+    static async getForOrder(
+        appid: number,
+        marketHash: string,
+        {currency, signal}: {currency?: string, signal?: AbortSignal} = {}
+    ): Promise<TMarketBid> {
+        const isUsable = (bid: TMarketBid|null): bid is TMarketBid => bid !== null && (!currency || bid.currency === currency);
+
         const page = await this.getFromPage(appid, marketHash, OrderMaxAge);
-        if (page) {
+        if (isUsable(page)) {
             return page;
         }
         const expiry = await this.getExpiry(appid, marketHash);
         const isRecent = expiry - MaxAge > Date.now() - OrderMaxAge;
-        return (isRecent ? await this.getSaved(appid, marketHash) : null) ?? await this.fetch(appid, marketHash);
+        const saved = isRecent ? await this.getSaved(appid, marketHash) : null;
+        return isUsable(saved) ? saved : await this.fetch(appid, marketHash, {signal});
     }
 
     /** Always current */

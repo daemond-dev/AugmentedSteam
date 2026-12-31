@@ -3,9 +3,14 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 export interface KnownGems {
     values: Record<string, number>, // by market hash
-    /** Not asked for this item itself. Steam refuses a wrong one, so the worst it costs is a request for the real value. */
-    inferred: ReadonlySet<string>
+    /**
+     * Not asked for this item itself, by where the value is from: another card of its game, or the list of items to buy for gems.
+     * It's sent along as the value the user expects, and the item's own value is asked for when Steam doesn't take it.
+     */
+    inferred: ReadonlyMap<string, GemSource>
 }
+
+export type GemSource = "card"|"list";
 
 /** All cards of a game with the same border give the same gems, null for other items */
 export function getCardKey({type, gemAppid, isFoil}: InventoryItem): string|null {
@@ -35,7 +40,7 @@ export function resolveGemValues(
     }
 
     const values: Record<string, number> = {};
-    const inferred: Set<string> = new Set();
+    const inferred: Map<string, GemSource> = new Map();
     for (const item of items) {
         const {hash} = item;
         const exact = saved[hash];
@@ -45,10 +50,11 @@ export function resolveGemValues(
         }
 
         const key = getCardKey(item);
-        const other = (key ? byCard.get(key) : undefined) ?? (listGems[hash] || undefined);
+        const fromCard = key ? byCard.get(key) : undefined;
+        const other = fromCard ?? (listGems[hash] || undefined);
         if (other !== undefined && item.gemAppid) {
             values[hash] = other;
-            inferred.add(hash);
+            inferred.set(hash, fromCard !== undefined ? "card" : "list");
         }
     }
     return {values, inferred};

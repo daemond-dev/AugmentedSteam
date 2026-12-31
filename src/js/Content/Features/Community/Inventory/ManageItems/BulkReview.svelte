@@ -5,7 +5,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import ItemActions, {GemDelay, SellDelay} from "@Content/Modules/Market/ItemActions";
-    import GemValues, {getGemRequests, resolveGemValues} from "@Content/Modules/Market/GemValues";
+    import GemValues, {getGemRequests, resolveGemValues, type GemSource} from "@Content/Modules/Market/GemValues";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import RefusedError from "@Content/Modules/Market/RefusedError";
@@ -126,7 +126,12 @@
     const readyValue = $derived(ready.reduce((sum, line) => sum + line.quote.received * line.copies, 0));
     const readyPaid = $derived(ready.reduce((sum, line) => sum + line.quote.paid * line.copies, 0));
 
-    const inferredLines = $derived(action === "gems" ? ready.filter(({item}) => isInferred(item.hash)).length : 0);
+    function countInferred(source: GemSource): number {
+        return action === "gems" ? ready.filter(({item}) => knownGems.inferred.get(item.hash) === source).length : 0;
+    }
+
+    const fromCards = $derived(countInferred("card"));
+    const fromList = $derived(countInferred("list"));
 
     const toLoad = $derived(selected
         .filter(({item}) => (action === "gems" ? getGems(item) : getTarget(item)) === undefined)
@@ -245,7 +250,7 @@
     }
 
     /**
-     * Steam refused a number of gems that came from another card. Asks for this card's own, which is one request.
+     * Steam didn't take a number of gems that wasn't asked for this item itself. Asks for its own, which is one request.
      * @returns Whether the number was what's wrong
      */
     async function loadOwnGems(job: Job, signal: AbortSignal): Promise<number|null> {
@@ -361,7 +366,11 @@
             oncopies(item.hash, copies);
         }
 
-        const guessed = new Set(ready.filter(({item}) => isInferred(item.hash)).map(({item}) => item.hash));
+        // Until Steam took one copy at that value
+        const guessed = new Map(ready.flatMap(({item}) => {
+            const source = knownGems.inferred.get(item.hash);
+            return source ? [[item.hash, source] as const] : [];
+        }));
 
         doneCopies = 0;
         doneValue = 0;
@@ -398,12 +407,18 @@
                         unconfirmed++;
                     }
                 } catch (e) {
+                    // How Steam answers a wrong number of gems isn't known, an error status without a reason can be that too.
+                    // Without this check the copy would count as gone while the user still has it.
+                    const source = action === "gems" && (e instanceof RefusedError || e instanceof HTTPError)
+                        ? guessed.get(job.item.hash)
+                        : undefined;
+                    const own = source ? await loadOwnGems(job, signal) : null;
+                    if (own !== null) {
+                        throw new OutdatedError(`${job.item.name} gives ${format(own)}, which isn't what ${source === "list"
+                            ? "the \"Buy items to turn into gems\" list had saved for it"
+                            : "the other cards of its game give"}. That copy wasn't turned into gems. Check the numbers, then try again.`);
+                    }
                     if (e instanceof RefusedError) {
-                        const own = action === "gems" && guessed.has(job.item.hash) ? await loadOwnGems(job, signal) : null;
-                        if (own !== null) {
-                            throw new OutdatedError(`${job.item.name} gives ${format(own)}, which isn't what the other cards of its game give. `
-                                + "That copy wasn't turned into gems. Check the list, then try again.");
-                        }
                         refused = new Set([...refused, job.assetId]);
                         oncopies(job.item.hash, (selection.get(job.item.hash) ?? 1) - 1);
                         await readSaved(); // without the one that was refused
@@ -414,6 +429,7 @@
                     throw e;
                 }
 
+                guessed.delete(job.item.hash);
                 doneCopies++;
                 doneValue += job.value;
                 await remove(job);
@@ -424,7 +440,7 @@
     async function remove(job: Job): Promise<void> {
         ongone(job);
         // Only a saved copy of the list, Steam did its part already
-        await InventoryApiFacade.removeAsset(user.steamId, job.assetId).catch(e => console.error(e));
+        await InventoryApiFacade.removeAsset(user.steamId, job.assetId, job.item.hash).catch(e => console.error(e));
     }
 
     // Leaving the page would stop it halfway
@@ -579,8 +595,11 @@
                     Buyers pay {format(readyPaid)}, Steam keeps the difference. Prices can be up to an hour old.
                 {:else}
                     You can't turn gems back into items.
-                    {#if inferredLines > 0}
-                        {inferredLines === 1 ? "1 gem value comes" : `${inferredLines} gem values come`} from another card of the same game. Steam only turns a card into gems when its value is right.
+                    {#if fromCards > 0}
+                        {fromCards === 1 ? "1 gem value comes" : `${fromCards} gem values come`} from another card of the same game.
+                    {/if}
+                    {#if fromList > 0}
+                        {fromList === 1 ? "1 gem value comes" : `${fromList} gem values come`} from the "Buy items to turn into gems" list.
                     {/if}
                 {/if}
                 This sends Steam {readyCopies} {readyCopies === 1 ? "request" : "requests"} and takes about {formatDuration(readyCopies)}. Keep this page open until it's done.

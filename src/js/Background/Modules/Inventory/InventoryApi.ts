@@ -160,10 +160,21 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         return this.loadOnce(login.steamId);
     }
 
-    private async removeAsset(steamId: string, id: string): Promise<void> {
+    /** @param hash Of the item's market page. Without it the counts stay as they are when the items were too many to save. */
+    private async removeAsset(steamId: string, id: string, hash?: string): Promise<void> {
         this.removedAssets.add(id);
         await navigator.locks.request(LockName, async () => {
             const saved = await LocalStorage.get("inventory");
+            if (!saved) {
+                // Too many items to save, see load(). The counts were saved and nothing else corrects them before the next load.
+                const count = hash && (await LocalStorage.get("inventory_counts"))?.steamId === steamId
+                    ? await IndexedDB.get("inv", hash)
+                    : undefined;
+                if (hash && count) {
+                    await IndexedDB.put("inv", count - 1, hash);
+                }
+                return;
+            }
             const item = saved?.items.find(({assets}) => assets.some(asset => asset.id === id));
             if (saved?.steamId !== steamId || !item) {
                 return;
@@ -221,7 +232,7 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
                 return this.getItems(message.params.refresh);
 
             case EAction.Inventory_RemoveAsset:
-                return this.removeAsset(message.params.steamId, message.params.id);
+                return this.removeAsset(message.params.steamId, message.params.id, message.params.hash);
         }
 
         return Unrecognized;

@@ -27,6 +27,7 @@
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {HTTPError} from "@Core/Errors/Errors";
+    import {onDestroy, untrack} from "svelte";
 
     interface Props {
         marketInfo: MarketInfo;
@@ -92,7 +93,7 @@
         const {globalId, contextId, assetId} = item;
         if (globalId === 753) {
             // The saved list of items still has it
-            InventoryApiFacade.removeAsset(user.steamId, assetId).catch(e => console.error(e));
+            InventoryApiFacade.removeAsset(user.steamId, assetId, item.hashName).catch(e => console.error(e));
         }
 
         // https://github.com/SteamDatabase/SteamTracking/blob/13e4e0c8f8772ef316f73881af8c546218cf7117/steamcommunity.com/public/javascript/economy_v2.js#L4368
@@ -117,10 +118,28 @@
             prices = new MarketPrices(marketInfo);
             marketPrices.set(key, prices);
             // A failed one is asked for again the next time the item is selected
-            prices.promise.catch(() => marketPrices.delete(key));
+            const created = prices;
+            prices.promise.catch(() => {
+                if (marketPrices.get(key) === created) {
+                    marketPrices.delete(key);
+                }
+            });
         }
         return prices;
     }
+
+    // Read once: the panel is made again for every selected item
+    const selected = untrack(() => marketInfo);
+    const shown = prices(selected);
+    shown.users++;
+
+    onDestroy(() => {
+        // Its request would hold up the item that's selected now, and a sale. A later selection asks again.
+        const key = `${selected.appid}_${selected.hashName}`;
+        if (--shown.users <= 0 && shown.cancel() && marketPrices.get(key) === shown) {
+            marketPrices.delete(key);
+        }
+    });
 
     $effect(() => {
         if (qs_node) {
@@ -135,7 +154,7 @@
 
 
 <div class="container">
-    {#await prices(marketInfo).promise}
+    {#await shown.promise}
         <LoadingElement>{L(__loading)}</LoadingElement>
     {:then price}
         {#if price}
