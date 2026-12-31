@@ -16,15 +16,16 @@ const MaxLevel = 5;
 /** What one copy brings when it's put up for sale */
 interface SalePrice {
     received: number,
-    isSure: boolean // false when only the lowest listing is known. It can sell for less than that.
+    isSure: boolean // false when only the lowest listing or only past sales are known. It can sell for less than that.
 }
 
 /** What the extra copies of one item bring */
 export interface DuplicateValue {
     afterOne: number, // extra copies that can be sold, this and the next one
-    afterBadge: number|null, // null when that count isn't known
+    afterBadge: number|null, // null when that count isn't known, or when the item isn't for a badge
+    isBadgeUnknown: boolean, // the first of those two
     each: SalePrice|null, // null when there's no price
-    needsPrice: boolean,
+    needsPrice: boolean, // not loaded, and past sales don't give one either
     forSale: number|null,
     bid: {
         received: number,
@@ -48,14 +49,17 @@ export interface SetValue {
     loadedAt: number
 }
 
-/** The lower one of what people paid lately and the lowest listing. Nobody pays more than the listing. */
-function getSalePrice(hash: string, listing: number|null, {recent}: SavedMarket): SalePrice|null {
+/**
+ * The lower one of what people paid lately and the lowest listing. Nobody pays more than the listing.
+ * @param listing Null when nobody is selling one, undefined when it isn't loaded
+ */
+function getSalePrice(hash: string, listing: number|null|undefined, {recent}: SavedMarket): SalePrice|null {
     const sales = recent[hash];
     const usual = sales && sales.longCount >= MinSales ? sales.expected : null;
     if (usual !== null) {
-        return {received: getReceived(Math.min(usual, listing ?? Infinity)), isSure: true};
+        return {received: getReceived(Math.min(usual, listing ?? Infinity)), isSure: listing !== undefined};
     }
-    return listing === null ? null : {received: getReceived(listing), isSure: false};
+    return listing === null || listing === undefined ? null : {received: getReceived(listing), isSure: false};
 }
 
 function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: ItemPriceMap, market: SavedMarket): DuplicateValue {
@@ -98,10 +102,11 @@ function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: It
         }
     }
 
+    const each = sellable === 0 ? null : getSalePrice(hash, typeof price === "number" ? Math.round(price * 100) : price, market);
     return {
-        afterOne, afterBadge, bid, highRatio, isPaid,
-        each: sellable === 0 ? null : getSalePrice(hash, typeof price === "number" ? Math.round(price * 100) : null, market),
-        needsPrice: sellable > 0 && price === undefined,
+        afterOne, afterBadge, bid, highRatio, isPaid, each,
+        isBadgeUnknown: typeof extraAfterBadge === "string",
+        needsPrice: sellable > 0 && price === undefined && each === null,
         forSale: saved?.forSale ?? card?.forSale ?? null
     };
 }
@@ -130,7 +135,8 @@ export function sortByValue(groups: Array<ItemGroup<Duplicate>>, values: Readonl
 
 export interface DuplicateTotals {
     afterOne: number,
-    afterBadge: number,
+    afterBadge: number|null, // null when it isn't known for any item
+    withoutBadge: number, // different items with a price that afterBadge leaves out, because their count isn't known
     isSure: boolean,
     needsPrice: number, // different items
     bidCopies: number,
@@ -138,12 +144,15 @@ export interface DuplicateTotals {
 }
 
 export function getTotals(values: Iterable<DuplicateValue>): DuplicateTotals {
-    const totals: DuplicateTotals = {afterOne: 0, afterBadge: 0, isSure: true, needsPrice: 0, bidCopies: 0, bids: 0};
-    for (const {each, needsPrice, afterOne, afterBadge, bid} of values) {
+    const totals: DuplicateTotals = {afterOne: 0, afterBadge: null, withoutBadge: 0, isSure: true, needsPrice: 0, bidCopies: 0, bids: 0};
+    for (const {each, needsPrice, afterOne, afterBadge, isBadgeUnknown, bid} of values) {
         totals.needsPrice += Number(needsPrice);
         if (each && (afterOne > 0 || afterBadge)) {
             totals.afterOne += each.received * afterOne;
-            totals.afterBadge += each.received * (afterBadge ?? 0);
+            if (afterBadge !== null) {
+                totals.afterBadge = (totals.afterBadge ?? 0) + each.received * afterBadge;
+            }
+            totals.withoutBadge += Number(isBadgeUnknown);
             totals.isSure &&= each.isSure;
         }
         if (bid && !bid.isOwn && bid.afterOne !== null) {

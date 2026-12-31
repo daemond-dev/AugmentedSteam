@@ -111,12 +111,15 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
     options.sort((a, b) => b[1] - a[1]);
     const [first] = options;
     const next = Math.max(options[1]?.[1] ?? 0, pack.listLimit ?? 0); // it could still bring as much as the lowest listing
-    if (first && next > 0 && first[1] > next && pack.open !== undefined) {
-        pack.best = first[0];
-        pack.isFromHighCard = first[0] === "open" && pack.open!.typical <= next;
-    }
     if (average && Math.round(average.highest * CardsPerBooster) > Math.max(0, ...selling)) {
         pack.checkable = average.unchecked;
+    }
+    // A bid that isn't loaded can be as high as the lowest listing, and with nobody selling one it can be anything
+    const mostFromBid = pack.bid !== undefined ? 0 : pack.listing ? getReceived(pack.listing.price) : Infinity;
+    const canCardsBeatIt = first?.[0] !== "open" && pack.checkable.length > 0;
+    if (first && next > 0 && first[1] > next && first[1] >= mostFromBid && pack.open !== undefined && !canCardsBeatIt) {
+        pack.best = first[0];
+        pack.isFromHighCard = first[0] === "open" && pack.open!.typical <= next;
     }
     return pack;
 }

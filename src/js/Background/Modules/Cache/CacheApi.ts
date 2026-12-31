@@ -11,9 +11,9 @@ export default class CacheApi implements MessageHandlerInterface{
     /**
      * @param isManual Also what isn't about one account, which is otherwise kept when another one signs in or nobody is.
      * Saved prices say their currency, see keepBidsIn for the bids.
-     * @param steamId The account that comes next, when the caller knows. It's the one that's signed in otherwise.
+     * @param steamId The account that comes next, null when nobody is signed in. Without it, it's the one that was saved last.
      */
-    private async clearCache(isManual: boolean, steamId?: string): Promise<void> {
+    private async clearCache(isManual: boolean, steamId?: string|null): Promise<void> {
         if (isManual) {
             await LocalStorage.remove(
                 "gem_values",
@@ -44,7 +44,7 @@ export default class CacheApi implements MessageHandlerInterface{
         }
         await keepOrdersOfOthers(); // before they're removed, what this account ordered matters to the next one
 
-        const next = steamId ?? (await LocalStorage.get("login"))?.steamId ?? null;
+        const next = steamId === undefined ? (await LocalStorage.get("login"))?.steamId ?? null : steamId;
         await swapItems(() => this.removeSaved(), isManual ? null : next);
     }
 

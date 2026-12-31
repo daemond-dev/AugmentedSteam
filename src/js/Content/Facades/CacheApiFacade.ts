@@ -3,7 +3,8 @@ import {EAction} from "@Background/EAction";
 
 export default class CacheApiFacade {
 
-    static clearCache(isManual: boolean): Promise<void> {
-        return Background.send<void>(EAction.CacheClear, {isManual});
+    /** @param steamId The account that comes next, null when nobody is signed in. Without it, it's the one that was saved last. */
+    static clearCache(isManual: boolean, steamId?: string|null): Promise<void> {
+        return Background.send<void>(EAction.CacheClear, {isManual, steamId});
     }
 }

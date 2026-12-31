@@ -17,7 +17,7 @@
 {/if}
 {#if bid}
     <span class="note">
-        {format(bid.received)} each from the highest bid{bid.wanted === null ? "" : `, ${count(bid.wanted)} wanted`}{bid.isOwn ? ". It may be your own buy order." : ""}{isOld(bid.loadedAt, now) ? `, loaded ${formatAge(bid.loadedAt, now)}` : ""}
+        {format(bid.received)} each from the highest bid{bid.wanted === null ? "" : `, ${count(bid.wanted)} wanted`}{isOld(bid.loadedAt, now) ? `, loaded ${formatAge(bid.loadedAt, now)}` : ""}{bid.isOwn ? ". It may be your own buy order." : ""}
     </span>
 {/if}
 {#if highRatio !== null}

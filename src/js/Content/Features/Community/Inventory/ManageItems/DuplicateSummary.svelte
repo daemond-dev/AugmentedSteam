@@ -9,12 +9,14 @@
 </script>
 
 
-{#if totals.afterOne > 0 || totals.afterBadge > 0}
+{#if totals.afterOne > 0 || totals.afterBadge}
     <p>
-        After fees, all extra copies after 1 bring {totals.isSure ? "" : "up to "}<strong>{format(totals.afterOne)}</strong>
-        and the ones after badge {totals.isSure ? "" : "up to "}<strong>{format(totals.afterBadge)}</strong>.
+        After fees, all extra copies after 1 bring {totals.isSure ? "" : "up to "}<strong>{format(totals.afterOne)}</strong>{#if totals.afterBadge !== null}{" "}and the ones after badge {totals.isSure ? "" : "up to "}<strong>{format(totals.afterBadge)}</strong>{/if}.
+        {#if totals.afterBadge !== null && totals.withoutBadge > 0}
+            The amount after badge leaves out {totals.withoutBadge.toLocaleString("en-US")} {totals.withoutBadge === 1 ? "item" : "items"} whose count after badge isn't known.
+        {/if}
         {#if !totals.isSure}
-            "Up to" means that only the lowest listing is known. Items often sell for less.
+            "Up to" means that the lowest listing or what people paid isn't known. Items often sell for less.
         {/if}
     </p>
 {/if}

@@ -10,10 +10,11 @@
         note?: string,
         load: (signal: AbortSignal, report: (text: string) => void) => Promise<void>,
         onloaded: () => Promise<void>, // also after it was stopped or failed
+        getError?: (e: unknown) => string|null, // its own message for some errors
         isLoading?: boolean
     }
 
-    let { step, requests, delay, note = "", load, onloaded, isLoading = $bindable(false) }: Props = $props();
+    let { step, requests, delay, note = "", load, onloaded, getError, isLoading = $bindable(false) }: Props = $props();
 
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
@@ -41,7 +42,7 @@
             error = getReloadMessage();
             if (!error && !controller.signal.aborted && !(e instanceof RateLimitError)) { // that has its own message
                 console.error(e);
-                error = `Couldn't load ${requests === 1 ? "the" : "all"} ${loading}. Wait a minute, then try again.`;
+                error = getError?.(e) ?? `Couldn't load ${requests === 1 ? "the" : "all"} ${loading}. Wait a minute, then try again.`;
             }
         }
         await refresh();

@@ -28,11 +28,12 @@
         onload: () => Promise<void>, // reads what's saved again
         onstart?: (signal: AbortSignal) => Promise<boolean>, // before the first request, finds the currency. False when it can't go on.
         onfailed?: (e: unknown) => Promise<void>,
+        getError?: (e: unknown) => string|null, // a message for what only the page around this knows, null for the usual one
         onshow?: (item: InventoryItem) => void, // opens a window about it, the name leads to the market without this
         isLoading?: boolean
     }
 
-    let { packs, market, setSizes, onload, onstart, onfailed, onshow, isLoading = $bindable(false) }: Props = $props();
+    let { packs, market, setSizes, onload, onstart, onfailed, getError, onshow, isLoading = $bindable(false) }: Props = $props();
 
     let now: number = $state(Date.now());
     let limit: number = $state(PageSize);
@@ -183,7 +184,7 @@
     <p>Steam's fees aren't known for prices in {currency}, so this can't say what your packs bring.</p>
 {:else}
     <p class="intro">What you receive for one pack after Steam's fees, in three ways. Opening a pack can't be undone.</p>
-    <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading />
+    <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} bind:isLoading />
 
     {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}
         <section aria-label={item.name}>
