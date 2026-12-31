@@ -30,7 +30,7 @@
     import {onMount, tick} from "svelte";
 
     const PageSize = 200;
-    const MaxAge = 60 * 60 * 1000; // items can also be sold or traded on another device
+    const MaxAge = 5 * 60 * 1000; // someone can accept a trade offer at any time
 
     interface Props {
         user: UserInterface,
