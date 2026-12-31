@@ -59,7 +59,7 @@ export default class CardBids {
     async loadFresh(cards: CardBid[]): Promise<void> {
         await Promise.all(cards.map(async card => {
             if (!card.loading) {
-                card.bid = await MarketBids.getSaved(CommunityAppid, card.marketHash);
+                card.bid = await MarketBids.getSaved(CommunityAppid, card.marketHash).catch(() => null); // load() says what's wrong
             }
         }));
         for (const card of cards) {

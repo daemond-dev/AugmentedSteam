@@ -10,7 +10,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import MarketHistory, {type TotalsByCurrency} from "@Content/Modules/Market/MarketHistory";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {getLoadError} from "@Content/Modules/Market/loadError";
     import {onMount} from "svelte";
     import LargeSteamButton from "@Content/Steam/LargeSteamButton.svelte";
     import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
@@ -101,7 +101,7 @@
                 <!-- none -->
             {:catch e}
                 <div class="error" role="alert">
-                    {e instanceof RateLimitError ? e.message : "Couldn't load your market history. Try again in a minute."}
+                    {getLoadError(e, "Couldn't load your market history. Try again in a minute.")}
                     What's already loaded is saved.
 
                     <SmallSteamButton onclick={onload}>

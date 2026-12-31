@@ -7,7 +7,7 @@ import {getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import MarketBids from "@Content/Modules/Market/MarketBids";
-import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+import {getLoadError} from "@Content/Modules/Market/loadError";
 import CMarket, {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import Settings from "@Core/Storage/Settings.svelte";
 
@@ -119,9 +119,7 @@ export default class FMarketBid extends Feature<CMarket> {
             price = await this.#getBid(type);
         } catch (e) {
             console.error(e);
-            throw e instanceof RateLimitError
-                ? e
-                : new Error("Couldn't load the current bids. Try again in a minute.");
+            throw new Error(getLoadError(e, "Couldn't load the current bids. Try again in a minute."));
         }
 
         if (marketHash !== this.context.marketHash) {

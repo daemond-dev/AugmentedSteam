@@ -62,6 +62,7 @@ export interface PackData {
     cards: Map<number, PricedCard[]>,
     notFound: ReadonlySet<string>, // market hashes
     isOpen: Record<string, boolean>, // false when it can no longer be bought or sold
+    games: ReadonlyMap<number, boolean>, // the same for all items of a game
     sack: TMarketBid|null
 }
 
@@ -92,9 +93,15 @@ export function getMarketUrl(appid: number, hash: string, isMissing: boolean): s
         : `https://steamcommunity.com/market/listings/753/${encodeURIComponent(hash)}`;
 }
 
-function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, sack}: PackData): PackRow {
+/** undefined when it isn't known. An open game doesn't say it about its pack. */
+export function isPackOpen(appid: number, hash: string, {isOpen, games}: Pick<PackData, "isOpen"|"games">): boolean|undefined {
+    return isOpen[hash] ?? (games.get(appid) === false ? false : undefined);
+}
+
+function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const hash = price?.hash ?? getPackHash(pack);
+    const canBeSold = isPackOpen(pack.appid, hash, {isOpen, games});
     const savedBid = bids[hash];
     const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
     const row: PackRow = {
@@ -111,12 +118,12 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
     row.isListed = isListed;
     const isUnlisted = !isListed && (bid !== undefined || price?.value === null);
-    if (!isListed && isOpen[hash] === false) {
+    if (!isListed && canBeSold === false) {
         row.wanted = null; // Steam keeps the old bids
         row.status = "closed";
         return row;
     }
-    const isUnsure = isUnlisted && !isOpen[hash];
+    const isUnsure = isUnlisted && !canBeSold;
     if (isUnsure) {
         row.wanted = null;
     }

@@ -9,7 +9,7 @@
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {getLoadError} from "@Content/Modules/Market/loadError";
+    import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {
         countSelected, getSelectedItems, type BulkAction, type Job, type SelectedItem, type Selection
@@ -164,7 +164,7 @@
             return `Steam refused ${name}. Its reason was "${e.message}" That copy is off the list until you go back to your items.`;
         }
         return `Steam's reply about ${name} didn't arrive, so it may be ${action === "gems" ? "gems" : "up for sale"} already. `
-            + "That copy is off the list. Press Refresh to see if you still have it.";
+            + `That copy is off the list. ${getReloadMessage() ?? "Press Refresh to see if you still have it."}`;
     }
 
     async function perform(kind: "load"|"run", work: (signal: AbortSignal) => Promise<void>): Promise<void> {

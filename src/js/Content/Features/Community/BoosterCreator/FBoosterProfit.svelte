@@ -5,6 +5,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
+    import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatPerCard} from "@Content/Modules/Market/packPrice";
@@ -84,6 +85,7 @@
     let cards: Map<number, PricedCard[]> = $state.raw(new Map());
     let notFound: ReadonlySet<string> = $state.raw(new Set());
     let isOpen: Record<string, boolean> = $state.raw({});
+    let games: Map<number, boolean> = $state.raw(new Map());
     let sack: TMarketBid|null = $state.raw(null);
     let unreadable: ReadonlySet<string> = $state.raw(new Set()); // market hashes whose sales failed to load, tried again after a reload
 
@@ -98,7 +100,7 @@
 
     const columns = $derived.by(() => view === "flip" ? FlipColumns : view === "open" ? OpenColumns : CraftColumns);
 
-    const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, cards, notFound, isOpen, sack}));
+    const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack}));
     // Only for the list, bids are loaded in the order of the rows
     const shown = $derived(sortRows(rows.filter(row =>
         row.name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || isProfitable(row))
@@ -136,14 +138,15 @@
     }
 
     async function loadSaved(): Promise<void> {
-        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus] = await Promise.all([
+        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus, savedGames] = await Promise.all([
             ItemPrices.getSavedPacks(),
             MarketBids.getAllSaved(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid),
             SoldCounts.getAllRecent(CommunityAppid),
             CardValues.getSaved(),
             MarketBids.getAllMissing(CommunityAppid),
-            MarketStatus.getAllSaved(CommunityAppid)
+            MarketStatus.getAllSaved(CommunityAppid),
+            GameMarkets.getSaved()
         ]);
         prices = savedPrices;
         bids = savedBids;
@@ -152,6 +155,7 @@
         cards = savedCards;
         notFound = savedMissing;
         isOpen = savedStatus;
+        games = savedGames;
         const savedSack = savedBids[SackHash];
         sack = savedSack?.currency === currency ? savedSack : null;
     }
