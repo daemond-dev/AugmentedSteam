@@ -536,7 +536,7 @@
                                     {formatProfit(row.listProfit, currency)}
                                     <div class="note">at {new Price(row.listPrice / 100, currency).toString()}</div>
                                     <div class="note">{formatPerCard(row.listPrice / 100, currency)}</div>
-                                {:else}
+                                {:else if getListNote(row, false)}
                                     <span class="note">{getListNote(row, false)}</span>
                                 {/if}
                             </td>
