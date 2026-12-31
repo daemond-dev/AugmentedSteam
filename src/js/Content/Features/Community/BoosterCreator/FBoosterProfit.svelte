@@ -511,9 +511,11 @@
                                             The account you're signed in to can't craft this pack.
                                             {#each row.others as other (other.steamId)}
                                                 {#if appAccounts?.steamIds.includes(other.steamId)}
-                                                    <button type="button" class="btn_grey_grey btn_medium" onclick={() => appAccounts.switchTo(other.steamId, row.appid)}>
-                                                        <span>Switch to {getAccountLabel(other)}</span>
-                                                    </button>
+                                                    <div>
+                                                        <button type="button" class="btn_grey_grey btn_medium" onclick={() => appAccounts.switchTo(other.steamId, row.appid)}>
+                                                            <span>Switch to {getAccountLabel(other)}</span>
+                                                        </button>
+                                                    </div>
                                                 {:else}
                                                     <div>Sign in to {getAccountLabel(other)} to craft it.</div>
                                                 {/if}
