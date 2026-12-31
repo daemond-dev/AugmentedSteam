@@ -27,3 +27,16 @@ export function formatAge(loadedAt: number, now: number): string {
 export function getDaysSince(time: number, now: number): number {
     return Math.max(0, Math.floor((now - time) / Day));
 }
+
+const LongGap = 7; // days
+
+/**
+ * The longest time between two sales, when it's worth a line.
+ * Not when the item has gone longer without a sale since the last one, the days since then already say that.
+ */
+export function getLongGap(longestGap: number|null|undefined, lastSaleAt: number|null|undefined, now: number): number|null {
+    if (typeof longestGap !== "number" || longestGap < LongGap) {
+        return null;
+    }
+    return typeof lastSaleAt === "number" && getDaysSince(lastSaleAt, now) >= longestGap ? null : longestGap;
+}

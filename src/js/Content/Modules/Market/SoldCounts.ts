@@ -30,7 +30,7 @@ export interface RecentSales {
     // The ones below are missing in what an older version saved
     trend?: number|null, // the median of 30 days divided by the one of 90 days, 0.8 is a price that fell by a fifth. Null with too few sales.
     sellingDays?: number, // days with at least one sale, of the last 30
-    longestGap?: number|null, // days between two sales, the longest in 90 days. Null with fewer than two.
+    longestGap?: number|null, // days between two sales, the longest in 90 days. Null with fewer than two. The time since the last sale isn't in it, see getLongGap.
     lastSaleAt?: number|null, // time of the newest sale in 90 days, to the hour
     loadedAt?: number // when the history was loaded
 }
@@ -229,6 +229,11 @@ export default class SoldCounts {
         const sold = sales.filter(({time, count}) => time > now - UsualDays * Day && time <= now && count > 0).sort((a, b) => a.time - b.time);
         const days = new Set(sold.filter(({time}) => time > now - RecentDays * Day).map(({time}) => Math.floor(time / Day)));
         const gaps = sold.slice(1).map(({time}, i) => time - sold[i]!.time);
+        // The time before the first of them is one too, when the item was sold before that. Only the part in the 90 days counts.
+        const start = now - UsualDays * Day;
+        if (sold.length > 0 && sales.some(({time, count}) => time <= start && count > 0)) {
+            gaps.push(sold[0]!.time - start);
+        }
 
         const longCount = count(UsualDays);
         const median = isKnown ? getMedian(RecentDays) : null;

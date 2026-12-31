@@ -6,7 +6,7 @@ import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
-import {isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
+import {isBidProfit, isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
 import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/profit";
 
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
@@ -40,6 +40,8 @@ export interface PackRow extends Pack {
     flipProfit: number|null, // bought at the highest bid and put up for sale
     openCost: number|null, // the cheaper one of crafting and buying
     isBought: boolean, // that's buying
+    listingAt: number|null, // when the lowest listing was loaded, null for one that was just loaded or isn't there
+    isListingFromBid: boolean, // it came with the bid, a search for prices is the other source
     hasCards: boolean, // loaded, there can still be none for sale
     cards: CardAverage|null,
     cardsToCheck: string[], // their sales can make the difference between a profit and a loss
@@ -62,8 +64,9 @@ export interface PackRow extends Pack {
     longestGap: number|null, // days between two sales, in 90 days
     lastSaleAt: number|null,
     stockDays: number|null, // how long the copies for sale last at the sales of 30 days. They can be listed at any price, so it only gives an idea.
-    pastChecks: number, // how often its bid was loaded before, at most the last five times
+    pastChecks: number, // on how many days its bid was loaded before, at most the last five
     pastProfits: number, // how many of those had a profit from crafting it
+    pastBidProfits: number, // and how many of those from selling to the highest bid, the others only if listed
     pastFlips: number, // and from buying it at the highest bid
     lastCheck: PackCheck|null,
     status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"|"closed"
@@ -146,7 +149,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
     const row: PackRow = {
         ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listLimit: null, listProfit: null, bid: null, listReceived: null,
-        flipProfit: null, openCost: null, isBought: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
+        flipProfit: null, openCost: null, isBought: false, listingAt: null, isListingFromBid: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
         forSale: null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
@@ -164,6 +167,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         stockDays: null,
         pastChecks: checks.length,
         pastProfits: checks.filter(isCraftProfit).length,
+        pastBidProfits: checks.filter(isBidProfit).length,
         pastFlips: checks.filter(isFlipProfit).length,
         lastCheck: checks[checks.length - 1] ?? null
     };
@@ -213,6 +217,10 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     }
 
     row.isBought = listing > 0 && listing < row.cost;
+    if (listing > 0) {
+        row.isListingFromBid = lister !== undefined;
+        row.listingAt = (lister ? lister.loadedAt : price?.loadedAt) ?? null;
+    }
     row.openCost = row.isBought ? listing : row.cost;
     row.cards = getCardAverage(cards.get(pack.appid) ?? [], recent);
     if (row.cards) {

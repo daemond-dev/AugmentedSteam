@@ -119,16 +119,15 @@ export interface LocalStorageSchema extends StorageSchema {
         currency: string,
         loadedAt: number
     }>,
-    pack_results: { // what the Boosters list found before, see PackResults
-        currency: string,
-        packs: Record<string, Array<{ // by app id, the last 5 checks, newest last
-            at: number, // when the bid was loaded, one check for each load
+    pack_results: Record<string, // by currency, what the Boosters list found before, see PackResults. An older version saved {currency, packs}.
+        Record<string, Array<{ // by app id, the last 5 days its bid was loaded, newest last
+            at: number, // when the bid was loaded, one check a day, the newest
             now: number|null, // profit sold to the highest bid, this and the next two in hundredths, null when there was none to say
             listed: number|null, // profit if listed
             flip: number|null, // bought at the highest bid and listed
             sack: number // the price of a sack of gems the profits were worked out with
         }>>
-    },
+    >,
     sold_counts: Record<string, CacheEntry<number> & { // in 24 hours, kept an hour
         recent?: { // written by an older version, sales_history has these now
             count: number,

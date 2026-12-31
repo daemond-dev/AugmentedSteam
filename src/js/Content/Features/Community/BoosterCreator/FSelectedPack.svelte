@@ -6,7 +6,7 @@
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
-    import {formatAge, getDaysSince, isOld} from "@Content/Modules/Market/age";
+    import {formatAge, getDaysSince, getLongGap, isOld} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import {getMarketUrl, getPackHash, isPackOpen, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
@@ -264,7 +264,7 @@
                         {#if typeof recent.lastSaleAt === "number" && getDaysSince(recent.lastSaleAt, Date.now()) >= 2}
                             <span>last sale {getDaysSince(recent.lastSaleAt, Date.now())} days ago</span>
                         {/if}
-                        {#if typeof recent.longestGap === "number" && recent.longestGap >= 7}
+                        {#if getLongGap(recent.longestGap, recent.lastSaleAt, Date.now()) !== null}
                             <span>longest gap {recent.longestGap} days</span>
                         {/if}
                         {#if recent.loadedAt !== undefined && isOld(recent.loadedAt, Date.now())}

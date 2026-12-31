@@ -10,7 +10,7 @@
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
-    import {formatAge, FreshAge, getDaysSince, isOld} from "@Content/Modules/Market/age";
+    import {formatAge, FreshAge, getDaysSince, getLongGap, isOld} from "@Content/Modules/Market/age";
     import PackResults, {isCraftProfit, isFlipProfit, MaxChecks, RepeatChecks, type PackChecks} from "@Content/Modules/Market/PackResults";
     import {formatPerCard} from "@Content/Modules/Market/packPrice";
     import {formatProfit} from "@Content/Modules/Market/profit";
@@ -26,8 +26,8 @@
     const SalesDelay = 3500; // Steam is said to allow fewer of these, about 20 a minute
     const MaxFailures = 3; // in a row, when loading sales
     const MaxMisses = 5; // in a row, by then something else could be wrong
-    const TrendStep = 0.15; // a smaller difference between 30 and 90 days isn't worth a line
-    const LongGap = 7; // days
+    const TrendStep = 15; // percent, a smaller difference between 30 and 90 days isn't worth a line
+    const SaveEvery = 10; // bids, a long load saves its results on the way
 
     type View = "craft"|"flip"|"open"|"gems";
 
@@ -144,10 +144,12 @@
     const columns = $derived.by(() => view === "flip" ? FlipColumns : view === "open" ? OpenColumns : CraftColumns);
 
     const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results}));
+    const isBeforeOnly = $derived(profitableBefore && view !== "open");
+    const ticked = $derived([profitableOnly ? "Profitable only" : "", isBeforeOnly ? "Profitable before" : ""].filter(Boolean).join(" or "));
     // Only for the list, bids are loaded in the order of the rows
     const shown = $derived(sortRows(rows.filter(row =>
         row.name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || isProfitable(row))
-            && (!profitableBefore || view === "open" || getEarlierProfits(row) > 0)
+            && (!isBeforeOnly || getEarlierProfits(row) > 0)
     ), sortColumn, isDescending));
     const repeated = $derived(view === "open" ? 0 : rows.filter(row => getPastProfits(row) >= RepeatChecks).length);
 
@@ -160,24 +162,36 @@
     const staleCardBatches = $derived(CardValues.getBatches(rows
         .filter(row => row.hasCards && row.status !== "closed" && isOld(row.cardsAt, now))
         .map(row => ({appid: row.appid, setSize: getSetSize(row)}))));
-    const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !unreadable.has(row.hash)));
+    // The lowest listing is the pack cost when it's under the gems. An old one is loaded again from where it came.
+    const staleCosts = $derived(rows.filter(row => row.isBought && isOld(row.listingAt, now)));
+    const oldBids = $derived(view === "open" ? staleCosts.filter(({isListingFromBid, hash}) => isListingFromBid && !notFound.has(hash)) : staleBids);
+    const oldPrices = $derived(view === "open" ? staleCosts.filter(({isListingFromBid}) => !isListingFromBid) : stalePrices);
+    // Sales are the requests Steam allows fewest of. A pack with an old bid gets a newer bid first, it may not need them after that.
+    const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !isOld(row.bidAt, now) && !unreadable.has(row.hash)));
     const cardBatches = $derived(CardValues.getBatches(rows
         .filter(row => !row.hasCards && row.status !== "closed")
         .map(row => ({appid: row.appid, setSize: getSetSize(row)}))));
 
-    const cardsToCheck = $derived(sortRows(rows, "openProfit", true).flatMap(row => row.cardsToCheck).filter(hash => !unreadable.has(hash)));
+    // The same goes for cards, old prices are loaded again before any of their sales
+    const cardsToCheck = $derived(sortRows(rows, "openProfit", true)
+        .filter(row => !isOld(row.cardsAt, now))
+        .flatMap(row => row.cardsToCheck)
+        .filter(hash => !unreadable.has(hash)));
 
     const step = $derived.by(() => unpriced.length > 0 || !sack || isSackOld ? "prices"
-        : view === "open" ? (cardBatches.length > 0 ? "cards" : cardsToCheck.length > 0 ? "card sales" : staleCardBatches.length > 0 ? "newer cards" : null)
-        : unchecked.length > 0 ? "bids" : withoutSales.length > 0 ? "sales"
-        : staleBids.length > 0 ? "newer bids" : stalePrices.length > 0 ? "newer prices" : null);
+        : view === "open" && cardBatches.length > 0 ? "cards"
+        : view === "open" && cardsToCheck.length > 0 ? "card sales"
+        : view === "open" && staleCardBatches.length > 0 ? "newer cards"
+        : view !== "open" && unchecked.length > 0 ? "bids"
+        : view !== "open" && withoutSales.length > 0 ? "sales"
+        : oldBids.length > 0 ? "newer bids" : oldPrices.length > 0 ? "newer prices" : null);
     const requests = $derived(step === "prices"
         ? Math.ceil(unpriced.length / PacksPerSearch) + (sack && !isSackOld ? 0 : 1)
         : step === "cards" ? cardBatches.length : step === "card sales" ? cardsToCheck.length : step === "bids" ? unchecked.length
-        : step === "newer cards" ? staleCardBatches.length : step === "newer bids" ? staleBids.length
-        : step === "newer prices" ? Math.ceil(stalePrices.length / PacksPerSearch) : withoutSales.length);
+        : step === "newer cards" ? staleCardBatches.length : step === "newer bids" ? oldBids.length
+        : step === "newer prices" ? Math.ceil(oldPrices.length / PacksPerSearch) : withoutSales.length);
 
-    /** How many of the last checks had a profit, for what's compared */
+    /** On how many of the last days it was checked it had a profit, for what's compared */
     function getPastProfits({pastProfits, pastFlips}: PackRow): number {
         return view === "flip" ? pastFlips : pastProfits;
     }
@@ -187,6 +201,22 @@
         const {lastCheck, bidAt} = row;
         const isShown = lastCheck !== null && lastCheck.at === bidAt && (view === "flip" ? isFlipProfit(lastCheck) : isCraftProfit(lastCheck));
         return getPastProfits(row) - (isShown ? 1 : 0);
+    }
+
+    /** A profit if listed is worked out from past sales, nobody paid it. So it says "showed", and which kind it was. */
+    function getPastNote(row: PackRow): string {
+        const what = view === "flip" ? "a profit if listed" : "a profit";
+        return row.pastChecks === 1
+            ? `Showed ${what} on the last day it was checked`
+            : `Showed ${what} on ${getPastProfits(row)} of the last ${row.pastChecks} days it was checked`;
+    }
+
+    function getPastKinds({pastProfits, pastBidProfits}: PackRow): string {
+        const listed = pastProfits - pastBidProfits;
+        return [
+            pastBidProfits > 0 ? `${pastBidProfits} from the highest bid` : "",
+            listed > 0 ? `${listed} only if listed` : ""
+        ].filter(Boolean).join(", ");
     }
 
     function isProfitable({profit, listProfit, flipProfit, openProfit}: PackRow): boolean {
@@ -234,18 +264,20 @@
 
     /**
      * One result for each time a pack's bid was loaded, so the same bid isn't counted twice.
-     * Only with a bid and a gem price of the last hour, an older one says nothing about that moment.
+     * Only with a gem price that was loaded within an hour of the bid, another one says nothing about that moment.
+     * The clock doesn't matter: a load of a thousand bids ends long after its first ones.
      */
     async function saveResults(): Promise<void> {
-        const time = Date.now();
-        if (!sack || isOld(sack.loadedAt, time)) {
+        if (!sack) {
             return;
         }
-        const sackPrice = sack.lowestListing;
+        const {loadedAt, lowestListing: sackPrice} = sack;
+        // Sales are kept for a shorter time than a result. When they're gone the profit if listed is too, the saved one stays.
+        const isNew = (amount: number|null, saved: number|null) => amount !== null && amount !== saved;
         const checked = rows
-            .filter(({status, bidAt}) => (status === "checked" || status === "no-bids") && bidAt !== null && !isOld(bidAt, time))
+            .filter(({status, bidAt}) => (status === "checked" || status === "no-bids") && bidAt !== null && Math.abs(bidAt - loadedAt) < FreshAge)
             .filter(({bidAt, lastCheck, profit, listProfit, flipProfit}) => !lastCheck || lastCheck.at < bidAt!
-                || (lastCheck.at === bidAt && (lastCheck.now !== profit || lastCheck.listed !== listProfit || lastCheck.flip !== flipProfit)))
+                || (lastCheck.at === bidAt && (lastCheck.now !== profit || isNew(listProfit, lastCheck.listed) || isNew(flipProfit, lastCheck.flip))))
             .map(({appid, bidAt, profit, listProfit, flipProfit}) => (
                 {appid, check: {at: bidAt!, now: profit, listed: listProfit, flip: flipProfit, sack: sackPrice}}
             ));
@@ -291,8 +323,20 @@
         let total = missing.length;
         let request = 0;
         let misses = 0;
-        for (const {hash, needsStatus} of missing) {
+        for (const [i, {hash, needsStatus}] of missing.entries()) {
             signal.throwIfAborted();
+            // A long load outlasts the hour of the gem price. The costs need a current one, and so do the results that are saved.
+            if (sack && isOld(sack.loadedAt, Date.now())) {
+                await update();
+                report(`Loading ${label}, request ${++request} of ${++total}`);
+                const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, SackHash, undefined, {currency, delay: RequestDelay, signal});
+                if (loaded.currency !== currency) {
+                    throw new Error(`The gem price isn't in ${currency}`);
+                }
+                await loadSaved();
+            } else if (i > 0 && i % SaveEvery === 0) {
+                await update(); // a reload of the page doesn't lose what was found so far
+            }
             report(`Loading ${label}, request ${++request} of ${total}`);
             let bid: TMarketBid;
             try {
@@ -390,8 +434,8 @@
             case "cards": return loadCards(signal, report);
             case "card sales": return loadCardSales(signal, report);
             // Older than an hour. The packs that made a profit before come first, so stopping early leaves those current.
-            case "newer bids": return loadBids(signal, report, staleBids, "newer bids");
-            case "newer prices": return loadPrices(signal, report, stalePrices);
+            case "newer bids": return loadBids(signal, report, oldBids, "newer bids");
+            case "newer prices": return loadPrices(signal, report, oldPrices);
             case "newer cards": return loadCards(signal, report, staleCardBatches, "newer cards");
             default: return loadSales(signal, report);
         }
@@ -481,16 +525,20 @@
     {row.forSale?.toLocaleString("en-US") ?? ""}
     {#if row.stockDays !== null && row.forSale}
         <div class="note stock" title="The copies for sale divided by the sales per day of the last 30 days. Copies listed at any price count.">
-            {row.stockDays < 1 ? "Under a day of sales" : `About ${row.stockDays.toLocaleString("en-US")} ${row.stockDays === 1 ? "day" : "days"} of sales`}
+            {row.stockDays < 1 ? "Enough for under a day" : `Enough for about ${row.stockDays.toLocaleString("en-US")} ${row.stockDays === 1 ? "day" : "days"}`}
         </div>
     {/if}
 {/snippet}
 
 {#snippet trend(row: PackRow)}
-    {#if row.trend !== null && Math.abs(row.trend - 1) >= TrendStep}
-        <div class="note trend" title="The middle price of the last 30 days against the one of the last 90 days.">
-            Sells {Math.round(Math.abs(row.trend - 1) * 100)}% {row.trend < 1 ? "lower" : "higher"} than over 90 days
-        </div>
+    {#if row.trend !== null}
+        <!-- In whole percents, 1.15 - 1 is a little under 0.15 -->
+        {@const change = Math.round(row.trend * 100) - 100}
+        {#if Math.abs(change) >= TrendStep}
+            <div class="note trend" title="The middle price of the last 30 days against the one of the last 90 days.">
+                Sells {Math.abs(change)}% {change < 0 ? "lower" : "higher"} than over 90 days
+            </div>
+        {/if}
     {/if}
 {/snippet}
 
@@ -510,7 +558,7 @@
             {#if row.lastSaleAt !== null && getDaysSince(row.lastSaleAt, now) >= 2}
                 <div class="note rhythm">Last sale {getDaysSince(row.lastSaleAt, now)} days ago</div>
             {/if}
-            {#if row.longestGap !== null && row.longestGap >= LongGap}
+            {#if getLongGap(row.longestGap, row.lastSaleAt, now) !== null}
                 <div class="note rhythm">Longest gap {row.longestGap} days</div>
             {/if}
             {#if row.listPrice === null}
@@ -570,6 +618,13 @@
         {/if}
         Prices and bids older than an hour say when they were loaded. They're kept for a day, and so are the sales.
     </p>
+    {#if view !== "open"}
+        <p>
+            "Enough for about 120 days" under the copies for sale is those copies divided by the sales per day of the last 30 days.
+            Copies listed at any price count.
+            "Profitable before" lists packs that showed a profit on an earlier day they were checked. That isn't a profit you can make now.
+        </p>
+    {/if}
 
     <LoadBar {step} {requests} delay={step === "sales" || step === "card sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
              note={view !== "open" && step === "prices" && unchecked.length > 0 ? "Bids can be loaded once all prices are." : ""} />
@@ -579,8 +634,8 @@
     {/if}
     {#if repeated > 0}
         <p class="repeated">
-            {repeated.toLocaleString("en-US")} {repeated === 1 ? "pack" : "packs"} made a profit in at least {RepeatChecks} of {repeated === 1 ? "its" : "their"} last {MaxChecks} checks.
-            A check is one load of a pack's bid.
+            {repeated.toLocaleString("en-US")} {repeated === 1 ? "pack" : "packs"} showed a profit on at least {RepeatChecks} of the last {MaxChecks} days {repeated === 1 ? "it was" : "they were"} checked.
+            {view === "flip" ? "It's the profit if listed, worked out from past sales." : "A profit if listed counts too. It's worked out from past sales, nobody paid it."}
         </p>
     {/if}
 
@@ -588,7 +643,7 @@
         <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
         {#if view !== "open"}
-            <label title="Packs with a profit at an earlier one of their last {MaxChecks} checks. A past profit isn't one you can make now.">
+            <label title="Packs that showed a profit on an earlier one of the last {MaxChecks} days they were checked. A past profit isn't one you can make now.">
                 <input type="checkbox" class="before" bind:checked={profitableBefore}> Profitable before
             </label>
         {/if}
@@ -638,9 +693,10 @@
                                         {/each}
                                     {/if}
                                     {#if view !== "open" && getEarlierProfits(row) > 0}
-                                        <div class="note past">
-                                            {row.pastChecks === 1 ? "Made a profit at its last check" : `Made a profit at ${getPastProfits(row)} of its last ${row.pastChecks} checks`}
-                                        </div>
+                                        <div class="note past">{getPastNote(row)}</div>
+                                        {#if view === "craft"}
+                                            <div class="note past">{getPastKinds(row)}</div>
+                                        {/if}
                                     {/if}
                                     {#if notMine === row.appid}
                                         <div class="not-mine" role="status">
@@ -687,12 +743,21 @@
                                 {:else}
                                     <span class="note">{getFlipNote(row)}</span>
                                 {/if}
+                                <!-- A row without a bid amount has no age under its bid, what's for sale and wanted is as old -->
+                                {#if row.bid === null && (row.status === "checked" || row.status === "no-bids")}
+                                    {@render age("Bid", row.bidAt)}
+                                {:else if row.status === "no-profit"}
+                                    {@render age("Price", row.priceAt)}
+                                {/if}
                             </td>
                         {:else if view === "open"}
                             <td class="number" data-label="Pack cost">
                                 {@render packPrice(row.openCost)}
                                 {#if row.openCost !== null}
                                     <div class="note">{row.isBought ? "to buy" : "to craft"}</div>
+                                    {#if row.isBought}
+                                        {@render age(row.isListingFromBid ? "Bid" : "Price", row.listingAt)}
+                                    {/if}
                                 {/if}
                             </td>
                             <td class="number" data-label="3 average cards">
@@ -770,7 +835,11 @@
                             {#if packs.length === 0}
                                 {getAccountLabel(accounts.find(({steamId}) => steamId === account) ?? accounts[0]!)} has no booster packs to craft. Pick another account to see more.
                             {:else if search.trim()}
-                                No games match. Clear the search{profitableOnly ? " or untick Profitable only" : ""} to see more.
+                                No games match. Clear the search{ticked ? ` or untick ${ticked}` : ""} to see more.
+                            {:else if isBeforeOnly && profitableOnly}
+                                No pack shows a profit now that also showed one on an earlier day. Untick Profitable only or Profitable before to see more.
+                            {:else if isBeforeOnly}
+                                No pack showed a profit on an earlier day it was checked. Untick Profitable before to see all packs.
                             {:else if step}
                                 No profit found yet. Load {step} to check more packs.
                             {:else}
