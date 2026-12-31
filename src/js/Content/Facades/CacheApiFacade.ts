@@ -3,7 +3,7 @@ import {EAction} from "@Background/EAction";
 
 export default class CacheApiFacade {
 
-    static clearCache(): Promise<void> {
-        return Background.send<void>(EAction.CacheClear);
+    static clearCache(isManual: boolean): Promise<void> {
+        return Background.send<void>(EAction.CacheClear, {isManual});
     }
 }

@@ -40,7 +40,7 @@ export default class AugmentedSteam {
 
         if (cachedUser !== userId) {
             console.log(`Clear cache, old: ${cachedUser}, new: ${userId}`);
-            await CacheApiFacade.clearCache();
+            await CacheApiFacade.clearCache(false);
             await LocalStorage.set("cachedUser", userId);
         }
     }

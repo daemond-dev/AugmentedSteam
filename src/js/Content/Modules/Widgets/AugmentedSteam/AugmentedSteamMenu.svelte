@@ -54,7 +54,7 @@
 
     async function clearCache(e: Event): Promise<void> {
         e.preventDefault();
-        await CacheApiFacade.clearCache();
+        await CacheApiFacade.clearCache(true);
         window.location.reload();
     }
 

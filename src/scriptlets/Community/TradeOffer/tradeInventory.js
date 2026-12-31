@@ -297,7 +297,9 @@
             const part = this.addPart(json);
             const missing = this.next === null && !this.isSaved ? this.getMissing() : [];
             if (missing.length > 0) {
-                localStorage.setItem(GoneKey, JSON.stringify({...getGone(), [this.key]: {ids: missing, at: Date.now()}}));
+                const gone = getGone();
+                const ids = [...new Set([...gone[this.key]?.ids ?? [], ...missing])]; // of other offers too
+                localStorage.setItem(GoneKey, JSON.stringify({...gone, [this.key]: {ids, at: Date.now()}}));
             }
             if (this.count !== null) {
                 const {key, count, savedAt, next, partCount, saveId: id} = this;
