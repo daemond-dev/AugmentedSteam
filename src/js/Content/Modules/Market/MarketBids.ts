@@ -31,10 +31,21 @@ export class ItemNotFoundError extends Error {
     }
 }
 
+/** A bid as it was when it was loaded, up to a day ago. Only for lists that show its age, never for an order or a sale. */
+export interface KeptBid extends TMarketBid {
+    loadedAt: number
+}
+
 const MaxAge = 60 * 60 * 1000;
 const OrderMaxAge = 5 * 60 * 1000;
+const KeepAge = 24 * 60 * 60 * 1000;
+const MissingAge = 24 * 60 * 60 * 1000;
 
-/** Highest buy orders and lowest listings of market items, saved for an hour to keep the number of requests down */
+/**
+ * Highest buy orders and lowest listings of market items. They count as current for an hour, which keeps the number of requests down.
+ * They stay saved for a day, so that a long list doesn't lose its first rows while the last ones load.
+ * Every method except getAllKept leaves out what's older than an hour.
+ */
 export default class MarketBids {
 
     private static getKey(appid: number, marketHash: string): string {
@@ -72,10 +83,23 @@ export default class MarketBids {
         return result;
     }
 
+    /** Also the ones that are too old to count as current, each with the time it was loaded */
+    static async getAllKept(appid: number): Promise<Record<string, KeptBid>> {
+        const oldest = Date.now() - KeepAge;
+        const result: Record<string, KeptBid> = {};
+        for (const [key, {data, expiry}] of Object.entries(await LocalStorage.get("market_bids") ?? {})) {
+            const loadedAt = expiry - MaxAge;
+            if (key.startsWith(`${appid}/`) && loadedAt > oldest && data.lowestListing !== undefined) {
+                result[key.slice(`${appid}/`.length)] = {...data, loadedAt};
+            }
+        }
+        return result;
+    }
+
     private static async save(appid: number, marketHash: string, data: TMarketBid, loadedAt: number = Date.now()): Promise<void> {
         const now = Date.now();
         const bids = Object.fromEntries(
-            Object.entries(await LocalStorage.get("market_bids") ?? {}).filter(([, {expiry}]) => expiry > now)
+            Object.entries(await LocalStorage.get("market_bids") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
         );
         bids[this.getKey(appid, marketHash)] = {data, expiry: loadedAt + MaxAge};
         await LocalStorage.set("market_bids", bids);
@@ -119,8 +143,17 @@ export default class MarketBids {
         const missing = Object.fromEntries(
             Object.entries(await LocalStorage.get("missing_items") ?? {}).filter(([, expiry]) => expiry > now)
         );
-        missing[this.getKey(appid, marketHash)] = now + MaxAge;
+        missing[this.getKey(appid, marketHash)] = now + MissingAge;
         await LocalStorage.set("missing_items", missing);
+    }
+
+    /** A search that returns an item proves Steam knows its name, whatever an earlier answer said */
+    static async forgetMissing(appid: number, marketHashes: string[]): Promise<void> {
+        const missing = await LocalStorage.get("missing_items");
+        const keys = marketHashes.map(hash => this.getKey(appid, hash)).filter(key => missing && key in missing);
+        if (missing && keys.length > 0) {
+            await LocalStorage.set("missing_items", Object.fromEntries(Object.entries(missing).filter(([key]) => !keys.includes(key))));
+        }
     }
 
     /** At most a few minutes old, for filling in an order */
@@ -143,7 +176,7 @@ export default class MarketBids {
      * Up to an hour old
      * @param beforeRequest Can throw to prevent the request
      * @param options.currency Ignores what was saved in a different one
-     * @param options.rememberMissing For names that can be wrong, doesn't ask for the same one again within an hour
+     * @param options.rememberMissing For names that can be wrong, doesn't ask for the same one again within a day
      */
     static getSavedOrFetch(
         appid: number,

@@ -24,6 +24,7 @@ export default class CacheApi implements MessageHandlerInterface{
                 "card_values",
                 "gem_items",
                 "sold_counts",
+                "sales_history",
                 "missing_items",
                 "craftable_games",
                 "craftable_packs",

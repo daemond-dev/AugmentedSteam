@@ -9,13 +9,15 @@
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import MarketBids, {ItemNotFoundError, type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import {formatAge, FreshAge, getDaysSince, isOld} from "@Content/Modules/Market/age";
+    import PackResults, {isCraftProfit, isFlipProfit, MaxChecks, RepeatChecks, type PackChecks} from "@Content/Modules/Market/PackResults";
     import {formatPerCard} from "@Content/Modules/Market/packPrice";
     import {formatProfit} from "@Content/Modules/Market/profit";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import SoldCounts, {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
-    import getPackRows, {getListNote, getMarketUrl, getPackHash, getSetSize, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import getPackRows, {getListNote, getMarketUrl, getPackHash, getSetSize, getStaleRows, needsSales, PacksChanged, sortRows, type Pack, type PackRow, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -24,6 +26,8 @@
     const SalesDelay = 3500; // Steam is said to allow fewer of these, about 20 a minute
     const MaxFailures = 3; // in a row, when loading sales
     const MaxMisses = 5; // in a row, by then something else could be wrong
+    const TrendStep = 0.15; // a smaller difference between 30 and 90 days isn't worth a line
+    const LongGap = 7; // days
 
     type View = "craft"|"flip"|"open"|"gems";
 
@@ -97,20 +101,24 @@
     const currency = CurrencyManager.storeCurrency;
 
     let prices: Map<number, PackPrice> = $state.raw(new Map());
-    let bids: Record<string, TMarketBid> = $state.raw({});
+    let bids: Record<string, TMarketBid & {loadedAt?: number}> = $state.raw({});
     let sold: Record<string, number> = $state.raw({});
     let recent: Record<string, RecentSales> = $state.raw({});
     let cards: Map<number, PricedCard[]> = $state.raw(new Map());
     let notFound: ReadonlySet<string> = $state.raw(new Set());
     let isOpen: Record<string, boolean> = $state.raw({});
     let games: Map<number, boolean> = $state.raw(new Map());
-    let sack: TMarketBid|null = $state.raw(null);
+    let sack = $state.raw<KeptBid|null>(null);
+    let cardTimes: Map<number, number> = $state.raw(new Map());
+    let results: PackChecks = $state.raw({}); // what earlier checks came to
+    let now: number = $state(Date.now()); // for the age of what's saved
     let unreadable: ReadonlySet<string> = $state.raw(new Set()); // market hashes whose sales failed to load, tried again after a reload
 
     const choices = restoreChoices(ChoicesKey, {
         view: "craft" as View,
         search: "",
         profitableOnly: false,
+        profitableBefore: false,
         sortColumn: "profit" as SortColumn,
         isDescending: true,
         limit: PageSize,
@@ -121,11 +129,12 @@
     let wasGemsOpened: boolean = $state(choices.view === "gems"); // loading goes on when another one is picked
     let search: string = $state(choices.search);
     let profitableOnly: boolean = $state(choices.profitableOnly);
+    let profitableBefore: boolean = $state(choices.profitableBefore);
     let sortColumn: SortColumn = $state(choices.sortColumn);
     let isDescending: boolean = $state(choices.isDescending);
     let limit: number = $state(choices.limit);
     let account: string = $state(isKnown(choices.account) ? choices.account : ""); // all of them when it's empty
-    $effect(() => saveChoices(ChoicesKey, {view, search, profitableOnly, sortColumn, isDescending, limit, account}));
+    $effect(() => saveChoices(ChoicesKey, {view, search, profitableOnly, profitableBefore, sortColumn, isDescending, limit, account}));
     let notMine: number|null = $state(null); // the game that was picked, but only another account can craft now
 
     const packs = $derived(!account ? allPacks : allPacks.filter(({isMine, others}) =>
@@ -134,14 +143,23 @@
 
     const columns = $derived.by(() => view === "flip" ? FlipColumns : view === "open" ? OpenColumns : CraftColumns);
 
-    const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack}));
+    const rows = $derived(getPackRows(packs, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results}));
     // Only for the list, bids are loaded in the order of the rows
     const shown = $derived(sortRows(rows.filter(row =>
         row.name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || isProfitable(row))
+            && (!profitableBefore || view === "open" || getEarlierProfits(row) > 0)
     ), sortColumn, isDescending));
+    const repeated = $derived(view === "open" ? 0 : rows.filter(row => getPastProfits(row) >= RepeatChecks).length);
 
     const unpriced = $derived(rows.filter(({appid, status}) => status !== "closed" && !prices.has(appid)));
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
+    // What's older than an hour stays in the list with its age, and is only loaded again when the user asks for it
+    const isSackOld = $derived(isOld(sack?.loadedAt, now));
+    const staleBids = $derived(getStaleRows(rows, now - FreshAge).filter(({hash}) => !notFound.has(hash)));
+    const stalePrices = $derived(rows.filter(({status, bidAt, priceAt}) => status === "no-profit" && bidAt === null && isOld(priceAt, now)));
+    const staleCardBatches = $derived(CardValues.getBatches(rows
+        .filter(row => row.hasCards && row.status !== "closed" && isOld(row.cardsAt, now))
+        .map(row => ({appid: row.appid, setSize: getSetSize(row)}))));
     const withoutSales = $derived(rows.filter(row => needsSales(row, view === "flip") && !unreadable.has(row.hash)));
     const cardBatches = $derived(CardValues.getBatches(rows
         .filter(row => !row.hasCards && row.status !== "closed")
@@ -149,12 +167,27 @@
 
     const cardsToCheck = $derived(sortRows(rows, "openProfit", true).flatMap(row => row.cardsToCheck).filter(hash => !unreadable.has(hash)));
 
-    const step = $derived.by(() => unpriced.length > 0 || !sack ? "prices"
-        : view === "open" ? (cardBatches.length > 0 ? "cards" : cardsToCheck.length > 0 ? "card sales" : null)
-        : unchecked.length > 0 ? "bids" : withoutSales.length > 0 ? "sales" : null);
+    const step = $derived.by(() => unpriced.length > 0 || !sack || isSackOld ? "prices"
+        : view === "open" ? (cardBatches.length > 0 ? "cards" : cardsToCheck.length > 0 ? "card sales" : staleCardBatches.length > 0 ? "newer cards" : null)
+        : unchecked.length > 0 ? "bids" : withoutSales.length > 0 ? "sales"
+        : staleBids.length > 0 ? "newer bids" : stalePrices.length > 0 ? "newer prices" : null);
     const requests = $derived(step === "prices"
-        ? Math.ceil(unpriced.length / PacksPerSearch) + (sack ? 0 : 1)
-        : step === "cards" ? cardBatches.length : step === "card sales" ? cardsToCheck.length : step === "bids" ? unchecked.length : withoutSales.length);
+        ? Math.ceil(unpriced.length / PacksPerSearch) + (sack && !isSackOld ? 0 : 1)
+        : step === "cards" ? cardBatches.length : step === "card sales" ? cardsToCheck.length : step === "bids" ? unchecked.length
+        : step === "newer cards" ? staleCardBatches.length : step === "newer bids" ? staleBids.length
+        : step === "newer prices" ? Math.ceil(stalePrices.length / PacksPerSearch) : withoutSales.length);
+
+    /** How many of the last checks had a profit, for what's compared */
+    function getPastProfits({pastProfits, pastFlips}: PackRow): number {
+        return view === "flip" ? pastFlips : pastProfits;
+    }
+
+    /** Without the check of the bid that's in the list right now, its profit is there to see */
+    function getEarlierProfits(row: PackRow): number {
+        const {lastCheck, bidAt} = row;
+        const isShown = lastCheck !== null && lastCheck.at === bidAt && (view === "flip" ? isFlipProfit(lastCheck) : isCraftProfit(lastCheck));
+        return getPastProfits(row) - (isShown ? 1 : 0);
+    }
 
     function isProfitable({profit, listProfit, flipProfit, openProfit}: PackRow): boolean {
         return (view === "flip" ? [flipProfit] : view === "open" ? [openProfit] : [profit, listProfit]).some(amount => (amount ?? 0) > 0);
@@ -172,35 +205,68 @@
     }
 
     async function loadSaved(): Promise<void> {
-        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus, savedGames] = await Promise.all([
-            ItemPrices.getSavedPacks(),
-            MarketBids.getAllSaved(CommunityAppid),
+        // Prices, bids and cards of up to a day ago, the list shows the age of the older ones. Nothing here is used to buy or sell.
+        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus, savedGames, savedResults] = await Promise.all([
+            ItemPrices.getKeptPacks(),
+            MarketBids.getAllKept(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid),
             SoldCounts.getAllRecent(CommunityAppid),
-            CardValues.getSaved(),
+            CardValues.getKept(),
             MarketBids.getAllMissing(CommunityAppid),
             MarketStatus.getAllSaved(CommunityAppid),
-            GameMarkets.getSaved()
+            GameMarkets.getSaved(),
+            PackResults.getAll()
         ]);
+        now = Date.now();
         prices = savedPrices;
         bids = savedBids;
         sold = savedSold;
         recent = savedRecent;
-        cards = savedCards;
+        cards = new Map(Array.from(savedCards, ([appid, saved]) => [appid, saved.cards]));
+        cardTimes = new Map(Array.from(savedCards, ([appid, saved]) => [appid, saved.loadedAt]));
         notFound = savedMissing;
         isOpen = savedStatus;
         games = savedGames;
+        results = savedResults;
         const savedSack = savedBids[SackHash];
         sack = savedSack?.currency === currency ? savedSack : null;
     }
 
-    async function loadPrices(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const missing = unpriced;
+    /**
+     * One result for each time a pack's bid was loaded, so the same bid isn't counted twice.
+     * Only with a bid and a gem price of the last hour, an older one says nothing about that moment.
+     */
+    async function saveResults(): Promise<void> {
+        const time = Date.now();
+        if (!sack || isOld(sack.loadedAt, time)) {
+            return;
+        }
+        const sackPrice = sack.lowestListing;
+        const checked = rows
+            .filter(({status, bidAt}) => (status === "checked" || status === "no-bids") && bidAt !== null && !isOld(bidAt, time))
+            .filter(({bidAt, lastCheck, profit, listProfit, flipProfit}) => !lastCheck || lastCheck.at < bidAt!
+                || (lastCheck.at === bidAt && (lastCheck.now !== profit || lastCheck.listed !== listProfit || lastCheck.flip !== flipProfit)))
+            .map(({appid, bidAt, profit, listProfit, flipProfit}) => (
+                {appid, check: {at: bidAt!, now: profit, listed: listProfit, flip: flipProfit, sack: sackPrice}}
+            ));
+        const saved = await PackResults.record(checked);
+        if (saved) {
+            results = saved;
+        }
+    }
+
+    /** Reads what's saved, sends nothing */
+    async function update(): Promise<void> {
+        await loadSaved();
+        await saveResults();
+    }
+
+    async function loadPrices(signal: AbortSignal, report: (text: string) => void, missing: PackRow[] = unpriced): Promise<void> {
         const total = requests;
         let request = 0;
 
         // First, the prices are no use without it
-        if (!sack) {
+        if (!sack || isSackOld) {
             report(`Loading prices, request ${++request} of ${total}`);
             const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, SackHash, undefined, {currency, delay: RequestDelay, signal});
             if (loaded.currency !== currency) {
@@ -221,14 +287,13 @@
     }
 
     /** The ones that could make the most come first */
-    async function loadBids(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const missing = unchecked;
+    async function loadBids(signal: AbortSignal, report: (text: string) => void, missing: PackRow[] = unchecked, label: string = "bids"): Promise<void> {
         let total = missing.length;
         let request = 0;
         let misses = 0;
         for (const {hash, needsStatus} of missing) {
             signal.throwIfAborted();
-            report(`Loading bids, request ${++request} of ${total}`);
+            report(`Loading ${label}, request ${++request} of ${total}`);
             let bid: TMarketBid;
             try {
                 if (needsStatus) {
@@ -238,13 +303,13 @@
                         misses = 0;
                         continue;
                     }
-                    report(`Loading bids, request ${++request} of ${++total}`);
+                    report(`Loading ${label}, request ${++request} of ${++total}`);
                 }
                 bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
                     currency, rememberMissing: true, delay: RequestDelay, signal
                 });
                 if (bid.lowestListing <= 0 && !isOpen[hash]) {
-                    report(`Loading bids, request ${++request} of ${++total}`);
+                    report(`Loading ${label}, request ${++request} of ${++total}`);
                     const canBeSold = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {delay: RequestDelay, signal});
                     isOpen = {...isOpen, [hash]: canBeSold};
                 }
@@ -304,13 +369,12 @@
     }
 
     /** As many games share a request as their cards fit in one */
-    async function loadCards(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const batches = cardBatches;
+    async function loadCards(signal: AbortSignal, report: (text: string) => void, batches = cardBatches, label: string = "cards"): Promise<void> {
         for (const [i, batch] of batches.entries()) {
             signal.throwIfAborted();
-            report(`Loading cards, request ${i + 1} of ${batches.length}`);
+            report(`Loading ${label}, request ${i + 1} of ${batches.length}`);
             await CardValues.load(batch, {delay: RequestDelay, signal});
-            cards = await CardValues.getSaved();
+            await loadSaved();
         }
     }
 
@@ -320,11 +384,21 @@
     }
 
     async function load(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        await (step === "prices" ? loadPrices : step === "bids" ? loadBids : step === "cards" ? loadCards : step === "card sales" ? loadCardSales : loadSales)(signal, report);
+        switch (step) {
+            case "prices": return loadPrices(signal, report);
+            case "bids": return loadBids(signal, report);
+            case "cards": return loadCards(signal, report);
+            case "card sales": return loadCardSales(signal, report);
+            // Older than an hour. The packs that made a profit before come first, so stopping early leaves those current.
+            case "newer bids": return loadBids(signal, report, staleBids, "newer bids");
+            case "newer prices": return loadPrices(signal, report, stalePrices);
+            case "newer cards": return loadCards(signal, report, staleCardBatches, "newer cards");
+            default: return loadSales(signal, report);
+        }
     }
 
     async function onloaded(): Promise<void> {
-        await loadSaved().catch(e => console.error(e));
+        await update().catch(e => console.error(e));
         window.dispatchEvent(new Event(PacksChanged));
     }
 
@@ -374,13 +448,13 @@
     onMount(() => {
         const refresh = () => {
             if (!isLoading && document.visibilityState === "visible") {
-                loadSaved().catch(e => console.error(e));
+                update().catch(e => console.error(e));
             }
         };
         refresh();
         document.addEventListener("visibilitychange", refresh);
         window.addEventListener(PacksChanged, refresh);
-        const timer = setInterval(refresh, 60 * 1000); // prices expire
+        const timer = setInterval(refresh, 60 * 1000); // prices get older
         return () => {
             clearInterval(timer);
             document.removeEventListener("visibilitychange", refresh);
@@ -397,14 +471,50 @@
     {/if}
 {/snippet}
 
+{#snippet age(what: string, loadedAt: number|null)}
+    {#if loadedAt !== null && isOld(loadedAt, now)}
+        <div class="note age">{what} loaded {formatAge(loadedAt, now)}</div>
+    {/if}
+{/snippet}
+
+{#snippet forSale(row: PackRow)}
+    {row.forSale?.toLocaleString("en-US") ?? ""}
+    {#if row.stockDays !== null && row.forSale}
+        <div class="note stock" title="The copies for sale divided by the sales per day of the last 30 days. Copies listed at any price count.">
+            {row.stockDays < 1 ? "Under a day of sales" : `About ${row.stockDays.toLocaleString("en-US")} ${row.stockDays === 1 ? "day" : "days"} of sales`}
+        </div>
+    {/if}
+{/snippet}
+
+{#snippet trend(row: PackRow)}
+    {#if row.trend !== null && Math.abs(row.trend - 1) >= TrendStep}
+        <div class="note trend" title="The middle price of the last 30 days against the one of the last 90 days.">
+            Sells {Math.round(Math.abs(row.trend - 1) * 100)}% {row.trend < 1 ? "lower" : "higher"} than over 90 days
+        </div>
+    {/if}
+{/snippet}
+
+<!-- The count of 24 hours lasts an hour, the sales of 30 and 90 days a day -->
 {#snippet sales(row: PackRow)}
-    {#if row.sold !== null}
-        {row.sold.toLocaleString("en-US")}
+    {#if row.sold !== null || row.soldRecently !== null}
+        {row.sold?.toLocaleString("en-US") ?? ""}
         {#if row.soldRecently !== null}
             {#if row.soldRecently > 0 || row.soldLong === null}
                 <div class="note">{row.soldRecently.toLocaleString("en-US")} in 30 days</div>
             {:else}
                 <div class="note">{row.soldLong.toLocaleString("en-US")} in 90 days</div>
+            {/if}
+            {#if row.sellingDays !== null && row.soldRecently > 0}
+                <div class="note rhythm">Sold on {row.sellingDays} of 30 days</div>
+            {/if}
+            {#if row.lastSaleAt !== null && getDaysSince(row.lastSaleAt, now) >= 2}
+                <div class="note rhythm">Last sale {getDaysSince(row.lastSaleAt, now)} days ago</div>
+            {/if}
+            {#if row.longestGap !== null && row.longestGap >= LongGap}
+                <div class="note rhythm">Longest gap {row.longestGap} days</div>
+            {/if}
+            {#if row.listPrice === null}
+                {@render age("Sales", row.salesAt)}
             {/if}
         {/if}
     {/if}
@@ -458,15 +568,30 @@
             It uses what people recently paid, or the lowest listing if that's lower.
             A pack with fewer than {MinSales} sales in 90 days gets no price, whatever it's listed for.
         {/if}
-        Prices are saved for an hour.
+        Prices and bids older than an hour say when they were loaded. They're kept for a day, and so are the sales.
     </p>
 
     <LoadBar {step} {requests} delay={step === "sales" || step === "card sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
              note={view !== "open" && step === "prices" && unchecked.length > 0 ? "Bids can be loaded once all prices are." : ""} />
 
+    {#if sack && isSackOld}
+        <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}. The costs use it until you load prices.</p>
+    {/if}
+    {#if repeated > 0}
+        <p class="repeated">
+            {repeated.toLocaleString("en-US")} {repeated === 1 ? "pack" : "packs"} made a profit in at least {RepeatChecks} of {repeated === 1 ? "its" : "their"} last {MaxChecks} checks.
+            A check is one load of a pack's bid.
+        </p>
+    {/if}
+
     <div class="bar">
         <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
+        {#if view !== "open"}
+            <label title="Packs with a profit at an earlier one of their last {MaxChecks} checks. A past profit isn't one you can make now.">
+                <input type="checkbox" class="before" bind:checked={profitableBefore}> Profitable before
+            </label>
+        {/if}
         <!-- In place of the column names on a phone -->
         <div class="sort-by">
             <select aria-label="Sort by" value={sortColumn} onchange={e => sortBy(e.currentTarget.value as SortColumn)}>
@@ -512,6 +637,11 @@
                                             <div class="note">Crafted already on {getAccountLabel(other)}.{other.availableAt ? ` Available again ${other.availableAt}.` : ""}</div>
                                         {/each}
                                     {/if}
+                                    {#if view !== "open" && getEarlierProfits(row) > 0}
+                                        <div class="note past">
+                                            {row.pastChecks === 1 ? "Made a profit at its last check" : `Made a profit at ${getPastProfits(row)} of its last ${row.pastChecks} checks`}
+                                        </div>
+                                    {/if}
                                     {#if notMine === row.appid}
                                         <div class="not-mine" role="status">
                                             {row.isMine
@@ -534,11 +664,22 @@
                             </div>
                         </td>
                         {#if view === "flip"}
-                            <td class="number" data-label="For sale">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number" data-label="For sale">{@render forSale(row)}</td>
                             <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
                             <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
-                            <td class="number" data-label="Highest bid">{@render packPrice(row.bid)}</td>
-                            <td class="number" data-label="Usual price">{@render packPrice(row.listPrice)}</td>
+                            <td class="number" data-label="Highest bid">
+                                {@render packPrice(row.bid)}
+                                {#if row.bid !== null}
+                                    {@render age("Bid", row.bidAt)}
+                                {/if}
+                            </td>
+                            <td class="number" data-label="Usual price">
+                                {@render packPrice(row.listPrice)}
+                                {#if row.listPrice !== null}
+                                    {@render trend(row)}
+                                    {@render age("Sales", row.salesAt)}
+                                {/if}
+                            </td>
                             <td class="number" data-label="You receive">{@render packPrice(row.listReceived)}</td>
                             <td class="number" data-label="Profit" class:profit={(row.flipProfit ?? 0) > 0}>
                                 {#if row.flipProfit !== null}
@@ -567,6 +708,7 @@
                                     {#if row.cards.lowered > 0}
                                         <div class="note">{row.cards.lowered} overpriced, counted for less</div>
                                     {/if}
+                                    {@render age("Cards", row.cardsAt)}
                                 {/if}
                             </td>
                             <td class="number" data-label="Profit" class:profit={(row.openProfit ?? 0) > 0}>
@@ -585,7 +727,7 @@
                         {:else}
                             <td class="number" data-label="Gems">{row.gems.toLocaleString("en-US")}</td>
                             <td class="number" data-label="Cost">{@render packPrice(row.cost)}</td>
-                            <td class="number" data-label="For sale">{row.forSale?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number" data-label="For sale">{@render forSale(row)}</td>
                             <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
                             <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
                             <td class="number" data-label="You receive">{@render packPrice(row.received)}</td>
@@ -603,12 +745,19 @@
                                 {:else if row.status === "not-found"}
                                     <span class="note" title="Steam has no market page with this name. The game may have been renamed.">Not found</span>
                                 {/if}
+                                {#if row.status === "checked" || row.status === "no-bids"}
+                                    {@render age("Bid", row.bidAt)}
+                                {:else if row.status === "no-profit"}
+                                    {@render age("Price", row.priceAt)}
+                                {/if}
                             </td>
                             <td class="number" data-label="Profit if listed" class:profit={(row.listProfit ?? 0) > 0}>
                                 {#if row.listProfit !== null && row.listPrice !== null}
                                     {formatProfit(row.listProfit, currency)}
                                     <div class="note">at {new Price(row.listPrice / 100, currency).toString()}</div>
                                     <div class="note">{formatPerCard(row.listPrice / 100, currency)}</div>
+                                    {@render trend(row)}
+                                    {@render age("Sales", row.salesAt)}
                                 {:else if getListNote(row, false)}
                                     <span class="note">{getListNote(row, false)}</span>
                                 {/if}
@@ -843,6 +992,10 @@
 
     .profit {
         color: #a4d007;
+    }
+
+    p.note, .repeated {
+        margin: 0 0 12px;
     }
 
     .more {

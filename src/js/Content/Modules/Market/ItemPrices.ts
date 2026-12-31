@@ -9,6 +9,7 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_item_prices";
 const MaxAge = 60 * 60 * 1000;
+const KeepAge = 24 * 60 * 60 * 1000;
 const GamesPerSearch = 6;
 export const PacksPerSearch = 30; // one for each game, so they fit on one page
 
@@ -30,14 +31,18 @@ interface Batch {
 export interface PackPrice {
     hash: string,
     value: number|null, // null when none are for sale
-    forSale: number|null // null when that's not known
+    forSale: number|null, // null when that's not known
+    loadedAt?: number // only from getKeptPacks
 }
 
 function isPack(hash: string): boolean {
     return hash.endsWith(" Booster Pack");
 }
 
-/** Lowest listing of the user's items, saved for an hour. Several games share a request. */
+/**
+ * Lowest listing of the user's items. Several games share a request. They count as current for an hour and stay saved for a day.
+ * Every method except getKeptPacks leaves out what's older than an hour.
+ */
 export default class ItemPrices {
 
     static async getSaved(): Promise<ItemPriceMap> {
@@ -66,13 +71,41 @@ export default class ItemPrices {
         return result;
     }
 
+    /**
+     * By game, also the ones that are too old to count as current, each with the time it was loaded.
+     * Only for lists that show the age. The newest answer counts. The name is the one a pack was last for sale under,
+     * a later search that found none only knows the name the game has now.
+     */
+    static async getKeptPacks(): Promise<Map<number, PackPrice>> {
+        const oldest = Date.now() - KeepAge;
+        const currency = CurrencyManager.storeCurrency;
+        const newest: Map<number, PackPrice> = new Map();
+        const listed: Map<number, PackPrice> = new Map();
+        for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
+            const loadedAt = saved.expiry - MaxAge;
+            if (!isPack(hash) || loadedAt <= oldest || saved.currency !== currency) {
+                continue;
+            }
+            const appid = parseInt(hash);
+            const pack = {hash, value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
+            const isNewer = (known: PackPrice|undefined) => !known || loadedAt > known.loadedAt!;
+            if (isNewer(newest.get(appid)) || (loadedAt === newest.get(appid)!.loadedAt && saved.value !== null)) {
+                newest.set(appid, pack);
+            }
+            if (saved.value !== null && isNewer(listed.get(appid))) {
+                listed.set(appid, pack);
+            }
+        }
+        return new Map(Array.from(newest, ([appid, pack]) => [appid, {...pack, hash: listed.get(appid)?.hash ?? pack.hash}]));
+    }
+
     private static async save(prices: ItemPriceMap, assets: TMarketSearchAsset[] = [], expiry: number = Date.now() + MaxAge): Promise<void> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const counts = new Map(assets.map(({strHash, cSellOrders}) => [strHash, cSellOrders]));
         await navigator.locks.request(LockName, async () => {
             const saved = Object.fromEntries(
-                Object.entries(await LocalStorage.get("item_prices") ?? {}).filter(([, {expiry}]) => expiry > now)
+                Object.entries(await LocalStorage.get("item_prices") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
             );
             for (const [hash, value] of Object.entries(prices)) {
                 const forSale = counts.get(hash);
@@ -80,6 +113,8 @@ export default class ItemPrices {
             }
             await LocalStorage.set("item_prices", saved);
         });
+
+        await MarketBids.forgetMissing(753, assets.map(({strHash}) => strHash));
 
         // Anything that's for sale can be sold
         await GameMarkets.save(assets.map(({strHash}) => parseInt(strHash)).filter(appid => appid > 0), true);

@@ -6,6 +6,7 @@ import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
+import {isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
 import {getGemsCost, getPackProfit, getReceived} from "@Content/Modules/Market/profit";
 
 /** Sent to the window when prices were loaded, the list and the picked pack show the same ones */
@@ -52,6 +53,19 @@ export interface PackRow extends Pack {
     soldLong: number|null, // in 90 days
     needsStatus: boolean, // nobody sells it, that can mean Steam doesn't allow it anymore
     potential: number, // profit if the highest bid was as high as the lowest listing, it can't be higher
+    bidAt: number|null, // when the bid was loaded, this and the next three are null for what was just loaded or isn't there
+    priceAt: number|null,
+    cardsAt: number|null,
+    salesAt: number|null,
+    trend: number|null, // median price of 30 days divided by the one of 90 days, this and the next three come with the sales
+    sellingDays: number|null, // with a sale, of the last 30
+    longestGap: number|null, // days between two sales, in 90 days
+    lastSaleAt: number|null,
+    stockDays: number|null, // how long the copies for sale last at the sales of 30 days. They can be listed at any price, so it only gives an idea.
+    pastChecks: number, // how often its bid was loaded before, at most the last five times
+    pastProfits: number, // how many of those had a profit from crafting it
+    pastFlips: number, // and from buying it at the highest bid
+    lastCheck: PackCheck|null,
     status: "unknown"|"unchecked"|"checked"|"no-bids"|"no-profit"|"not-found"|"closed"
 }
 
@@ -67,14 +81,16 @@ const Order: Record<PackRow["status"], number> = {
 
 export interface PackData {
     prices: Map<number, PackPrice>,
-    bids: Record<string, TMarketBid>,
+    bids: Record<string, TMarketBid & {loadedAt?: number}>, // without the time for one that was just loaded
     sold: Record<string, number>,
     recent: Record<string, RecentSales>,
     cards: Map<number, PricedCard[]>,
     notFound: ReadonlySet<string>, // market hashes
     isOpen: Record<string, boolean>, // false when it can no longer be bought or sold
     games: ReadonlyMap<number, boolean>, // the same for all items of a game
-    sack: TMarketBid|null
+    sack: TMarketBid|null,
+    cardTimes?: ReadonlyMap<number, number>, // when a game's cards were loaded
+    results?: PackChecks
 }
 
 /** Steam puts the names on the page as HTML */
@@ -121,8 +137,9 @@ export function isPackOpen(appid: number, hash: string, {isOpen, games}: Pick<Pa
     return isOpen[hash] ?? (games.get(appid) === false ? false : undefined);
 }
 
-function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack}: PackData): PackRow {
+function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results}: PackData): PackRow {
     const price = prices.get(pack.appid);
+    const checks = results?.[pack.appid] ?? [];
     const hash = price?.hash ?? getPackHash(pack);
     const canBeSold = isPackOpen(pack.appid, hash, {isOpen, games});
     const savedBid = bids[hash];
@@ -130,16 +147,36 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const row: PackRow = {
         ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listLimit: null, listProfit: null, bid: null, listReceived: null,
         flipProfit: null, openCost: null, isBought: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
-        forSale: bid?.forSale ?? price?.forSale ?? null,
+        forSale: null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
         soldRecently: recent[hash]?.count ?? null,
         soldLong: recent[hash]?.longCount ?? null,
-        needsStatus: false
+        needsStatus: false,
+        bidAt: bid?.loadedAt ?? null,
+        priceAt: price?.loadedAt ?? null,
+        cardsAt: cardTimes?.get(pack.appid) ?? null,
+        salesAt: recent[hash]?.loadedAt ?? null,
+        trend: recent[hash]?.trend ?? null,
+        sellingDays: recent[hash]?.sellingDays ?? null,
+        longestGap: recent[hash]?.longestGap ?? null,
+        lastSaleAt: recent[hash]?.lastSaleAt ?? null,
+        stockDays: null,
+        pastChecks: checks.length,
+        pastProfits: checks.filter(isCraftProfit).length,
+        pastFlips: checks.filter(isFlipProfit).length,
+        lastCheck: checks[checks.length - 1] ?? null
     };
 
-    // The bid is newer, the last one could have been sold since the prices were loaded
-    const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
+    // The bid is usually newer, the last copy could have been sold since the prices were loaded.
+    // Both are kept for a day, so a price can also be the newer one. Then it says what's for sale.
+    const isPriceNewer = bid !== undefined && price !== undefined && (price.loadedAt ?? 0) > (bid.loadedAt ?? Infinity);
+    const lister = isPriceNewer ? undefined : bid;
+    row.forSale = (isPriceNewer ? price.forSale : bid?.forSale ?? price?.forSale) ?? null;
+    if (row.forSale !== null && row.soldRecently) {
+        row.stockDays = Math.round(row.forSale * 30 / row.soldRecently);
+    }
+    const isListed = lister ? lister.lowestListing > 0 : typeof price?.value === "number";
     row.isListed = isListed;
     const isUnlisted = !isListed && (bid !== undefined || price?.value === null);
     if (!isListed && canBeSold === false) {
@@ -157,7 +194,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     row.cost = getGemsCost(pack.gems, sack.lowestListing);
 
     // A cheaper copy sells first. Anybody can ask for a high price, so a listing alone says nothing about what people pay.
-    const listing = !isListed ? 0 : bid ? bid.lowestListing : Math.round((price?.value ?? 0) * 100);
+    const listing = !isListed ? 0 : lister ? lister.lowestListing : Math.round((price?.value ?? 0) * 100);
     const expected = recent[hash]?.expected ?? null;
     if ((isListed || isUnlisted) && !isUnsure) {
         row.listLimit = listing > 0 ? getReceived(listing) : Infinity;
@@ -237,12 +274,25 @@ export function getListNote(row: PackRow, isFlipping: boolean): string {
     return "Currency of the sales unknown";
 }
 
-/** Best profit first, then the ones that could still make one */
+/**
+ * The packs whose bid is older than an hour, in the order to load them again:
+ * first the ones that made a profit at their last check or often before, the oldest of those first, then the rest.
+ * Stopping early leaves the best rows current.
+ */
+export function getStaleRows(rows: PackRow[], oldest: number): PackRow[] {
+    const isLikely = (row: PackRow) => (row.profit ?? 0) > 0 || (row.listProfit ?? 0) > 0 || row.pastProfits > 0;
+    return rows
+        .filter(({bidAt, status}) => bidAt !== null && bidAt <= oldest && (status === "checked" || status === "no-bids"))
+        .sort((a, b) => Number(isLikely(b)) - Number(isLikely(a)) || a.bidAt! - b.bidAt!);
+}
+
+/** Best profit first, then the ones that could still make one. Of those, the ones that made a profit before come first. */
 export default function getPackRows(packs: Pack[], data: PackData): PackRow[] {
     return packs
         .map(pack => getRow(pack, data))
         .sort((a, b) => Order[a.status] - Order[b.status]
             || (b.profit ?? 0) - (a.profit ?? 0)
+            || b.pastProfits - a.pastProfits
             || (a.potential === b.potential ? 0 : b.potential - a.potential)
             || a.name.localeCompare(b.name));
 }

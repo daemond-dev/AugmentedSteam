@@ -5,6 +5,7 @@ import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_sold_counts";
+const HistoryLockName = "as_sales_history";
 const MaxAge = 60 * 60 * 1000;
 
 const Hour = 60 * 60 * 1000;
@@ -14,19 +15,27 @@ const UsualDays = 90;
 const LastCopies = 5;
 export const MinSales = 3; // in 90 days, fewer say little about the price
 
+// A median of 30 or 90 days barely moves in a day, and Steam allows fewer of these requests than of any other
+const HistoryAge = Day;
+const SlowHistoryAge = 3 * Day; // for items that sell about weekly, their numbers move even less
+const SlowSales = 10; // in 90 days
+
 /** Past sales, the count and the median are of the last 30 days */
 export interface RecentSales {
     count: number,
     median: number|null, // in hundredths, null without sales, or when the currency isn't sure
     longCount: number, // in 90 days
     expected: number|null, // what the next buyer should pay: also not more than the last few did. Null with too few sales.
-    usual?: number|null // the lower one of the medians of 30 and 90 days, a short rise in price doesn't count. Missing in older saved ones.
+    usual?: number|null, // the lower one of the medians of 30 and 90 days, a short rise in price doesn't count. Missing in older saved ones.
+    // The ones below are missing in what an older version saved
+    trend?: number|null, // the median of 30 days divided by the one of 90 days, 0.8 is a price that fell by a fifth. Null with too few sales.
+    sellingDays?: number, // days with at least one sale, of the last 30
+    longestGap?: number|null, // days between two sales, the longest in 90 days. Null with fewer than two.
+    lastSaleAt?: number|null, // time of the newest sale in 90 days, to the hour
+    loadedAt?: number // when the history was loaded
 }
 
-interface SavedRecentSales extends RecentSales {
-    currency: string,
-    at?: number // when the history was loaded
-}
+type SavedHistory = RecentSales & {currency: string, loadedAt: number};
 
 interface PriceHistory {
     success?: boolean,
@@ -58,24 +67,45 @@ export default class SoldCounts {
         return result;
     }
 
-    /** Only for items whose history was loaded */
+    private static isCurrent({longCount, loadedAt}: {longCount: number, loadedAt: number}, now: number): boolean {
+        return loadedAt > now - (longCount < SlowSales ? SlowHistoryAge : HistoryAge);
+    }
+
+    /** Only for items whose history was loaded, in the last day. Three days for items with fewer than 10 sales in 90 days. */
     static async getAllRecent(appid: number): Promise<Record<string, RecentSales>> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const result: Record<string, RecentSales> = {};
+
+        // What an older version saved with the count of 24 hours, that only lasted an hour
         for (const [key, {recent, expiry}] of Object.entries(await LocalStorage.get("sold_counts") ?? {})) {
-            // Older saved ones have no count of 90 days
-            // A newer count of 24 hours keeps the entry, the history still gets old
             const isRecent = expiry > now && (recent?.at === undefined || recent.at > now - MaxAge);
             if (recent?.longCount !== undefined && recent.currency === currency && key.startsWith(`${appid}/`) && isRecent) {
                 result[key.slice(`${appid}/`.length)] = {count: recent.count, median: recent.median, longCount: recent.longCount, expected: recent.expected ?? null, usual: recent.usual};
             }
         }
+
+        for (const [key, {currency: savedCurrency, ...history}] of Object.entries(await LocalStorage.get("sales_history") ?? {})) {
+            if (savedCurrency === currency && key.startsWith(`${appid}/`) && this.isCurrent(history, now)) {
+                result[key.slice(`${appid}/`.length)] = history;
+            }
+        }
         return result;
     }
 
+    private static async saveHistory(appid: number, marketHash: string, history: SavedHistory): Promise<void> {
+        const now = Date.now();
+        await navigator.locks.request(HistoryLockName, async () => {
+            const saved = Object.fromEntries(
+                Object.entries(await LocalStorage.get("sales_history") ?? {}).filter(([, entry]) => this.isCurrent(entry, now))
+            );
+            saved[this.getKey(appid, marketHash)] = history;
+            await LocalStorage.set("sales_history", saved);
+        });
+    }
+
     /** A market page that's been open for a while can have an older count than what's saved */
-    static async save(appid: number, marketHash: string, count: number, loadedAt: number = Date.now(), recent?: SavedRecentSales): Promise<void> {
+    static async save(appid: number, marketHash: string, count: number, loadedAt: number = Date.now()): Promise<void> {
         const now = Date.now();
         const key = this.getKey(appid, marketHash);
         const expiry = loadedAt + MaxAge;
@@ -88,8 +118,8 @@ export default class SoldCounts {
             );
             if ((counts[key]?.expiry ?? 0) < expiry) {
                 const old = counts[key];
-                // Only comes with the history. Older saved ones don't say when, they can't be newer than their entry.
-                const known = recent ? {...recent, at: loadedAt} : old?.recent && {...old.recent, at: old.recent.at ?? old.expiry - MaxAge};
+                // From an older version. Those don't all say when, they can't be newer than their entry.
+                const known = old?.recent && {...old.recent, at: old.recent.at ?? old.expiry - MaxAge};
                 counts[key] = {data: count, expiry, ...known ? {recent: known} : {}};
                 await LocalStorage.set("sold_counts", counts);
             }
@@ -132,7 +162,10 @@ export default class SoldCounts {
         return count;
     }
 
-    /** The sales of the last 30 days as well, for the same one request. Steam only gives them to someone who is signed in. */
+    /**
+     * The sales of the last 30 and 90 days as well, for the same one request. Steam only gives them to someone who is signed in.
+     * They're saved for a day under their own key, the count of 24 hours still lasts an hour.
+     */
     static async loadRecent(appid: number, marketHash: string, options: {delay?: number, signal?: AbortSignal} = {}): Promise<void> {
         await SteamQueue.run(
             async () => {
@@ -192,17 +225,29 @@ export default class SoldCounts {
             missing -= sale.count;
         }
 
+        // By the hour in the last month, so these are right to the day
+        const sold = sales.filter(({time, count}) => time > now - UsualDays * Day && time <= now && count > 0).sort((a, b) => a.time - b.time);
+        const days = new Set(sold.filter(({time}) => time > now - RecentDays * Day).map(({time}) => Math.floor(time / Day)));
+        const gaps = sold.slice(1).map(({time}, i) => time - sold[i]!.time);
+
         const longCount = count(UsualDays);
         const median = isKnown ? getMedian(RecentDays) : null;
         const longMedian = isKnown ? getMedian(UsualDays) : null;
         const medians = [median, longMedian, isKnown ? getMedianOf(last) : null].filter(amount => amount !== null);
-        await this.save(appid, marketHash, count(1), now, {
+        const recentCount = count(RecentDays);
+        await this.saveHistory(appid, marketHash, {
             longCount,
             expected: longCount >= MinSales && medians.length > 0 ? Math.min(...medians) : null,
-            count: count(RecentDays),
+            count: recentCount,
             median,
             usual: median !== null && longMedian !== null ? Math.min(median, longMedian) : longMedian,
-            currency
+            trend: recentCount >= MinSales && median !== null && longMedian ? Math.round(median / longMedian * 100) / 100 : null,
+            sellingDays: Math.min(days.size, RecentDays), // the first and the last day of 30 times 24 hours are both a part
+            longestGap: gaps.length > 0 ? Math.round(Math.max(...gaps) / Day) : null,
+            lastSaleAt: sold[sold.length - 1]?.time ?? null,
+            currency,
+            loadedAt: now
         });
+        await this.save(appid, marketHash, count(1), now);
     }
 }

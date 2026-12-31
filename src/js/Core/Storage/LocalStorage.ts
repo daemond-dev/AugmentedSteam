@@ -55,6 +55,7 @@ export interface LocalStorageSchema extends StorageSchema {
         }|null
     },
     market_stats_others: Record<string, LocalStorageSchema["market_stats4"]>, // of the accounts used before, by Steam ID
+    // expiry is an hour after it was loaded, readers that fill in an order or sell go by that. It stays saved for a day, see MarketBids.getAllKept.
     market_bids: Record<string, CacheEntry<{
         amount: number,
         lowestListing: number,
@@ -99,14 +100,37 @@ export interface LocalStorageSchema extends StorageSchema {
         value: number|null, // null when none were for sale
         forSale?: number,
         currency: string,
-        expiry: number
+        expiry: number // an hour after it was loaded. It stays saved for a day, see ItemPrices.getKeptPacks.
     }>,
     show_closed_badges: boolean, // on the page with all badges, hidden by default
     game_markets: Record<string, CacheEntry<boolean>>, // by app id, false when its cards can no longer be bought or sold, whatever the expiry
     market_status: Record<string, CacheEntry<boolean>>, // false when it can no longer be bought or sold, whatever the expiry
-    missing_items: Record<string, number>, // expiry of market items Steam doesn't know
-    sold_counts: Record<string, CacheEntry<number> & { // in 24 hours
-        recent?: { // see RecentSales, longCount and expected are missing in older ones
+    missing_items: Record<string, number>, // expiry of market items Steam doesn't know, a day after the answer
+    sales_history: Record<string, { // by app id and market hash, "753/1000-Game Booster Pack". See RecentSales. Kept a day, three for items with under 10 sales in 90 days.
+        count: number, // in 30 days
+        median: number|null,
+        longCount: number, // in 90 days
+        expected: number|null,
+        usual?: number|null,
+        trend?: number|null, // median of 30 days / median of 90 days
+        sellingDays?: number, // of the last 30
+        longestGap?: number|null, // days, in 90 days
+        lastSaleAt?: number|null,
+        currency: string,
+        loadedAt: number
+    }>,
+    pack_results: { // what the Boosters list found before, see PackResults
+        currency: string,
+        packs: Record<string, Array<{ // by app id, the last 5 checks, newest last
+            at: number, // when the bid was loaded, one check for each load
+            now: number|null, // profit sold to the highest bid, this and the next two in hundredths, null when there was none to say
+            listed: number|null, // profit if listed
+            flip: number|null, // bought at the highest bid and listed
+            sack: number // the price of a sack of gems the profits were worked out with
+        }>>
+    },
+    sold_counts: Record<string, CacheEntry<number> & { // in 24 hours, kept an hour
+        recent?: { // written by an older version, sales_history has these now
             count: number,
             median: number|null,
             longCount?: number,
@@ -120,7 +144,7 @@ export interface LocalStorageSchema extends StorageSchema {
     card_values: Record<number, { // by game, its normal cards that are for sale
         cards?: Array<{hash: string, price: number}>, // lowest listings in hundredths, missing in entries of an older version
         currency: string,
-        expiry: number
+        expiry: number // an hour after it was loaded. It stays saved for a day, see CardValues.getKept.
     }>,
     gem_items: Record<number, { // by game, its cheapest background or emoticon
         hash: string|null, // null when none are cheap enough
