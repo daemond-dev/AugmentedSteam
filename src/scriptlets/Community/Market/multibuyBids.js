@@ -74,8 +74,11 @@
             for (const order of window.g_rgOrders ?? []) {
                 const status = document.querySelector(`#buy_${order?.m_llNameId}_status`)?.parentElement.querySelector(".as-multibuy-status");
                 if (order?.asIsChecked && order.m_bPollComplete && !status) { // filled at once
-                    document.querySelector(`#buy_${order.m_llNameId}_qty`).value = 0;
-                    setStatus(order.m_llNameId, "placed", "Bought");
+                    const quantity = document.querySelector(`#buy_${order.m_llNameId}_qty`);
+                    const bought = Number(quantity.value); // Steam's code took off what's still open
+                    const isPart = bought > 0 && bought < Number(order.m_nQuantity);
+                    quantity.value = 0;
+                    setStatus(order.m_llNameId, "placed", isPart ? `Bought ${bought} of ${order.m_nQuantity}` : "Bought");
                 }
             }
             window.UpdateOrderTotal();

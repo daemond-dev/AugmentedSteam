@@ -527,6 +527,7 @@
                     You can't turn gems back into items.
                 {/if}
                 This sends Steam {readyCopies} {readyCopies === 1 ? "request" : "requests"} and takes about {formatDuration(readyCopies)}. Keep this panel open until it's done.
+                If your list of items is out of date, it's loaded again first. That's 1 more request and about 5 seconds for every 2,000 items.
             </div>
         {/if}
         <div class="bar">

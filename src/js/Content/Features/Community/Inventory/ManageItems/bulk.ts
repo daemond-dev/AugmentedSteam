@@ -30,7 +30,7 @@ export function getUsableAssets(item: InventoryItem, action: BulkAction): Invent
     }
     // Copies that can't be sold or traded are the ones to give up first
     const rank = (asset: InventoryAsset) => Number(asset.isMarketable) * 2 + Number(asset.isTradable);
-    return [...item.assets].sort((a, b) => rank(a) - rank(b));
+    return item.assets.filter(({hasGems}) => hasGems !== false).sort((a, b) => rank(a) - rank(b));
 }
 
 export function canSelect(item: InventoryItem): boolean {
