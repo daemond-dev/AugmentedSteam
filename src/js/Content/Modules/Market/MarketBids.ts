@@ -1,5 +1,6 @@
 import RequestData from "@Content/Modules/Data/RequestData";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import {SackHash} from "@Content/Modules/Market/sackHash";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -57,6 +58,11 @@ export class ItemNotFoundError extends Error {
 /** A bid as it was when it was loaded, up to a day ago. Only for lists that show its age, never for an order or a sale. */
 export interface KeptBid extends TMarketBid {
     loadedAt: number
+}
+
+/** A Sack of Gems. Its bid can be gone while the listing still counts, the amount is 0 then. */
+export interface KeptSack extends KeptBid {
+    isBidGone?: boolean
 }
 
 export const BidsLock = "as_market_bids";
@@ -129,6 +135,31 @@ export default class MarketBids {
         return result;
     }
 
+    /** A Sack of Gems, also one that's too old to count as current. Every cost on the Boosters page comes from its listing. */
+    static async getKeptSack(): Promise<KeptSack|null> {
+        const {[SackHash]: sack} = await this.getAllKept(753);
+        if (sack) {
+            return sack;
+        }
+        const saved = await LocalStorage.get("sack_listing");
+        const loadedAt = (saved?.expiry ?? 0) - MaxAge;
+        return saved && loadedAt > Date.now() - KeepAge ? {...saved.data, amount: 0, isBidGone: true, loadedAt} : null;
+    }
+
+    /** The same, up to an hour old. For what only needs the listing. */
+    static async getSavedSack(): Promise<KeptSack|null> {
+        const sack = await this.getKeptSack();
+        return sack && sack.loadedAt + MaxAge > Date.now() ? sack : null;
+    }
+
+    /** Only while holding the lock, for a bid that's removed. The listing that came with it is still good. */
+    private static async keepSackListing(key: string, {data, expiry}: {data: TMarketBid, expiry: number}): Promise<void> {
+        if (key === this.getKey(753, SackHash) && data.lowestListing !== undefined) {
+            const {lowestListing, currency, forSale, listingSteps} = data;
+            await LocalStorage.set("sack_listing", {data: {lowestListing, currency, forSale, listingSteps}, expiry});
+        }
+    }
+
     /** Only while holding the lock */
     private static async save(appid: number, marketHash: string, data: TMarketBid, loadedAt: number): Promise<void> {
         const now = Date.now();
@@ -160,6 +191,7 @@ export default class MarketBids {
             const {[key]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
             const isSaved = saved !== undefined && saved.expiry - MaxAge <= goneAt && isOwn(saved.data);
             if (isSaved) {
+                await this.keepSackListing(key, saved);
                 await LocalStorage.set("market_bids", others);
             }
             if (isSaved || isOnPage) {
@@ -181,6 +213,9 @@ export default class MarketBids {
                 return;
             }
             const data = this.withoutCopy(saved.data);
+            if (!data) {
+                await this.keepSackListing(key, saved);
+            }
             await LocalStorage.set("market_bids", data ? {...others, [key]: {...saved, data}} : others);
             await this.forget(key, Date.now());
         });

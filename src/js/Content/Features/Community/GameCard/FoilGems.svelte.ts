@@ -55,7 +55,7 @@ export default class FoilGems {
     async #refresh([listing]: FoilListing[]): Promise<void> {
         const [foils, sack, types, items] = await Promise.all([
             GemTypeValues.getFoils(),
-            MarketBids.getSaved(753, SackHash),
+            MarketBids.getSavedSack(),
             GemItems.getTypes(),
             GemItems.getGems()
         ]);
@@ -85,7 +85,7 @@ export default class FoilGems {
             await this.#refresh(this.listings);
             if (this.gems === null) {
                 this.error = "Steam gave no gem value for the foil cards of this game. You can try again in about half an hour.";
-            } else if (this.gems > 0) {
+            } else if (this.gems > 0 && !this.sack) {
                 const currency = CurrencyManager.storeCurrency; // the saved price can be in the one from before
                 const sack = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {currency});
                 if (sack.currency !== currency) {

@@ -39,6 +39,8 @@ export default function getOrderStatus({order, check, bid, isOtherAccount}: Chec
     }
     // Older orders at the same price are filled first
     const [top] = bid.bidSteps ?? [];
-    const isShared = top?.[0] === price && top[1] > quantity;
+    // One that was placed after the bid was loaded isn't part of it, so that bid is somebody else's
+    const isNewer = bid.amount === price && (order.placedAt ?? 0) > bid.loadedAt;
+    const isShared = isNewer || (top?.[0] === price && top[1] > quantity);
     return [{text: `${isShared ? "Same as the highest bid" : "Highest bid"}${age}`, type: age || isShared ? undefined : "good"}, ...notes];
 }

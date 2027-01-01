@@ -18,6 +18,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     readonly #header: HTMLElement;
     #order: BadgeOrder|null = null;
     #onlyDrops: boolean = false;
+    #viewOptions: BadgeViewOptions|null = null;
     #sortPage: (() => void)|null = null; // the last one chosen, when it changes with what's loaded
 
     constructor(context: CBadges) {
@@ -202,14 +203,14 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     }
 
     #addViewOptions(): void {
-        mount(BadgeViewOptions, {
+        this.#viewOptions = mount(BadgeViewOptions, {
             target: this.#header,
             anchor: this.#header.firstElementChild ?? undefined,
             props: {
                 ondefault: () => window.location.hash = "",
                 onbinder: () => window.location.hash = "binderview"
             }
-        });
+        }) as BadgeViewOptions;
 
         this.context.pageUpdateEvent.subscribe(() => {
             if (this.#isBinderView) {
@@ -265,6 +266,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         const isBinderView = this.#isBinderView;
 
         mainNode.classList.toggle("as_binder_view", isBinderView);
+        this.#viewOptions?.update(isBinderView);
 
         if (isBinderView) {
             this.#addBinderLines();

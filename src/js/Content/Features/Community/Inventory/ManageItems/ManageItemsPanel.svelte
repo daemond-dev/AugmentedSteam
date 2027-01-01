@@ -138,7 +138,7 @@
     }
 
     async function loadSackPrice(): Promise<void> {
-        const sack = await MarketBids.getSaved(753, SackHash);
+        const sack = await MarketBids.getSavedSack();
         sackPrice = sack && sack.lowestListing > 0 && sack.currency === CurrencyManager.storeCurrency ? sack.lowestListing : null;
     }
 

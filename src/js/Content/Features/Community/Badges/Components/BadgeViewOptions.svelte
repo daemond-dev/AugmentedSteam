@@ -10,26 +10,21 @@
     }
 
     let {
-        ondefault: ondefault_,
-        onbinder: onbinder_
+        ondefault,
+        onbinder
     }: Props = $props();
 
-    let activeText: string = $state(L(__theworddefault));
+    let isBinder: boolean = $state(false);
 
-    function ondefault(): void {
-        activeText = L(__theworddefault);
-        ondefault_();
-    }
-
-    function onbinder(): void {
-        activeText = L(__binderView);
-        onbinder_();
+    /** The address decides the view. It also changes with the back button. */
+    export function update(isBinderView: boolean): void {
+        isBinder = isBinderView;
     }
 </script>
 
 
 <BadgeControl label={L(__view)}>
-    <HoverDropdown {activeText}>
+    <HoverDropdown activeText={L(isBinder ? __binderView : __theworddefault)}>
         <li><button type="button" onclick={ondefault}>{L(__theworddefault)}</button></li>
         <li><button type="button" onclick={onbinder}>{L(__binderView)}</button></li>
     </HoverDropdown>

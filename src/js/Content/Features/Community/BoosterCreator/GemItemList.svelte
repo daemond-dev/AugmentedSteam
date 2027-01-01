@@ -91,7 +91,7 @@
             GemItems.getFoundGems(),
             GemItems.getTypes(),
             GemItems.getUnknown(),
-            MarketBids.getSaved(753, SackHash)
+            MarketBids.getSavedSack()
         ]);
         itemsOf = {items: savedItems, foils: savedFoils};
         foilGems = savedFoilGems;

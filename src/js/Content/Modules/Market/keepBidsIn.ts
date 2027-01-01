@@ -13,6 +13,9 @@ export default async function keepBidsIn(currency: string): Promise<void> {
                 Object.entries(saved).filter(([, {data}]) => data.currency === currency)
             ));
         }
+        if ((await LocalStorage.get("sack_listing"))?.data.currency !== currency) {
+            await LocalStorage.remove("sack_listing");
+        }
     });
     await LocalStorage.set("price_currency", currency);
 }
