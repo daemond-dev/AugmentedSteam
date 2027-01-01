@@ -1,3 +1,4 @@
+import {isSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
@@ -67,8 +68,12 @@ export default class SellListings {
      * @param listings The ones on the open page of the list
      * @param total How many there are on all pages
      * @param page Tells the pages of the list apart
+     * @returns Null when another account signed in, Steam's page goes on with the listings of that one
      */
-    static async save(steamId: string, listings: OwnListing[], total: number, page: string): Promise<SavedListings> {
+    static async save(steamId: string, listings: OwnListing[], total: number, page: string): Promise<SavedListings|null> {
+        if (!await isSameAccount(steamId)) {
+            return null;
+        }
         const isComplete = listings.length === total;
         const counts: Map<string, {listing: OwnListing, copies: number}> = new Map();
         for (const listing of listings) {

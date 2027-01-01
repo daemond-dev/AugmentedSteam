@@ -1,5 +1,8 @@
 import LocalStorage from "@Core/Storage/LocalStorage";
 
+/** For every change of buy_orders. Only shared between pages of one site, the background script has its own locks. */
+export const OrdersLock = "as_buy_orders";
+
 /**
  * buy_orders is about one account. When another one signs in, what the first one ordered is kept here,
  * so that the two don't bid against each other. Only read together with its age.
