@@ -44,3 +44,18 @@ export function getCollected(row: HTMLElement): {collected: number, size: number
     const numbers = row.querySelector(".badge_progress_info")?.textContent?.match(/\d+/g)?.map(Number);
     return numbers?.length === 2 ? {collected: Math.min(...numbers), size: Math.max(...numbers)} : null;
 }
+
+/** Above the list, shared by everything that has something to say about it */
+export function getBadgeBar(): HTMLElement|null {
+    const header = document.querySelector(".profile_badges_header");
+    if (!header) {
+        return null;
+    }
+    let bar = document.querySelector<HTMLElement>(".as-badge-bar");
+    if (!bar) {
+        bar = document.createElement("div");
+        bar.className = "as-badge-bar";
+        header.after(bar);
+    }
+    return bar;
+}

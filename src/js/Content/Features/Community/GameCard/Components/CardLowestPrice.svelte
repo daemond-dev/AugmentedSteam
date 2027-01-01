@@ -24,6 +24,7 @@
         orders: GameOrders|null,
         foils: FoilGems|null, // on the page of the foil badge
         isMissing: boolean,
+        isOwned: boolean, // neither for a card the page calls owned without having a copy, like all cards of a finished badge
         onprice: (price: Price) => void
     }
 
@@ -37,6 +38,7 @@
         orders,
         foils,
         isMissing,
+        isOwned,
         onprice
     }: Props = $props();
 
@@ -63,7 +65,7 @@
                 if (price) {
                     onprice(price);
                 }
-                card = bids.add(asset.strHash, isMissing);
+                card = bids.add(asset.strHash, isMissing ? "missing" : isOwned ? "owned" : null);
             }
             isFound = true;
         })();
@@ -92,6 +94,9 @@
     <CardHighestBid {bids} {card} />
     {#if forSale !== undefined}
         <span class="for-sale"><span>For sale:</span> {forSale.toLocaleString("en-US")}</span>
+    {/if}
+    {#if card.bid?.wanted !== undefined}
+        <span class="for-sale"><span>Wanted:</span> {card.bid.wanted.toLocaleString("en-US")}</span>
     {/if}
 {/if}
 {#if saved !== null}

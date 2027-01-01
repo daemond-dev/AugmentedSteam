@@ -34,6 +34,8 @@ import GemCosts, {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
+import BadgeVisits, {getPlainHash} from "@Content/Modules/Community/BadgeVisits";
+import {getPageTime} from "@Content/Modules/Community/pageTime";
 import {isMissing} from "@Content/Modules/Community/MissingCards";
 import Settings from "@Core/Storage/Settings.svelte";
 
@@ -76,6 +78,9 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
 
         // TODO fetch automatically or on demand?
         const assets = this.fetchPricesMap();
+        if (CommunityUtils.userIsOwner(this.context.user) && !this.context.isFoil) {
+            this.#saveVisit(assets).catch(e => console.error(e));
+        }
         const bids = new CardBids();
         const status = this.getMarketStatus(assets).catch((e): GameMarketStatus => {
             console.error(e);
@@ -97,7 +102,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
         const pack = assets.then(list => {
             const asset = list?.find(asset => asset.strHash.endsWith(" Booster Pack"));
-            return asset ? {bid: bids.add(asset.strHash, false), forSale: asset.cSellOrders} : null;
+            return asset ? {bid: bids.add(asset.strHash, null), forSale: asset.cSellOrders} : null;
         });
 
         const craft = this.getCraft(setSize, assets).catch(e => {
@@ -140,7 +145,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             mount(BoosterPackPrice, {target, anchor, props: {assets}});
             mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
             if (index === 0) {
-                mount(MissingCardBids, {target, anchor, props: {bids}});
+                mount(MissingCardBids, {target, anchor, props: {bids, isOwn: CommunityUtils.userIsOwner(this.context.user)}});
             }
             mount(BoosterPackBid, {target, props: {bids, orders, pack, sales, isClosed}}); // on its own line, both show the same bid
             if (index === 0) {
@@ -177,6 +182,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     orders,
                     foils: this.context.isFoil ? foils : null,
                     isMissing: isUnowned,
+                    isOwned: !isMissing(node),
                     onprice: (price: Price) => {
                         if (isUnowned && badgeCompletion) {
                             costMap.set(cardName, price);
@@ -188,6 +194,25 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
 
         this.#addLocks(assets); // below the prices
+    }
+
+    /** The page with all badges doesn't say which cards are missing, so it shows what they cost with this */
+    async #saveVisit(assetsPromise: Promise<TMarketSearchAsset[]|null>): Promise<void> {
+        const at = getPageTime();
+        const {user, appid, language} = this.context;
+        const nodes = Array.from(document.querySelectorAll(".badge_card_set_card"));
+        const assets = await assetsPromise;
+        const missing = nodes.filter(isMissing).map(node => {
+            const name = getCardName(node) ?? "";
+            const hash = findCardListing(assets, name, false)?.strHash ?? (language?.name === "english" && name ? `${appid}-${name}` : null);
+            return {
+                hash: hash && getPlainHash(hash),
+                icon: node.querySelector<HTMLImageElement>("img.gamecard")?.src.match(/\/economy\/image\/([^/?]+)/)?.[1] ?? null
+            };
+        });
+        if (nodes.length > 0 && missing.every((card): card is {hash: string, icon: string|null} => card.hash !== null)) {
+            await BadgeVisits.save(appid, {steamId: user.steamId, at, size: nodes.length, missing});
+        }
     }
 
     /** Which of the user's cards can't be traded yet, from the saved items */

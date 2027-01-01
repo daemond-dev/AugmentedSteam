@@ -8,6 +8,7 @@ export class CardBid {
     bid: TMarketBid|null = $state(null);
     loading: boolean = $state(false);
     error: string|null = $state(null);
+    isOld: boolean = $state(false); // loaded more than an hour ago
 
     constructor(marketHash: string) {
         this.marketHash = marketHash;
@@ -18,29 +19,30 @@ export class CardBid {
 export default class CardBids {
 
     missing: CardBid[] = $state([]);
+    owned: CardBid[] = $state([]);
 
     readonly #cards: Map<string, CardBid> = new Map();
     #queue: Promise<void> = Promise.resolve();
     #lastFailure: number = 0;
 
-    /** The same card for the same item */
-    add(marketHash: string, isMissing: boolean): CardBid {
-        const existing = this.#cards.get(marketHash);
-        if (existing) {
-            if (isMissing && !this.missing.includes(existing)) {
-                this.missing.push(existing);
-            }
-            return existing;
+    /**
+     * The same card for the same item
+     * @param list Whether it's one of the cards that are loaded together, null for other items
+     */
+    add(marketHash: string, list: "missing"|"owned"|null): CardBid {
+        const card = this.#cards.get(marketHash) ?? this.#create(marketHash);
+        if (list && !this[list].includes(card)) {
+            this[list].push(card);
         }
+        return card;
+    }
+
+    #create(marketHash: string): CardBid {
         const card = new CardBid(marketHash);
         this.#cards.set(marketHash, card);
         MarketBids.getSaved(CommunityAppid, marketHash)
             .then(bid => card.bid ??= bid)
             .catch(e => console.error(e));
-
-        if (isMissing) {
-            this.missing.push(card);
-        }
         return card;
     }
 
@@ -60,6 +62,7 @@ export default class CardBids {
         await Promise.all(cards.map(async card => {
             if (!card.loading) {
                 card.bid = await MarketBids.getSaved(CommunityAppid, card.marketHash).catch(() => null); // load() says what's wrong
+                card.isOld = false;
             }
         }));
         for (const card of cards) {
@@ -77,6 +80,23 @@ export default class CardBids {
         await Promise.all(this.missing.map(card => this.load(card)));
     }
 
+    /** The ones without a bid from the last hour */
+    get ownedToLoad(): CardBid[] {
+        return this.owned.filter(({bid, isOld}) => !bid || isOld);
+    }
+
+    async loadOwned(): Promise<void> {
+        await this.loadFresh(this.ownedToLoad);
+    }
+
+    /** The page can be open for longer than a bid is current. Sends nothing. */
+    async refreshAge(): Promise<void> {
+        const saved = await MarketBids.getAllSaved(CommunityAppid);
+        for (const card of this.#cards.values()) {
+            card.isOld = card.bid !== null && !(card.marketHash in saved);
+        }
+    }
+
     async #request(card: CardBid, queuedAt: number): Promise<void> {
         if (this.#lastFailure > queuedAt) {
             // Most likely rate limited, don't make it worse
@@ -86,6 +106,7 @@ export default class CardBids {
 
         try {
             card.bid = await MarketBids.getSavedOrFetch(CommunityAppid, card.marketHash);
+            card.isOld = false;
         } catch (e) {
             console.error(e);
             card.error = getLoadError(e, "Couldn't load the bid. Wait a minute, then try again.");

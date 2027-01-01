@@ -14,7 +14,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     readonly #header: HTMLElement;
     #binderLoaded: boolean = false;
-    #isOutbidFirst: boolean = false;
+    #sortPage: (() => void)|null = null; // the last one chosen, when it changes with what's loaded
 
     constructor(context: CBadges) {
         super(context);
@@ -57,8 +57,12 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 native,
                 activeText,
                 onoutbid: () => {
-                    this.#isOutbidFirst = true;
-                    this.#sortOutbid();
+                    this.#sortPage = () => this.#sortOutbid();
+                    this.#sortPage();
+                },
+                oncost: () => {
+                    this.#sortPage = () => this.#sortBadgeRows(1, node => Number(node.dataset.asCost ?? Number.MAX_SAFE_INTEGER));
+                    this.#sortPage();
                 },
                 ondrops: () => this.#sortAllPages(-1, (node: HTMLElement) => {
                     const dropCount = node.querySelector(".progress_info_bold");
@@ -76,11 +80,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             }
         });
 
-        this.context.bidsUpdateEvent.subscribe(() => {
-            if (this.#isOutbidFirst) {
-                this.#sortOutbid();
-            }
-        });
+        this.context.bidsUpdateEvent.subscribe(() => this.#sortPage?.());
     }
 
     /** Only the badges that are on the page now, the others aren't worth a request for each page */
@@ -89,7 +89,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     }
 
     async #sortAllPages(direction: -1|1, nodeValue: (node: HTMLElement) => number): Promise<void> {
-        this.#isOutbidFirst = false;
+        this.#sortPage = null;
         if (this.context.hasUnloadedPages) {
             await this.#loadAllPages();
         }

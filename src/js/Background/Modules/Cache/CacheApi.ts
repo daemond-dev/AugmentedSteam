@@ -40,7 +40,9 @@ export default class CacheApi implements MessageHandlerInterface{
                 "badge_levels_others",
                 "kept_items",
                 "inventory",
-                "buy_orders_placed"
+                "buy_orders_placed",
+                "bought_items",
+                "badge_visits"
             );
         }
         await keepOrdersOfOthers(); // before they're removed, what this account ordered matters to the next one

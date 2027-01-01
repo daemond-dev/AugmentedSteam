@@ -2,7 +2,7 @@ import type {Description, InventoryAsset} from "@Background/Modules/Inventory/_t
 
 const Hour = 60 * 60 * 1000;
 const Day = 24 * Hour;
-const LastZone = 12 * Hour; // UTC-12, where a time on the clock comes last
+export const LastZone = 12 * Hour; // UTC-12, where a time on the clock comes last
 
 const Months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

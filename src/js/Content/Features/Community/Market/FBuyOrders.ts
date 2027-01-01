@@ -24,7 +24,8 @@ type OrderEvent = {
     type: "bought",
     id: string,
     remaining: number|null, // null when Steam only says how many were bought
-    bought: number
+    bought: number,
+    isClosed?: boolean // the rest won't be bought
 };
 
 /** Keeps the saved buy orders up to date with what happens on Steam's market pages, without sending anything */
@@ -87,7 +88,8 @@ export default class FBuyOrders extends Feature<Context> {
         } else if (event.type === "cancelled") {
             await BuyOrders.remove(steamId, event.id);
         } else {
-            await BuyOrders.setQuantity(steamId, event.id, quantity => event.remaining ?? quantity - event.bought);
+            const {id, remaining, bought, isClosed = false} = event;
+            await BuyOrders.setProgress(steamId, id, {remaining, bought, isClosed});
         }
     }
 }

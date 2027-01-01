@@ -26,7 +26,7 @@
     // svelte-ignore state_referenced_locally
     const label = link.querySelector("span") ?? link;
     // svelte-ignore state_referenced_locally
-    const allCards = hashes.map(hash => bids.add(hash, false));
+    const allCards = hashes.map(hash => bids.add(hash, null));
     const total = document.createTextNode("");
     label.append(total);
 

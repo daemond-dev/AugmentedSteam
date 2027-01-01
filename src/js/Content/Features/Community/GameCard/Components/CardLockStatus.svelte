@@ -1,6 +1,6 @@
 <script lang="ts">
     import type CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
-    import type {PageCard} from "@Content/Features/Community/GameCard/CardLocks.svelte";
+    import type {CardLock, PageCard} from "@Content/Features/Community/GameCard/CardLocks.svelte";
 
     interface Props {
         locks: CardLocks,
@@ -10,6 +10,14 @@
     let { locks, card }: Props = $props();
 
     const status = $derived(locks.getStatus(card));
+    const now = Date.now();
+
+    function getUntil({until, isBought}: CardLock): string {
+        if (until === null) {
+            return isBought ? "" : ", date not known";
+        }
+        return isBought ? until > now ? " until about " : ", about to end" : " until ";
+    }
 
     function format(time: number): string {
         const isThisYear = new Date(time).getFullYear() === new Date().getFullYear();
@@ -19,10 +27,11 @@
 
 
 {#if status}
-    {#each status.locks as {until, copies} (until)}
-        <div class="as-lock">{copies.toLocaleString("en-US")}{status.gone ? ` of ${status.gone.saved.toLocaleString("en-US")} saved copies` : ""} trade locked{until === null ? ", date not known" : " until "}{#if until !== null}<span>{format(until)}</span>{/if}</div>
+    {#each status.locks as lock (`${lock.until}${lock.isBought}`)}
+        {@const {until, copies} = lock}
+        <div class="as-lock">{copies.toLocaleString("en-US")}{status.gone ? ` of ${status.gone.saved.toLocaleString("en-US")} saved copies` : ""} trade locked{getUntil(lock)}{#if until !== null && (!lock.isBought || until > now)}<span>{format(until)}</span>{/if}</div>
     {/each}
-    {#if status.unchecked > 0}
+    {#if status.unchecked > 0 && locks.summary}
         <div class="as-unchecked">{status.unchecked.toLocaleString("en-US")} not checked{status.listed > 0 ? `. You had ${status.listed.toLocaleString("en-US")} listed for sale.` : ""}</div>
     {/if}
 {/if}

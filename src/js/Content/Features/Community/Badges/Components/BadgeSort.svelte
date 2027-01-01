@@ -9,17 +9,20 @@
         native: Array<[string, string]>,
         activeText: string,
         onoutbid: () => void,
+        oncost: () => void,
         ondrops: () => void,
         onremain: () => void
     }
 
     const OutbidText = "Outbid first (this page)";
+    const CostText = "Lowest cost first (this page)";
 
     let {
         isOwnProfile,
         native,
         activeText,
         onoutbid: onoutbid_,
+        oncost: oncost_,
         ondrops: ondrops_,
         onremain: onremain_
     }: Props = $props();
@@ -27,6 +30,11 @@
     function onoutbid(): void {
         activeText = OutbidText;
         onoutbid_();
+    }
+
+    function oncost(): void {
+        activeText = CostText;
+        oncost_();
     }
 
     function ondrops(): void {
@@ -51,6 +59,7 @@
             <li><button type="button" onclick={ondrops}>{L(__mostDrops)}</button></li>
             <li><button type="button" onclick={onremain}>{L(__cardsRemain)}</button></li>
             <li><button type="button" onclick={onoutbid}>{OutbidText}</button></li>
+            <li><button type="button" onclick={oncost}>{CostText}</button></li>
         {/if}
     </HoverDropdown>
 </BadgeControl>

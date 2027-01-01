@@ -1,26 +1,33 @@
 import type {InventoryItem, InventorySummary} from "@Background/Modules/Inventory/_types";
 import BadgeBidsBar from "@Content/Features/Community/Badges/Components/BadgeBidsBar.svelte";
-import checkBadge, {isCardName, isNormalCard, type BadgeBids, type BadgeRow} from "@Content/Features/Community/Badges/badgeBids";
-import {eachGameRow, getBadgeName, getCollected, isSaleName} from "@Content/Features/Community/Badges/badgeRows";
+import findCards, {type BadgeRow} from "@Content/Features/Community/Badges/badgeCards";
+import getBadgeCost, {type BadgeCost} from "@Content/Features/Community/Badges/badgeCost";
+import checkBadge, {isCardName, isNormalCard, type BadgeBids} from "@Content/Features/Community/Badges/badgeBids";
+import {eachGameRow, getBadgeBar, getBadgeName, getCollected, isSaleName} from "@Content/Features/Community/Badges/badgeRows";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
+import {getPageTimes} from "@Content/Modules/Community/pageTime";
 import {getItemRequests, getItemsError, OtherAccountMessage} from "@Content/Modules/Community/itemsLoad";
 import Feature from "@Content/Modules/Context/Feature";
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import CardNames from "@Content/Modules/Market/CardNames";
 import CardSets from "@Content/Modules/Market/CardSets";
-import type {CardGame} from "@Content/Modules/Market/CardValues";
+import CardValues, {type CardGame} from "@Content/Modules/Market/CardValues";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
-import {FreshAge} from "@Content/Modules/Market/age";
+import Purchases from "@Content/Modules/Market/Purchases";
+import {FreshAge, isOld} from "@Content/Modules/Market/age";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
 import {mount} from "svelte";
 import "./FBadgeBids.css";
 
 const CommunityAppid = 753;
+const LinesClass = "as-badge-lines";
 const StatusClass = "as-bids-status";
+const CostClass = "as-badge-cost";
 const Classes = {highest: "as-bids-highest", unchecked: "as-bids-unchecked", outbid: "as-bids-outbid"};
 
 export interface BidsSummary {
@@ -33,17 +40,20 @@ export interface BidsSummary {
     bids: number, // badges with bids
     outbid: number,
     maybeOutbid: number, // badges where that bid may not be for a missing card
-    unmatched: number, // badges with bids whose cards don't agree with the saved items
+    unmatched: number, // badges with bids or prices whose cards don't agree with what's saved
     outdated: number, // badges that need newer items, because they don't show all their cards
+    unpriced: CardGame[], // no prices were loaded in the last day
+    outdatedPrices: CardGame[], // loaded more than an hour ago
     itemsAt: number|null, // when the user's items were loaded, null when there are none
     itemRequests: number|null, // for loading them again, null when that isn't known
     areItemsTooMany: boolean, // they were loaded before, but there were too many to save
     changesAt: number // when an outline can be outdated, because something it's based on gets too old
 }
 
-/** Shows on each badge how the user's bids on its missing cards stand */
+/** Shows on each badge what its missing cards cost, and how the user's bids on them stand */
 export default class FBadgeBids extends Feature<CBadges> {
 
+    readonly #pageTimes: number[] = getPageTimes();
     #loaded: InventorySummary|null = null; // on this page, they can be too many to save
 
     override async isEnabled(): Promise<boolean> {
@@ -51,13 +61,13 @@ export default class FBadgeBids extends Feature<CBadges> {
     }
 
     override async apply(): Promise<void> {
-        const parent = document.querySelector(".profile_badges_header")?.parentElement;
-        if (!parent) {
+        const bar = getBadgeBar();
+        if (!bar) {
             return;
         }
         mount(BadgeBidsBar, {
-            target: parent,
-            anchor: parent.querySelector(":scope > .profile_paging, :scope > .badges_sheet") ?? undefined,
+            target: bar,
+            anchor: bar.firstChild ?? undefined,
             props: {
                 steamId: this.context.user.steamId,
                 refresh: (useLatest: boolean) => this.#refresh(useLatest),
@@ -101,15 +111,23 @@ export default class FBadgeBids extends Feature<CBadges> {
         const {steamId} = this.context.user;
         const [latest, ordersAt] = await Promise.all([BuyOrders.getLatest(steamId), BuyOrders.getLoadedAt(steamId)]);
         const orders = useLatest ? latest : await BuyOrders.getSaved(steamId);
-        const [inventory, bids, names, markets, sales, others] = await Promise.all([
+        const [inventory, bids, names, markets, sales, others, prices, visits, purchases] = await Promise.all([
             this.#getInventory(steamId),
             MarketBids.getAllKept(CommunityAppid),
             CardNames.getSaved(),
             GameMarkets.getSaved(),
             CardSets.getSaleEvents(),
-            this.#getOthers(steamId)
+            this.#getOthers(steamId),
+            CardValues.getKept(),
+            BadgeVisits.getAll(steamId),
+            Purchases.get(steamId)
         ]);
         const items = inventory && this.#groupByGame(inventory.items.filter(isNormalCard), ({hash}) => parseInt(hash));
+        const isCard = (hash: string, size: number): boolean|null => {
+            const cards = names[parseInt(hash)];
+            return isCardName(hash) ?? (cards?.includes(hash) || (cards && cards.length >= size ? false : null));
+        };
+        const purchasesByGame = this.#groupByGame(purchases, ({marketHash}) => parseInt(marketHash));
         const now = Date.now();
         const ordersByGame = this.#groupByGame(
             orders?.filter(({appid}) => appid === CommunityAppid) ?? [],
@@ -128,6 +146,8 @@ export default class FBadgeBids extends Feature<CBadges> {
             maybeOutbid: 0,
             unmatched: 0,
             outdated: 0,
+            unpriced: [],
+            outdatedPrices: [],
             itemsAt: inventory?.loadedAt ?? null,
             itemRequests: inventory && getItemRequests(inventory, (await LocalStorage.get("listed_items"))?.[steamId]?.items ?? {}),
             areItemsTooMany: !inventory && (await LocalStorage.get("inventory_counts"))?.steamId === steamId,
@@ -135,35 +155,48 @@ export default class FBadgeBids extends Feature<CBadges> {
         };
         for (const [row, appid] of eachGameRow()) {
             let result: BadgeBids|null = null;
-            const gameOrders = ordersByGame.get(appid);
-            if (gameOrders || !summary.hasBadges) {
-                const badge = markets.get(appid) === false || sales.has(appid) || isSaleName(getBadgeName(row)) ? null : this.#read(row, appid);
-                summary.hasBadges ||= badge !== null;
-                if (badge && gameOrders) {
-                    const cards = names[appid];
-                    result = checkBadge(badge, {
-                        orders: gameOrders,
-                        items: items && (items.get(appid) ?? []),
-                        itemsAt: inventory?.loadedAt ?? 0,
-                        bids,
-                        isCard: hash => isCardName(hash) ?? (cards?.includes(hash) || (cards && cards.length >= badge.size ? false : null)),
-                        others
-                    }, now);
-                    if (result?.hasUnknownTypes && !cards) {
-                        summary.unnamed.push({appid, setSize: badge.size});
-                    }
+            let cost: BadgeCost|null = null;
+            const badge = markets.get(appid) === false || sales.has(appid) || isSaleName(getBadgeName(row)) ? null : this.#read(row, appid);
+            if (badge) {
+                summary.hasBadges = true;
+                const gameOrders = ordersByGame.get(appid);
+                const price = prices.get(appid);
+                const cards = findCards(badge, {
+                    items: items && (items.get(appid) ?? []),
+                    itemsAt: inventory?.startedAt ?? inventory?.loadedAt ?? 0,
+                    visit: visits.get(appid) ?? null,
+                    // What isn't a card for certain only counts when the page agrees with it, like an order that's gone
+                    purchases: purchasesByGame.get(appid)?.flatMap(purchase => {
+                        const isKnown = isCard(purchase.marketHash, badge.size);
+                        return isKnown === false ? [] : [{...purchase, isCertain: purchase.isCertain && isKnown === true}];
+                    }) ?? [],
+                    pageTimes: this.#pageTimes
+                }, now);
+                if (gameOrders) {
+                    result = checkBadge({orders: gameOrders, cards, bids, isCard: hash => isCard(hash, badge.size), others}, now);
                 }
+                if (price) {
+                    cost = getBadgeCost(cards, price, names[appid] ?? [], now);
+                }
+                if (result?.hasUnknownTypes && !names[appid]) {
+                    summary.unnamed.push({appid, setSize: badge.size});
+                }
+                if (cards.missing > 0 && (!price || isOld(price.loadedAt, now))) {
+                    summary[price ? "outdatedPrices" : "unpriced"].push({appid, setSize: badge.size});
+                }
+                const need = result?.needsItems ?? (cards.state !== "certain" && (price || !inventory) ? cards.state : null);
+                summary.unmatched += Number(need === "page");
+                summary.outdated += Number(need === "age");
+                summary.changesAt = Math.min(summary.changesAt, cost?.changesAt ?? Infinity, cost || result ? cards.changesAt : Infinity);
             }
             if (result) {
                 summary.unchecked.push(...result.unchecked);
                 summary.bids++;
                 summary.outbid += Number(result.state === "outbid");
                 summary.maybeOutbid += Number(result.isMaybeOutbid);
-                summary.unmatched += Number(result.needsItems === "page");
-                summary.outdated += Number(result.needsItems === "age");
                 summary.changesAt = Math.min(summary.changesAt, result.changesAt);
             }
-            this.#mark(row, result);
+            this.#mark(row, result, cost);
         }
         return summary;
     }
@@ -196,34 +229,54 @@ export default class FBadgeBids extends Feature<CBadges> {
         return new Map(Array.from(orders, ([hash, list]) => [hash, list.filter(order => order.steamId !== steamId)] as const));
     }
 
-    #mark(row: HTMLElement, bids: BadgeBids|null): void {
-        // Steam's link covers the whole badge, a title on anything under it never shows
-        const link = row.querySelector<HTMLElement>("a.badge_row_overlay");
+    #mark(row: HTMLElement, bids: BadgeBids|null, cost: BadgeCost|null): void {
         for (const [state, name] of Object.entries(Classes)) {
             row.classList.toggle(name, bids?.state === state);
         }
-        let status = row.querySelector(`.${StatusClass}`);
-        if (!bids) {
-            if (status) {
-                status.remove();
+        // To sort by, the ones with a card that has no price come after the others
+        const order = cost && String((cost.unpriced > 0 ? 1e9 : 0) + cost.amount);
+        if (order === null) {
+            delete row.dataset.asCost;
+        } else if (row.dataset.asCost !== order) {
+            row.dataset.asCost = order;
+        }
+
+        // Steam's link covers the whole badge, a title on anything under it never shows
+        const link = row.querySelector<HTMLElement>("a.badge_row_overlay");
+        let lines = row.querySelector<HTMLElement>(`.${LinesClass}`);
+        if (!bids && !cost) {
+            if (lines) {
+                lines.remove();
                 link?.removeAttribute("title");
             }
             return;
         }
-        if (!status) {
-            status = document.createElement("div");
-            status.className = StatusClass;
-            row.querySelector(".badge_title_row")?.after(status);
-        }
         // Set again only when it changed, the list can have more than a thousand badges
-        if (status.firstChild?.textContent !== bids.text) {
-            const text = document.createElement("span");
-            text.textContent = bids.text;
-            const shortText = document.createElement("span");
-            shortText.className = "as-bids-short";
-            shortText.textContent = bids.shortText;
-            link?.setAttribute("title", bids.text);
-            status.replaceChildren(text, shortText);
+        const title = [cost?.text, bids?.text].filter(text => text).join("\n");
+        if (lines && link?.title === title) {
+            return;
         }
+        if (!lines) {
+            lines = document.createElement("div");
+            lines.className = LinesClass;
+            row.querySelector(".badge_title_row")?.after(lines);
+        }
+        link?.setAttribute("title", title);
+        lines.replaceChildren(...[
+            cost && this.#createLine(CostClass, cost),
+            bids && this.#createLine(StatusClass, bids)
+        ].filter(line => line !== null));
+    }
+
+    #createLine(className: string, {text, shortText}: {text: string, shortText: string}): HTMLElement {
+        const line = document.createElement("div");
+        line.className = className;
+        const full = document.createElement("span");
+        full.textContent = text;
+        const short = document.createElement("span");
+        short.className = "as-badge-short";
+        short.textContent = shortText;
+        line.append(full, short);
+        return line;
     }
 }

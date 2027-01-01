@@ -1,6 +1,7 @@
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
+import Purchases, {type OrderProgress} from "@Content/Modules/Market/Purchases";
 import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
@@ -77,6 +78,7 @@ export default class BuyOrders {
             await keepOrdersOfOthers(steamId);
             const saved = await LocalStorage.get("buy_orders");
             const before = saved?.steamId === steamId ? saved.orders : (await LocalStorage.get("buy_orders_others"))?.[steamId]?.orders ?? [];
+            await this.comparePurchases(steamId, before, orders, loadedAt);
             await LocalStorage.set("buy_orders", {
                 steamId,
                 loadedAt,
@@ -84,6 +86,15 @@ export default class BuyOrders {
                 expiry: changedAt >= loadedAt ? 0 : loadedAt + MaxAge
             });
         });
+    }
+
+    /** The list works without it */
+    private static async comparePurchases(steamId: string, before: TBuyOrder[], after: TBuyOrder[], loadedAt: number, marketHash?: string): Promise<void> {
+        await Purchases.compareLists(steamId, before, after, loadedAt, marketHash).catch(e => console.error(e));
+    }
+
+    private static async find(steamId: string, id: string): Promise<TBuyOrder|null> {
+        return (await this.getLatest(steamId))?.find(order => order.id === id) ?? null;
     }
 
     /** A page opened with the back button can be older than the saved list */
@@ -101,6 +112,8 @@ export default class BuyOrders {
 
     static async saveFromItemPage(steamId: string, appid: number, marketHash: string, orders: TBuyOrder[], loadedAt: number): Promise<void> {
         if (!await this.isOutdated(loadedAt)) {
+            const before = (await this.getLatest(steamId))?.filter(order => order.appid === appid && order.marketHash === marketHash) ?? [];
+            await this.comparePurchases(steamId, before, orders, loadedAt, marketHash);
             await this.update(steamId, saved => this.replaceItem(saved, appid, marketHash, orders));
         }
     }
@@ -199,6 +212,9 @@ export default class BuyOrders {
 
     /** Steam allows one order for each item */
     static async add(steamId: string, order: TBuyOrder): Promise<void> {
+        const before = (await this.getLatest(steamId))?.filter(({id, marketHash}) => id !== order.id && marketHash === order.marketHash) ?? [];
+        await this.comparePurchases(steamId, before, [], Date.now(), order.marketHash); // an older one has to be gone then
+        await Purchases.addOrder(steamId, order).catch(e => console.error(e));
         await this.applyAction(steamId, saved => this.replaceItem(saved, order.appid, order.marketHash, [{...order, placedAt: Date.now()}]));
         if (order.appid === 753) {
             await this.change(async () => {
@@ -219,12 +235,15 @@ export default class BuyOrders {
     }
 
     static async remove(steamId: string, id: string): Promise<void> {
+        await Purchases.cancelOrder(steamId, id, await this.find(steamId, id)).catch(e => console.error(e));
         await this.applyAction(steamId, saved => saved.filter(order => order.id !== id));
     }
 
-    static async setQuantity(steamId: string, id: string, getQuantity: (quantity: number) => number): Promise<void> {
+    static async setProgress(steamId: string, id: string, progress: OrderProgress): Promise<void> {
+        const {remaining, bought, isClosed} = progress;
+        await Purchases.addProgress(steamId, id, progress, await this.find(steamId, id)).catch(e => console.error(e));
         await this.applyAction(steamId, saved => saved.map(order =>
-            order.id === id ? {...order, quantity: getQuantity(order.quantity)} : order
+            order.id === id ? {...order, quantity: isClosed ? 0 : remaining ?? order.quantity - bought} : order
         ));
     }
 }

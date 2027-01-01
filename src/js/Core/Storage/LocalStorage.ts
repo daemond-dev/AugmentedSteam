@@ -3,6 +3,8 @@ import Storage, {type StorageSchema} from "./Storage";
 import type {TLogin} from "@Background/Modules/Community/_types";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import type {OrderPurchases} from "@Content/Modules/Market/Purchases";
+import type {BadgeVisit} from "@Content/Modules/Community/BadgeVisits";
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 
 // FIXME exports are confusing, figure out better export scheme
@@ -80,6 +82,12 @@ export interface LocalStorageSchema extends StorageSchema {
         steamId: string,
         times: Record<string, number> // by market hash, of Steam items
     },
+    bought_items: Record<string, Record<string, OrderPurchases>>, // by Steam ID and order, of the last 9 days, see Purchases
+    trade_lock_checks: Array<{ // of items bought here and loaded later, the last 20. Shows how long a lock takes, and Steam's time zone.
+        boughtAt: number,
+        steamTime: number // the end of the lock as Steam wrote it, read as if it was UTC
+    }>,
+    badge_visits: Record<string, BadgeVisit>, // by app id, the cards that were missing on the user's own badge page
     buy_orders_changed: number, // when the user last placed or cancelled one, or one was filled
     card_sets: Record<number, {
         size: number|null,

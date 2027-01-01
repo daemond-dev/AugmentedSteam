@@ -1,5 +1,6 @@
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import OwnAccounts, {type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
+import {getPageTime} from "@Content/Modules/Community/pageTime";
 import {getLoadError} from "@Content/Modules/Market/loadError";
 
 const CommunityAppid = 753;
@@ -12,17 +13,6 @@ function findCard(orders: TBuyOrder[], appid: number, name: string, isFoil: bool
         return suffix.includes("Foil") === isFoil
             && [marketHash, marketHash.slice(0, marketHash.length - suffix.length)].includes(`${appid}-${name}`);
     }) ?? null;
-}
-
-/** When Steam made this page. The back button can show it as it was, in a new document. */
-function getPageTime(): number {
-    const key = `as_page_time_${location.pathname}${location.search}`;
-    const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-    if (entry?.type === "back_forward") {
-        return Number(sessionStorage.getItem(key) ?? performance.timeOrigin);
-    }
-    sessionStorage.setItem(key, String(performance.timeOrigin));
-    return performance.timeOrigin;
 }
 
 export interface OwnedCard {

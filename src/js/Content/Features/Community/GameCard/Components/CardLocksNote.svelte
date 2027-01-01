@@ -12,27 +12,27 @@
     const totals = $derived(locks.totals);
     // Items loaded later can have copies this page doesn't count yet, or miss ones it still counts. Loading them again changes nothing.
     const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > performance.timeOrigin);
-    const canLoad = $derived(!locks.summary || ((totals.unchecked > 0 || totals.hasGone) && !isPageOlder) || totals.hasUnread);
+    const canLoad = $derived((!locks.summary && totals.unchecked > 0) || ((totals.unchecked > 0 || totals.hasGone) && !isPageOlder) || totals.hasUnread);
 </script>
 
 
 {#if locks.isRead}
     <div class="as-card-locks">
-        {#if !locks.summary}
-            <div>
-                Trade locks aren't known, because your items {locks.isTooLarge ? "were too many to save" : "aren't loaded"}.
-            </div>
-        {:else if !totals.isPending}
+        {#if !totals.isPending}
             <div>
                 {#if totals.locked > 0}
-                    {totals.isMinimum ? "At least " : ""}{totals.locked.toLocaleString("en-US")} of your cards on this page {totals.locked === 1 ? "is" : "are"} trade locked.
-                {:else if totals.unchecked === 0 && !totals.hasGone}
+                    {totals.isMinimum ? "At least " : ""}{totals.locked.toLocaleString("en-US")} of your cards {totals.locked === 1 ? "is" : "are"} trade locked.
+                {:else if locks.summary && totals.unchecked === 0 && !totals.hasGone}
                     None of your saved copies of these cards are trade locked now.
                 {/if}
-                {#if totals.hasDates}
-                    Steam gives no time zone for the unlock time, so a card can unlock up to about a day before the date shown.
+                {#if totals.hasBoughtDates}
+                    The date can be about a day off.
+                {:else if totals.hasDates}
+                    The date can be up to a day late.
                 {/if}
-                {#if totals.unchecked > 0}
+                {#if !locks.summary && totals.unchecked > 0}
+                    Trade locks{totals.locked > 0 ? " of the others" : ""} aren't known, because your items {locks.isTooLarge ? "were too many to save" : "aren't loaded"}.
+                {:else if totals.unchecked > 0}
                     {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card isn't" : "cards aren't"} in your saved items. {totals.unchecked === 1 ? "It hasn't" : "They haven't"} been checked for trade locks.
                 {/if}
                 {#if totals.hasGone}
@@ -44,10 +44,12 @@
                 {#if totals.hasUnread}
                     Load your items again to see the missing dates.
                 {/if}
-                Items loaded {formatAge(locks.summary.loadedAt, Date.now())}.
+                {#if locks.summary}
+                    Items loaded {formatAge(locks.summary.loadedAt, Date.now())}.
+                {/if}
             </div>
         {/if}
-        {#if canLoad && !(locks.summary && totals.isPending)}
+        {#if canLoad && !totals.isPending}
             <button type="button" disabled={locks.loading} onclick={() => locks.load()}>
                 {#if locks.loading}
                     Loading your items…

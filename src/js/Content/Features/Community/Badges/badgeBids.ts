@@ -1,4 +1,5 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
+import type {BadgeCards} from "@Content/Features/Community/Badges/badgeCards";
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
 import type {KeptBid} from "@Content/Modules/Market/MarketBids";
@@ -6,21 +7,10 @@ import type {OwnOrder} from "@Content/Modules/Market/OwnAccounts";
 import {formatAge, FreshAge, isOld} from "@Content/Modules/Market/age";
 import checkOrder from "@Content/Modules/Market/orderCheck";
 
-/** A badge that can still be made, as the page shows it */
-export interface BadgeRow {
-    appid: number,
-    collected: number,
-    size: number,
-    // The pictures of at most 5 cards, whatever the size of the set. Never enough to count with.
-    ownedIcons: string[],
-    missingIcons: string[]
-}
-
 /** Everything that's saved about the bids on one game's cards */
 export interface BadgeFacts {
     orders: TBuyOrder[], // of this game, of any type
-    items: InventoryItem[]|null, // the cards of this game the user has, null when no items are saved
-    itemsAt: number, // when they were loaded
+    cards: BadgeCards, // which ones the user doesn't have
     bids: Record<string, KeptBid>,
     isCard: (marketHash: string) => boolean|null, // null when that isn't known
     others: ReadonlyMap<string, OwnOrder[]> // of the user's other accounts
@@ -31,7 +21,7 @@ export interface BadgeBids {
     text: string,
     shortText: string, // for the binder view, where a badge is 160 pixels wide
     unchecked: TBuyOrder[], // the ones whose highest bid has to be loaded, only when that decides the state
-    needsItems: "page"|"age"|null, // why it isn't certain which cards the user has: the page shows other ones, or the items are too old
+    needsItems: "page"|"age"|null, // why it isn't certain which cards the user has: the page shows other ones, or what's saved is too old
     isMaybeOutbid: boolean, // on something that isn't a missing card for certain
     hasUnknownTypes: boolean, // some orders can be for a background or an emoticon
     changesAt: number // when the first of the bids gets too old
@@ -46,22 +36,6 @@ export function isCardName(marketHash: string): boolean|null {
 
 export function isNormalCard({type, isFoil}: InventoryItem): boolean {
     return type === ItemType.TradingCard && !isFoil;
-}
-
-/** Whether the saved items are the ones the page was made with. The pictures notice a card that was traded for another one. */
-function isMatch({collected, ownedIcons, missingIcons}: BadgeRow, items: InventoryItem[]): boolean {
-    const icons = new Set(items.map(({icon}) => icon));
-    return items.length === collected
-        && ownedIcons.every(icon => icons.has(icon))
-        && !missingIcons.some(icon => icons.has(icon));
-}
-
-/**
- * Whether the pictures show all the cards the user has, or all the missing ones. Those of a large set don't,
- * and then nothing on the page tells when one card was traded for another.
- */
-function showsAll({collected, size, ownedIcons, missingIcons}: BadgeRow): boolean {
-    return new Set(ownedIcons).size === collected || new Set(missingIcons).size === size - collected;
 }
 
 interface Outbid {
@@ -98,8 +72,7 @@ function getOutbidText(parts: string[], outbid: Outbid[], others: BadgeFacts["ot
 }
 
 /** What the user's bids on the cards of one badge come to. Null when there are none on cards that are missing. */
-export default function checkBadge(row: BadgeRow, {orders, items, itemsAt, bids, isCard, others}: BadgeFacts, now: number): BadgeBids|null {
-    const missing = row.size - row.collected;
+export default function checkBadge({orders, cards: {state, missing, isMissing}, bids, isCard, others}: BadgeFacts, now: number): BadgeBids|null {
     const cards = Array.from(new Map(orders.map(order => [order.marketHash, {order, isCertain: isCard(order.marketHash)}])).values())
         .filter(({isCertain}) => isCertain !== false);
     if (missing <= 0 || cards.length === 0) {
@@ -107,10 +80,9 @@ export default function checkBadge(row: BadgeRow, {orders, items, itemsAt, bids,
     }
     const result: BadgeBids = {state: null, text: "", shortText: "", unchecked: [], needsItems: null, isMaybeOutbid: false, hasUnknownTypes: false, changesAt: Infinity};
 
-    const owned = new Set(items?.map(({hash}) => hash));
-    const wanted = cards.filter(({order}) => !owned.has(order.marketHash));
+    const wanted = cards.filter(({order}) => isMissing(order.marketHash));
     const certain = wanted.filter(({isCertain}) => isCertain).map(({order}) => order);
-    const isMatching = items !== null && isMatch(row, items);
+    const isMatching = state !== "page";
     if (isMatching && wanted.length === 0) {
         return null;
     }
@@ -134,8 +106,7 @@ export default function checkBadge(row: BadgeRow, {orders, items, itemsAt, bids,
         };
     };
 
-    const dependsOnAge = !showsAll(row);
-    if (!isMatching || certain.length > missing || (dependsOnAge && isOld(itemsAt, now))) {
+    if (state !== "certain" || certain.length > missing) {
         const list = isMatching ? wanted : cards;
         return {
             ...result,
@@ -148,7 +119,7 @@ export default function checkBadge(row: BadgeRow, {orders, items, itemsAt, bids,
         const bid = bids[order.marketHash] ?? null;
         return {order, bid, isFresh: bid !== null && !isOld(bid.loadedAt, now), check: checkOrder(order, {bid})};
     });
-    result.changesAt = Math.min(dependsOnAge ? itemsAt + FreshAge : Infinity, ...checked.filter(({isFresh}) => isFresh).map(({bid}) => bid!.loadedAt + FreshAge));
+    result.changesAt = Math.min(Infinity, ...checked.filter(({isFresh}) => isFresh).map(({bid}) => bid!.loadedAt + FreshAge));
 
     const outbid = getOutbid(certain, bids);
     // With every missing card covered, the other orders can't be for cards

@@ -36,6 +36,8 @@
 
     const unchecked = $derived.by(() => summary?.unchecked.filter(({marketHash}) => !useless.has(marketHash)) ?? []);
     const nameBatches = $derived.by(() => CardValues.getBatches(summary?.unnamed ?? []));
+    const priced = $derived.by(() => summary?.unpriced.length ? summary.unpriced : summary?.outdatedPrices ?? []);
+    const priceBatches = $derived.by(() => CardValues.getBatches(priced));
     // Items loaded after this page can have cards it doesn't count yet. Loading them again changes nothing.
     const isPageOlder = $derived.by(() => (summary?.itemsAt ?? 0) > performance.timeOrigin);
     const canLoadItems = $derived.by(() => summary !== null && (summary.outdated > 0 || (summary.unmatched > 0 && !isPageOlder)));
@@ -43,6 +45,37 @@
     function getButtonText(what: string, requests: number): string {
         const minutes = Math.round(requests * BulkDelay / 60_000);
         return `${what} (${requests} ${requests === 1 ? "request" : "requests"}${minutes < 2 ? "" : `, about ${minutes} minutes`})`;
+    }
+
+    function count(badges: number): string {
+        return `${badges} ${badges === 1 ? "badge" : "badges"}`;
+    }
+
+    // One sentence each. On a phone everything in this bar has to fit above the list.
+    function getBidsText({outbid, maybeOutbid}: BidsSummary): string {
+        if (outbid > 0) {
+            return `You're outbid on ${count(outbid)} on this page${maybeOutbid > 0 ? `, maybe on ${maybeOutbid} more` : ""}.`;
+        }
+        return maybeOutbid > 0
+            ? `On ${count(maybeOutbid)} you're outbid, maybe on a card you don't need.`
+            : "None of your bids on missing cards are known to be outbid.";
+    }
+
+    function getItemsText({unmatched, outdated, itemsAt, areItemsTooMany}: BidsSummary): string {
+        const badges = count(unmatched + outdated);
+        if (!canLoadItems) {
+            return `Reload this page to match ${badges} with your items.`;
+        }
+        if (itemsAt !== null) {
+            return `The bids or costs of ${badges} need newer items than yours from ${formatAge(itemsAt, Date.now())}.`;
+        }
+        return areItemsTooMany
+            ? `Your items were too many to save, so load them to see the bids and costs of ${badges} until you leave this page.`
+            : `Load your items to see the bids and costs of ${badges}.`;
+    }
+
+    function getCostsText(): string {
+        return getButtonText(`${summary?.unpriced.length ? "Load" : "Update"} costs for ${count(priced.length)}`, priceBatches.length);
     }
 
     /** One at a time. What changes during one is in the next, however many times it was asked for. */
@@ -116,6 +149,19 @@
         }, e => getLoadError(e, "Couldn't check which bids are for cards. Wait a minute, then try again."));
     }
 
+    /** The lowest listings of the cards, for about 100 cards at once */
+    function loadCosts(): Promise<void> {
+        const batches = priceBatches;
+        return run(async signal => {
+            for (const [i, games] of batches.entries()) {
+                signal.throwIfAborted();
+                progress = `Loading costs, request ${i + 1} of ${batches.length}`;
+                await CardValues.load(games, {delay: BulkDelay, signal});
+                await update();
+            }
+        }, e => getLoadError(e, "Couldn't load all costs. Wait a minute, then try again."));
+    }
+
     function checkBids(): Promise<void> {
         const orders = unchecked;
         return run(async signal => {
@@ -167,26 +213,20 @@
             {#if canStop}
                 <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
             {/if}
-        {:else if !summary.isCurrent}
-            <SmallSteamButton onclick={loadOrders}>{getButtonText("Load buy orders", summary.orderRequests ?? 1)}</SmallSteamButton>
-            <span>
-                {#if summary.ordersAt && !isOld(summary.ordersAt, Date.now())}
-                    Your buy orders changed while they were loading. Load them again to see how your bids stand.
-                {:else if summary.ordersAt}
-                    Your buy orders were loaded {formatAge(summary.ordersAt, Date.now())}, too long ago to show how your bids stand.
-                {:else}
-                    Shows on each badge how your bids on the missing cards stand. More than 50 orders take one request for every 50.
-                {/if}
-            </span>
         {:else}
-            {#if summary.outbid > 0}
-                <span>You're outbid on {summary.outbid} {summary.outbid === 1 ? "badge" : "badges"} on this page.</span>
-            {/if}
-            {#if summary.maybeOutbid > 0}
-                <span>On {summary.maybeOutbid}{summary.outbid > 0 ? " more" : ""} {summary.maybeOutbid === 1 ? "badge" : "badges"} you're outbid, maybe on a card you don't need.</span>
-            {/if}
-            {#if summary.bids > 0 && summary.outbid + summary.maybeOutbid === 0}
-                <span>None of your bids on missing cards are known to be outbid.</span>
+            {#if !summary.isCurrent}
+                <SmallSteamButton onclick={loadOrders}>{getButtonText("Load buy orders", summary.orderRequests ?? 1)}</SmallSteamButton>
+                <span>
+                    {#if summary.ordersAt && !isOld(summary.ordersAt, Date.now())}
+                        Your buy orders changed while they were loading, so load them again.
+                    {:else if summary.ordersAt}
+                        Your buy orders were loaded {formatAge(summary.ordersAt, Date.now())}, too long ago to show how your bids stand.
+                    {:else}
+                        Shows on each badge how your bids on the missing cards stand.
+                    {/if}
+                </span>
+            {:else if summary.bids > 0}
+                <span>{getBidsText(summary)}</span>
             {/if}
             {#if unchecked.length > 0}
                 <SmallSteamButton onclick={checkBids}>{getButtonText("Check bids", unchecked.length)}</SmallSteamButton>
@@ -194,21 +234,11 @@
             {#if nameBatches.length > 0}
                 <SmallSteamButton onclick={loadNames}>{getButtonText("Check which bids are for cards", nameBatches.length)}</SmallSteamButton>
             {/if}
+            {#if priceBatches.length > 0}
+                <SmallSteamButton onclick={loadCosts}>{getCostsText()}</SmallSteamButton>
+            {/if}
             {#if summary.unmatched + summary.outdated > 0}
-                <span>
-                    {#if summary.itemsAt !== null}
-                        It isn't certain which bids on {summary.unmatched + summary.outdated} {summary.unmatched + summary.outdated === 1 ? "badge" : "badges"} are for missing cards.
-                        {#if canLoadItems}
-                            Your items were loaded {formatAge(summary.itemsAt, Date.now())}.
-                        {:else}
-                            Your items were loaded after this page. Reload this page to update it.
-                        {/if}
-                    {:else if summary.areItemsTooMany}
-                        Your items were too many to save, so it isn't known which bids are for missing cards. Load them to see it until you leave this page.
-                    {:else}
-                        Your items aren't saved, so it isn't known which bids are for missing cards.
-                    {/if}
-                </span>
+                <span>{getItemsText(summary)}</span>
                 {#if canLoadItems}
                     <SmallSteamButton onclick={loadAllItems}>{getLoadItemsText(summary.itemRequests)}</SmallSteamButton>
                 {/if}
@@ -223,18 +253,7 @@
 
 <style>
     .bar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px 12px;
-        clear: both;
-        margin: 8px 0;
-        font-size: 13px;
-        color: #c6d4df;
-
-        &:empty {
-            display: none;
-        }
+        display: contents; /* .as-badge-bar has the layout */
     }
 
     [role="alert"] {

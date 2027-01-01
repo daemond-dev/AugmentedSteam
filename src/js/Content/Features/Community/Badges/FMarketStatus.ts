@@ -1,6 +1,6 @@
 import CardSets from "@Content/Modules/Market/CardSets";
 import Feature from "@Content/Modules/Context/Feature";
-import {eachGameRow, getBadgeName, isPastSale, isSaleName} from "@Content/Features/Community/Badges/badgeRows";
+import {eachGameRow, getBadgeBar, getBadgeName, isPastSale, isSaleName} from "@Content/Features/Community/Badges/badgeRows";
 import MarketStatusBar from "@Content/Features/Community/Badges/Components/MarketStatusBar.svelte";
 import Settings from "@Core/Storage/Settings.svelte";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
@@ -20,13 +20,12 @@ export default class FMarketStatus extends Feature<CBadges> {
     }
 
     override async apply(): Promise<void> {
-        const header = document.querySelector(".profile_badges_header");
-        if (!header?.parentElement) {
+        const bar = getBadgeBar();
+        if (!bar) {
             return;
         }
         mount(MarketStatusBar, {
-            target: header.parentElement,
-            anchor: header.nextSibling ?? undefined,
+            target: bar,
             props: {
                 getGames: () => this.#getGames(),
                 onmark: (closed: Set<number>) => this.#mark(closed),
