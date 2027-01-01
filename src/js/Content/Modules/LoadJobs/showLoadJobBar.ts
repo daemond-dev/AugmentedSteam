@@ -25,12 +25,23 @@ export default function showLoadJobBar(): void {
     if (host || !getOwner()) {
         return;
     }
-    // Not a div: to go back to where a page was scrolled, browsers count the divs before it
-    const node = host = document.createElement("aside");
-    mount(LoadJobBar, {target: node, props: {isWide: document.querySelector(SelectorMap.global.isReact) !== null}});
-    place(node);
+    const node = host = document.createElement("div");
+    let isPlaced = false;
+    mount(LoadJobBar, {
+        target: node,
+        props: {
+            isWide: document.querySelector(SelectorMap.global.isReact) !== null,
+            // Not before. To go back to where a page was scrolled, the browser can count the elements above.
+            onshow: () => {
+                if (!isPlaced) {
+                    isPlaced = true;
+                    place(node);
+                }
+            }
+        }
+    });
     setInterval(() => {
-        if (!node.isConnected) { // Steam's newer pages can draw themselves again
+        if (isPlaced && !node.isConnected) { // Steam's newer pages can draw themselves again
             place(node);
         }
     }, CheckEvery);

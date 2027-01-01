@@ -7,10 +7,11 @@
     import {onMount} from "svelte";
 
     interface Props {
-        isWide?: boolean // Steam's newer pages are
+        isWide?: boolean, // Steam's newer pages are
+        onshow?: () => void // there's something to say
     }
 
-    let { isWide = false }: Props = $props();
+    let { isWide = false, onshow }: Props = $props();
 
     const PausedAfter = 60 * 1000;
 
@@ -44,6 +45,7 @@
     $effect(() => {
         if (text) {
             wasShown = true;
+            onshow?.();
         }
     });
 
