@@ -66,7 +66,6 @@ export default class FMarketStatus extends Feature<CBadges> {
                 const node = document.createElement("div");
                 node.className = "as-closed-market";
                 node.textContent = "Can't be bought or sold";
-                node.title = "These cards can no longer be bought or sold on the market.";
                 row.querySelector(".badge_title_row")?.after(node);
             }
         }

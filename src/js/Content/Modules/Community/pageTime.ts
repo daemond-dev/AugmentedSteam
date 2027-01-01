@@ -1,4 +1,4 @@
-function isFromHistory(): boolean {
+export function isFromHistory(): boolean {
     const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
     return entry?.type === "back_forward";
 }

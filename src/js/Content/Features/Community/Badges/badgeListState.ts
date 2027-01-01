@@ -1,0 +1,122 @@
+import {isFromHistory} from "@Content/Modules/Community/pageTime";
+
+const MaxAge = 24 * 60 * 60 * 1000;
+const KeepTime = 5000; // what's shown on the badges comes in after the page
+const UserEvents = ["wheel", "touchstart", "pointerdown", "keydown"];
+const CacheName = "as-badge-pages";
+const TimeHeader = "x-loaded-at";
+
+export type BadgeOrder = "outbid"|"cost"|"drops"|"remain";
+
+export interface BadgeListState {
+    savedAt: number,
+    order: BadgeOrder|null, // null is the order Steam sent
+    onlyDrops: boolean,
+    pages: number[], // whose badges were added to the list
+    isComplete: boolean, // false when pages with only finished badges were left out
+    badges: string[],
+    top: {badge: string, offset: number}|null // the first one on the screen
+}
+
+export interface LoadedPage {
+    text: string,
+    loadedAt: number
+}
+
+function getKey(): string {
+    return `as_badge_list_${location.pathname}${location.search}`;
+}
+
+/** The same for every level of a badge */
+export function getBadgeKey(row: HTMLElement): string {
+    return row.querySelector<HTMLAnchorElement>("a.badge_row_overlay")?.href ?? row.id;
+}
+
+/** How the user left the list. Only after going back to it, a link to the list starts from the top. */
+export function getListState(): BadgeListState|null {
+    return isFromHistory() ? readListState() : null;
+}
+
+function readListState(): BadgeListState|null {
+    try {
+        const state = JSON.parse(sessionStorage.getItem(getKey()) ?? "null") as BadgeListState|null;
+        return state && Date.now() - state.savedAt < MaxAge ? state : null;
+    } catch (e) {
+        console.error(e);
+        return null;
+    }
+}
+
+/** A browser can keep the whole page in memory. Its list is still right then, but what's above it can change in height. */
+export function keepPlaceInMemory(): void {
+    window.addEventListener("pageshow", ({persisted}) => {
+        const top = persisted && readListState()?.top;
+        if (top) {
+            keepInPlace(top);
+        }
+    });
+}
+
+export function saveListState(state: Omit<BadgeListState, "badges"|"savedAt"|"top">): void {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".badge_row"));
+    const first = window.scrollY > 0 ? rows.find(row => row.offsetHeight > 0 && row.getBoundingClientRect().bottom > 0) : null;
+    try {
+        sessionStorage.setItem(getKey(), JSON.stringify({
+            ...state,
+            savedAt: Date.now(),
+            badges: rows.map(getBadgeKey),
+            top: first ? {badge: getBadgeKey(first), offset: first.getBoundingClientRect().top} : null
+        } satisfies BadgeListState));
+    } catch (e) {
+        console.error(e);
+    }
+}
+
+/** Keeps that badge where it was while the list changes, until the user does something */
+export function keepInPlace({badge, offset}: {badge: string, offset: number}): void {
+    const sheet = document.querySelector(".badges_sheet");
+    const find = () => Array.from(document.querySelectorAll<HTMLElement>(".badge_row")).find(row => getBadgeKey(row) === badge);
+    if (!sheet || !find()) {
+        return;
+    }
+    const scroll = () => {
+        const row = find();
+        if (row && row.offsetHeight > 0) {
+            window.scrollBy({top: row.getBoundingClientRect().top - offset, behavior: "instant"});
+        }
+    };
+    const observer = new ResizeObserver(scroll);
+    const stop = () => {
+        observer.disconnect();
+        for (const type of UserEvents) {
+            window.removeEventListener(type, stop);
+        }
+    };
+    history.scrollRestoration = "manual"; // the browser doesn't know the order
+    for (const type of UserEvents) {
+        window.addEventListener(type, stop, {passive: true});
+    }
+    observer.observe(sheet);
+    observer.observe(document.body); // what's above the list
+    setTimeout(stop, KeepTime);
+    scroll();
+}
+
+/** The other pages of the list, so going back to it doesn't ask Steam for them again. They're too big for the session storage. */
+export class SavedPages {
+
+    static async add(url: string, {text, loadedAt}: LoadedPage): Promise<void> {
+        const cache = await caches.open(CacheName);
+        await cache.put(url, new Response(text, {headers: {[TimeHeader]: String(loadedAt)}}));
+    }
+
+    static async get(url: string): Promise<LoadedPage|null> {
+        const response = await (await caches.open(CacheName)).match(url);
+        const loadedAt = Number(response?.headers.get(TimeHeader));
+        return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt} : null;
+    }
+
+    static async clear(): Promise<void> {
+        await caches.delete(CacheName);
+    }
+}

@@ -1,20 +1,23 @@
 <script lang="ts">
+    import {untrack} from "svelte";
     import {L} from "@Core/Localization/Localization";
     import {__badgesAll, __badgesDrops, __show} from "@Strings/_strings";
     import HoverDropdown from "@Content/Modules/Widgets/HoverDropdown.svelte";
     import BadgeControl from "@Content/Features/Community/Badges/Components/BadgeControl.svelte";
 
     interface Props {
+        onlyDrops: boolean, // to start with
         onall: () => void,
         ondrops: () => void
     }
 
     let {
+        onlyDrops,
         onall: onall_,
         ondrops: ondrops_
     }: Props = $props();
 
-    let activeText: string = $state(L(__badgesAll));
+    let activeText: string = $state(L(untrack(() => onlyDrops) ? __badgesDrops : __badgesAll));
 
     function onall(): void {
         activeText = L(__badgesAll);
