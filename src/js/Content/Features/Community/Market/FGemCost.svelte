@@ -58,7 +58,7 @@
                     Buy the lowest listing, sell at the {value.next ? "next one" : "usual price"}: {value.profit} after fees
                 </div>
             {:else if value.listing}
-                <div title="Other copies can be for sale at the same price, and those sell first.">Lowest listing: {value.listing}</div>
+                <div>Lowest listing: {value.listing}</div>
             {:else if value.ratio !== null}
                 <div>Lowest listing is {value.ratio.toFixed(1)} times the usual price</div>
             {/if}

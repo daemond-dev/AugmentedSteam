@@ -16,6 +16,7 @@ export interface OwnedPack {
     item: InventoryItem,
     copies: number,
     sellable: number, // copies that can be sold right now
+    ownedCards: number, // different normal cards of this game the user has
 
     bid: { // undefined when it isn't loaded, null without bids
         price: number,
@@ -50,7 +51,7 @@ export interface OwnedPack {
 function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: SavedMarket, setSizes: ReadonlyMap<number, number>): OwnedPack {
     const {hash, appid} = item;
     const pack: OwnedPack = {
-        item, copies: countCopies(item), sellable: countCopies(item, {marketableOnly: true}),
+        item, copies: countCopies(item), sellable: countCopies(item, {marketableOnly: true}), ownedCards: 0,
         bid: undefined, outdatedBidAt: null, listing: undefined, soldLong: null, usual: null, listReceived: null, listLimit: null,
         open: undefined, checkable: [], best: null, isFromHighCard: false
     };
@@ -133,8 +134,14 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
 /** The highest amounts first */
 export default function getOwnedPacks(items: InventoryItem[], market: SavedMarket, setSizes: ReadonlyMap<number, number>): OwnedPack[] {
     const getHighest = ({bid, listReceived, open}: OwnedPack) => Math.max(bid?.received ?? 0, listReceived ?? 0, open?.received ?? 0);
-    return items
-        .filter(({type}) => type === ItemType.BoosterPack)
-        .map(item => getPack(item, market, setSizes))
+    const packs = items.filter(({type}) => type === ItemType.BoosterPack);
+    const cards = new Map(packs.map(({appid}) => [appid, new Set<string>()]));
+    for (const {appid, hash, type, isFoil, isEvent} of items) {
+        if (type === ItemType.TradingCard && !isFoil && !isEvent) {
+            cards.get(appid)?.add(hash);
+        }
+    }
+    return packs
+        .map(item => ({...getPack(item, market, setSizes), ownedCards: cards.get(item.appid)!.size}))
         .sort((a, b) => getHighest(b) - getHighest(a) || a.item.game.localeCompare(b.item.game));
 }

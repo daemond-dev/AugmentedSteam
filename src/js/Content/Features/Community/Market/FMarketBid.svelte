@@ -32,7 +32,7 @@
 <div bind:this={node}>
     <button type="button" onclick={() => handleClick("lowest")} disabled={loading}>Bid Lowest</button>
     <button type="button" onclick={() => handleClick("above")} disabled={loading}>Bid Lowest+</button>
-    <p>Same as the highest bid. Older bids fill first. Bid Lowest+ adds {formatStep().slice(1)}.</p>
+    <p>Bid Lowest+ adds {formatStep().slice(1)}.</p>
     {#if error}
         <p class="error" role="alert">{error}</p>
     {/if}

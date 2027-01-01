@@ -134,11 +134,11 @@
             </button>
         {/each}
         {#if cards.length > 0}
-            <span class="note">Same as the highest bid. Older bids fill first. Bid Lowest+ adds {formatStep().slice(1)}.</span>
+            <span class="note">Bid Lowest+ adds {formatStep().slice(1)}.</span>
         {/if}
         {#each competing as [label, count] (label)}
             <span class="note competing">
-                {label} had a buy order for {count} of these cards. A higher bid from this account raises the price for both.
+                {label} had a buy order for {count} of these cards.
             </span>
         {/each}
         {#if ordered > 0}

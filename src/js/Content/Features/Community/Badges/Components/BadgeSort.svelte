@@ -1,4 +1,6 @@
 <script lang="ts">
+    import type {BadgeOrder} from "@Content/Features/Community/Badges/badgeListState";
+    import {untrack} from "svelte";
     import {L} from "@Core/Localization/Localization";
     import {__cardsRemain, __mostDrops, __sortBy} from "@Strings/_strings";
     import HoverDropdown from "@Content/Modules/Widgets/HoverDropdown.svelte";
@@ -8,6 +10,7 @@
         isOwnProfile: boolean,
         native: Array<[string, string]>,
         activeText: string,
+        order: BadgeOrder|null, // the one to start with, null for the one Steam sent
         onoutbid: () => void,
         oncost: () => void,
         ondrops: () => void,
@@ -21,11 +24,18 @@
         isOwnProfile,
         native,
         activeText,
+        order,
         onoutbid: onoutbid_,
         oncost: oncost_,
         ondrops: ondrops_,
         onremain: onremain_
     }: Props = $props();
+
+    untrack(() => {
+        if (order) {
+            activeText = {outbid: OutbidText, cost: CostText, drops: L(__mostDrops), remain: L(__cardsRemain)}[order];
+        }
+    });
 
     function onoutbid(): void {
         activeText = OutbidText;

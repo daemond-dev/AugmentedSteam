@@ -3,6 +3,7 @@
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import PackOptions from "@Content/Features/Community/Inventory/ManageItems/PackOptions.svelte";
     import type {OwnedPack} from "@Content/Features/Community/Inventory/ManageItems/packValues";
+    import {type BadgeLevelMap, MaxLevel} from "@Content/Modules/Community/BadgeLevels";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import {isOld} from "@Content/Modules/Market/age";
     import CardValues from "@Content/Modules/Market/CardValues";
@@ -25,6 +26,8 @@
         packs: OwnedPack[],
         market: SavedMarket,
         setSizes: ReadonlyMap<number, number>,
+        levels: BadgeLevelMap,
+        profileUrl: string,
         onload: () => Promise<void>, // reads what's saved again
         onstart?: (signal: AbortSignal) => Promise<boolean>, // before the first request, finds the currency. False when it can't go on.
         onfailed?: (e: unknown) => Promise<void>,
@@ -33,7 +36,7 @@
         isLoading?: boolean
     }
 
-    let { packs, market, setSizes, onload, onstart, onfailed, getError, onshow, isLoading = $bindable(false) }: Props = $props();
+    let { packs, market, setSizes, levels, profileUrl, onload, onstart, onfailed, getError, onshow, isLoading = $bindable(false) }: Props = $props();
 
     let now: number = $state(Date.now());
     let limit: number = $state(PageSize);
@@ -175,8 +178,19 @@
             return "";
         }
         const locked = copies - sellable;
-        const which = sellable > 0 ? `${locked} of them can't be sold right now.` : copies === 1 ? "It can't be sold right now." : "None of them can be sold right now.";
-        return `${which} ${locked === 1 ? "Its" : "Their"} cards may be locked too.`;
+        return `${copies === 1 ? "" : sellable > 0 ? `${locked} ` : "All "}locked`.replace(/^l/, "L");
+    }
+
+    function getBadgeText({item: {appid}, ownedCards}: OwnedPack): string {
+        const level = levels[appid]?.level;
+        const size = setSizes.get(appid);
+        const badge = level === undefined ? "Badge level unknown"
+            : level === 0 ? "Badge not crafted"
+            : `Badge level ${level}${level >= MaxLevel ? " (highest)" : ""}`;
+        const cards = ownedCards === 0 ? "no cards owned"
+            : size ? `${ownedCards} of ${size} cards owned`
+            : `${ownedCards} ${ownedCards === 1 ? "card" : "cards"} owned`;
+        return `${badge} · ${cards}`;
     }
 </script>
 
@@ -186,7 +200,7 @@
 {:else if !canCompare}
     <p>Can't compare packs in {currency}, because Steam's fees aren't known.</p>
 {:else}
-    <p class="intro">What one pack brings after fees. Opening a pack can't be undone.</p>
+    <p class="intro">After fees. Opening counts 3 average cards at their lowest listings.</p>
     <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} bind:isLoading />
 
     {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}
@@ -199,6 +213,7 @@
                 {/if}
                 <span>{copies.toLocaleString("en-US")} {copies === 1 ? "copy" : "copies"}</span>
             </div>
+            <a class="badge" href="{profileUrl.replace(/\/$/, "")}/gamecards/{item.appid}/" target={onshow ? undefined : "_blank"}>{getBadgeText(pack)}</a>
             {#if hold}<p class="hold">{hold}</p>{/if}
             <PackOptions {pack} {now} />
         </section>
@@ -247,6 +262,13 @@
         border: 0;
         background: none;
         text-align: left;
+    }
+
+    .badge {
+        display: block;
+        margin-bottom: 8px;
+        color: var(--text, #ffffff);
+        text-decoration: underline;
     }
 
     .hold {

@@ -129,7 +129,7 @@
     {#if !promise && !totals}
         <div>
             <LargeSteamButton onclick={onload}>{L(__market_loadMarketStats)}</LargeSteamButton>
-            <p>Loads 50 transactions every 2 seconds. You can stop and load the rest later.</p>
+            <p>Loads 50 transactions every 2 seconds.</p>
         </div>
     {:else if totals}
         {#each rows as [currency, {buyEvents, buyTotal, sellEvents, sellTotal}] (currency)}

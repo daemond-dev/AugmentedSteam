@@ -7,12 +7,12 @@ import {getReceivedFor} from "@Content/Features/Community/BoosterCreator/packLis
 import type {ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
 import {isBidOutdated} from "@Content/Modules/Market/bidPrice";
 import {getReceived} from "@Content/Modules/Market/profit";
+import {MaxLevel} from "@Content/Modules/Community/BadgeLevels";
 import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
 import {MinSales} from "@Content/Modules/Market/SoldCounts";
 
 // All amounts are in hundredths, and what's received is after fees
 
-const MaxLevel = 5;
 
 /** What one copy brings when it's put up for sale */
 interface SalePrice {

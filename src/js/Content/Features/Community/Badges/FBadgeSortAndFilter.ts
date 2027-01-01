@@ -8,11 +8,16 @@ import BadgeViewOptions from "@Content/Features/Community/Badges/Components/Badg
 import "./FBadgeSortAndFilter.css";
 import AlertDialog from "@Core/Modals/AlertDialog";
 import Settings from "@Core/Storage/Settings.svelte";
+import {
+    type BadgeListState, type BadgeOrder, getBadgeKey, getListState, keepInPlace, keepPlaceInMemory, SavedPages, saveListState
+} from "@Content/Features/Community/Badges/badgeListState";
 import {getCollected, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 
 export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     readonly #header: HTMLElement;
+    #order: BadgeOrder|null = null;
+    #onlyDrops: boolean = false;
     #sortPage: (() => void)|null = null; // the last one chosen, when it changes with what's loaded
 
     constructor(context: CBadges) {
@@ -25,9 +30,64 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     }
 
     override async apply(): Promise<void> {
+        const state = this.context.myProfile ? getListState() : null;
+        this.#order = state?.order ?? null;
+        this.#onlyDrops = state?.onlyDrops ?? false;
         this.#addSort();
         this.#addFilter();
         this.#addViewOptions();
+        if (!this.context.myProfile) {
+            return;
+        }
+        keepPlaceInMemory();
+        let isRestoring = state !== null;
+        window.addEventListener("pagehide", () => {
+            if (!isRestoring) { // what was saved before still counts then
+                saveListState({
+                    order: this.#order,
+                    onlyDrops: this.#onlyDrops,
+                    pages: this.context.addedPages,
+                    isComplete: !this.context.hasUnloadedPages
+                });
+            }
+        });
+        if (state) {
+            this.#restore(state).catch(e => console.error(e)).finally(() => isRestoring = false);
+        } else {
+            SavedPages.clear().catch(e => console.error(e));
+        }
+    }
+
+    /** Puts the list back in the order the user left it, at the same badge */
+    async #restore(state: BadgeListState): Promise<void> {
+        await this.#showErrors(() => this.context.restorePages(state));
+        if (state.order) {
+            // Costs and bids come in later, until then it's the order from before
+            const places = new Map(state.badges.map((badge, i) => [badge, i]));
+            this.#sortBadgeRows(1, node => places.get(getBadgeKey(node)) ?? Infinity);
+            this.#sort(state.order);
+        }
+        if (state.onlyDrops) {
+            this.#hideWithoutDrops();
+        }
+        if (state.top) {
+            keepInPlace(state.top);
+        }
+    }
+
+    #sort(order: BadgeOrder): void {
+        this.#order = order;
+        this.#sortPage = order === "outbid" ? () => this.#sortOutbid() : order === "cost" ? () => this.#sortCost() : null;
+        if (this.#sortPage) {
+            this.#sortPage();
+        } else if (order === "drops") {
+            this.#sortBadgeRows(-1, node => Number(node.querySelector(".progress_info_bold")?.textContent?.match(/\d+/)?.[0] ?? 0));
+        } else {
+            this.#sortBadgeRows(1, node => {
+                const cards = getCollected(node);
+                return cards ? cards.size - cards.collected : Infinity;
+            });
+        }
     }
 
     #addSort(): void {
@@ -55,27 +115,11 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 isOwnProfile,
                 native,
                 activeText,
-                onoutbid: () => {
-                    this.#sortPage = () => this.#sortOutbid();
-                    this.#sortPage();
-                },
-                oncost: () => {
-                    this.#sortPage = () => this.#sortCost();
-                    this.#loadPages(true).then(() => this.#sortPage?.());
-                },
-                ondrops: () => this.#sortAllPages(-1, (node: HTMLElement) => {
-                    const dropCount = node.querySelector(".progress_info_bold");
-                    if (!dropCount) { return 0; }
-
-                    const drops = dropCount.textContent!.match(/\d+/);
-                    if (!drops) { return 0; }
-
-                    return Number(drops[0]);
-                }),
-                onremain: () => this.#sortAllPages(1, (node: HTMLElement) => {
-                    const cards = getCollected(node);
-                    return cards ? cards.size - cards.collected : Infinity;
-                })
+                order: this.#order,
+                onoutbid: () => this.#sort("outbid"),
+                oncost: () => this.#loadPages(true).then(() => this.#sort("cost")),
+                ondrops: () => this.#loadPages().then(() => this.#sort("drops")),
+                onremain: () => this.#loadPages().then(() => this.#sort("remain"))
             }
         });
 
@@ -97,12 +141,6 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     /** Only the badges that are on the page now, the others aren't worth a request for each page */
     #sortOutbid(): void {
         this.#sortBadgeRows(-1, node => Number(node.classList.contains("as-bids-outbid")));
-    }
-
-    async #sortAllPages(direction: -1|1, nodeValue: (node: HTMLElement) => number): Promise<void> {
-        this.#sortPage = null;
-        await this.#loadPages();
-        this.#sortBadgeRows(direction, nodeValue);
     }
 
     #sortBadgeRows(direction: -1|1, nodeValue: (node: HTMLElement) => number): void {
@@ -138,25 +176,30 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             target: this.#header,
             anchor: this.#header.firstElementChild ?? undefined,
             props: {
+                onlyDrops: this.#onlyDrops,
                 onall: () => {
+                    this.#onlyDrops = false;
                     for (const node of document.querySelectorAll<HTMLElement>(".badge_row")) {
                         node.style.display = "";
                     }
                 },
                 ondrops: async () => {
+                    this.#onlyDrops = true;
                     await this.#loadPages();
-
-                    for (const node of document.querySelectorAll<HTMLElement>(".badge_row")) {
-                        const stats = node.querySelector<HTMLElement>(".progress_info_bold");
-                        if (!stats || !/\d+/.test(stats.textContent!)) {
-                            node.style.display = "none";
-                        } else if (node.querySelector(".badge_info_unlocked") && !node.querySelector(".badge_current")) {
-                            node.style.display = "none";
-                        }
-                    }
+                    this.#hideWithoutDrops();
                 }
             }
         });
+    }
+
+    #hideWithoutDrops(): void {
+        for (const node of document.querySelectorAll<HTMLElement>(".badge_row")) {
+            const hasDrops = /\d+/.test(node.querySelector(".progress_info_bold")?.textContent ?? "");
+            const isMade = node.querySelector(".badge_info_unlocked") && !node.querySelector(".badge_current");
+            if (!hasDrops || isMade) {
+                node.style.display = "none";
+            }
+        }
     }
 
     #addViewOptions(): void {
@@ -178,9 +221,13 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         this.#toggleBinderView();
     }
 
-    async #loadPages(onlyUnfinished: boolean = false): Promise<void> {
+    #loadPages(onlyUnfinished: boolean = false): Promise<void> {
+        return this.#showErrors(() => this.context.addPages(onlyUnfinished));
+    }
+
+    async #showErrors(load: () => Promise<void>): Promise<void> {
         try {
-            await this.context.addPages(onlyUnfinished);
+            await load();
         } catch (e) {
             console.error(e);
             await new AlertDialog("Couldn't load all badges", (e as Error).message).show();

@@ -404,9 +404,6 @@
                     {/if}
                 {/each}
             {:else if tab === "duplicates"}
-                <div class="summary">
-                    Badges need copies for level 5, foils for level 1.
-                </div>
                 {#if gamesWithoutLevel > 0}
                     <div class="summary">
                         Badge level unknown for {gamesWithoutLevel} {gamesWithoutLevel === 1 ? "game" : "games"}.
@@ -457,7 +454,7 @@
                 }} />
             </div>
             <div hidden={tab !== "packs" || action !== null}>
-                <PackList {packs} {market} {setSizes} onload={loadSaved} />
+                <PackList {packs} {market} {setSizes} {levels} profileUrl={user.profileUrl} onload={loadSaved} />
             </div>
 
             {#if action === null && (tab === "items" || tab === "duplicates") && total > limit}

@@ -233,7 +233,7 @@
                 update();
             }
         };
-        update();
+        update().then(onloaded);
         const clock = setInterval(() => now = Date.now(), Minute / 2);
         onchange(() => update().then(onloaded));
         document.addEventListener("visibilitychange", onvisible); // other tabs save orders and bids too

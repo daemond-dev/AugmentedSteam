@@ -760,7 +760,7 @@
         <div class="note own">{getAccountLabel({steamId, name})} had {copies.toLocaleString("en-US")} for sale {formatAge(loadedAt, now)}</div>
     {/each}
     {#if row.ownListings.length > 1}
-        <div class="note own">Your accounts compete here. The cheaper copy sells first.</div>
+        <div class="note own">Your accounts compete here.</div>
     {/if}
 {/snippet}
 
@@ -792,7 +792,6 @@
     {#each (ownOrders.get(row.hash) ?? []).filter(own => own.steamId !== steamId && own.currency === currency) as own (own.steamId)}
         <div class="note own">
             {@render order(own)}
-            {own.price >= (bids[row.hash]?.amount ?? 0) ? "A higher bid from this account raises the price for both." : ""}
         </div>
     {/each}
 {/snippet}
@@ -816,7 +815,7 @@
         </div>
     {/if}
     {#if row.fewListed}
-        <div class="note thin" title="One or two sellers can ask any price. The sales next to it say what people paid.">
+        <div class="note thin">
             {row.forSale === 1 ? "One listing sets the price" : `${row.forSale} listings set the price`}
         </div>
     {/if}
@@ -954,7 +953,7 @@
     <div hidden={view === "gems"}>
     <p class="intro">
         {#if view === "flip"}
-            Buy at the highest bid, sell at the usual price. You can't resell a pack for 7 days.
+            Buy at the highest bid, sell at the usual price.
         {:else if view === "open"}
             Three average cards at their lowest listings, minus fees and the cheapest way to get the pack.
         {:else if basis === "held"}
@@ -969,12 +968,10 @@
             {#if view === "flip"}
                 The usual price is what people recently paid, or the lowest listing if that's lower.
                 Packs with fewer than {MinSales} sales in 90 days get no price.
-                A bid waits until somebody sells to you.
                 Bids are only loaded for packs that could also profit when crafted. Open the market page for others.
             {:else if view === "open"}
                 A card listed far above its set counts at the set's middle price until its sales are loaded, then at its usual price.
                 Foil cards aren't counted. "Bid up to" is the most a bid can pay and still leave a profit.
-                A bid waits until somebody sells to you. Card prices can change by then.
             {:else}
                 "{GemLabels[basis].profit}" sells to the highest bid.
                 "Profit if listed" uses recent sale prices, or the lowest listing if that's lower.
@@ -994,13 +991,8 @@
                 </label>
             {/each}
         </fieldset>
-        {#if basis === "bid"}
-            <p class="note gem-note">The sack bid has to fill first.</p>
-        {:else if basis === "held" && held}
-            <p class="note gem-note">
-                {getHeldNote()}
-                {held.untradable > 0 ? "Packs made with the others can't be sold yet." : ""}
-            </p>
+        {#if basis === "held" && held}
+            <p class="note gem-note">{getHeldNote()}</p>
         {/if}
     {/if}
 
@@ -1019,10 +1011,6 @@
     {#if view === "craft" && accounts.length > 0 && sack}
         <CraftPlan rows={allRows} {accounts} {others} {held} {sack} {currency} {now} {step} {basis} canSwitch={id => appAccounts?.steamIds.includes(id) ?? false}
                    switchTo={(id, appid) => appAccounts?.switchTo(id, appid)} {pick} />
-    {/if}
-
-    {#if view === "open" && shown.some(({canBidToOpen, isBought}) => canBidToOpen || isBought)}
-        <p class="note risk">Cards can be worth less. A bought pack can't be resold for 7 days, and its cards may be locked too.</p>
     {/if}
 
     <div class="bar">
@@ -1165,7 +1153,7 @@
                                         <div class="note">{row.cards.lowered} overpriced, counted for less</div>
                                     {/if}
                                     {#if row.cards.thin > 0}
-                                        <div class="note thin" title="One or two sellers can ask any price, so these say less about what a card sells for.">
+                                        <div class="note thin">
                                             {row.cards.thin} of {row.cards.listed} {row.cards.listed === 1 ? "card has" : "cards have"} {FewListings} or fewer for sale
                                         </div>
                                     {/if}
@@ -1203,7 +1191,7 @@
                                         </div>
                                         {#if !hasOldCards}
                                             <div class="note bid-note">
-                                                Same as the highest bid. Older bids fill first. Bid Lowest+ adds {formatStep(currency).slice(1)}.
+                                                Bid Lowest+ adds {formatStep(currency).slice(1)}.
                                                 {row.bidAt !== null && row.bidAt <= now - OrderAge ? "Sends 1 request." : ""}
                                             </div>
                                         {/if}
@@ -1256,7 +1244,7 @@
                                 {:else if row.status === "no-bids"}
                                     <span class="note">No bids</span>
                                 {:else if row.status === "closed"}
-                                    <span class="note" title="This pack can no longer be bought or sold on the market.">Can't be sold</span>
+                                    <span class="note">Can't be sold</span>
                                 {:else if row.status === "not-found"}
                                     <span class="note" title="Steam has no market page with this name. The game may have been renamed.">Not found</span>
                                 {/if}

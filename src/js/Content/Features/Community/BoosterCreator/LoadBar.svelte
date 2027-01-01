@@ -101,7 +101,7 @@
     </button>
     <span role="status">
         {#if progress}
-            {progress}.{abort?.signal.aborted ? "" : " Keep this page open."}
+            {progress}
         {:else}
             {note}
         {/if}

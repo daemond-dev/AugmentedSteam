@@ -16,7 +16,10 @@ import {getLoadError} from "@Content/Modules/Market/loadError";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeBids from "@Content/Features/Community/Badges/FBadgeBids";
-import {isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
+import {type BadgeListState, getBadgeKey, type LoadedPage, SavedPages} from "@Content/Features/Community/Badges/badgeListState";
+import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
+import AppId from "@Content/Modules/GameId/AppId";
+import {getCollected, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
 export default class CBadges extends Context {
@@ -28,7 +31,7 @@ export default class CBadges extends Context {
     readonly pageUpdateEvent: ASEventHandler<void>
     readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
     readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids, or more badges
-    readonly #pages: Map<number, {text: string, loadedAt: number}> = new Map(); // for as long as this page is open
+    readonly #pages: Map<number, LoadedPage> = new Map(); // for as long as this page is open
     readonly #addedPages: Set<number> = new Set(); // their badges are in the list already
     readonly #rowTimes: WeakMap<Element, number> = new WeakMap();
 
@@ -62,7 +65,7 @@ export default class CBadges extends Context {
         return this.#rowTimes.get(row) ?? null;
     }
 
-    async #loadPage(p: number, url: URL): Promise<{text: string, loadedAt: number}> {
+    async #loadPage(p: number, url: URL): Promise<LoadedPage> {
         let page = this.#pages.get(p);
         if (!page) {
             page = await SteamQueue.run(async () => {
@@ -70,6 +73,7 @@ export default class CBadges extends Context {
                 return {text: await RequestData.getText(url), loadedAt};
             }, {delay: BulkDelay});
             this.#pages.set(p, page);
+            SavedPages.add(url.href, page).catch(e => console.error(e));
             this.saveLevels(HTML.toDom(page.text));
         }
         return page;
@@ -105,8 +109,84 @@ export default class CBadges extends Context {
                 break;
             }
         }
-        for (const [p, dom] of added) {
+        this.#append(sheet, added, isComplete);
+    }
+
+    get addedPages(): number[] {
+        return Array.from(this.#addedPages);
+    }
+
+    /**
+     * The list as the user left it. Sends nothing, unless a badge was made or moved to another page since.
+     * @throws when a page can't load, with a message for the user
+     */
+    async restorePages({pages, isComplete, badges}: BadgeListState): Promise<void> {
+        const sheet = document.querySelector(".badges_sheet");
+        if (!sheet || !this.hasUnloadedPages || pages.length === 0) {
+            return;
+        }
+        const saved = await Promise.all(pages.map(async p => [p, await SavedPages.get(this.#getPageUrl(p).href)] as const))
+            .catch(e => {
+                console.error(e);
+                return [];
+            });
+        const added = saved.flatMap(([p, page]): Array<[number, DocumentFragment]> => page ? [[p, this.#parse(page)]] : []);
+        if (added.length < pages.length || await this.#isOutdated(added.map(([, dom]) => dom), badges)) {
+            await this.addPages(!isComplete);
+            return;
+        }
+        for (const [p, page] of saved) {
+            this.#pages.set(p, page!);
+        }
+        this.#append(sheet, added, isComplete);
+    }
+
+    async #isOutdated(doms: DocumentFragment[], badges: string[]): Promise<boolean> {
+        const visits = await BadgeVisits.getAll(this.user.steamId);
+        const found = new Set(Array.from(document.querySelectorAll<HTMLElement>(".badge_row"), getBadgeKey));
+        for (const row of doms.flatMap(dom => Array.from(dom.querySelectorAll<HTMLElement>(".badge_row")))) {
+            const key = getBadgeKey(row);
+            const cards = getCollected(row);
+            const visit = key.includes("border=1") ? null : visits.get(AppId.fromGameCardUrl(key) ?? 0);
+            // More cards are missing than before, so the user made the badge or gave cards away
+            if (visit && cards && visit.at > this.#rowTimes.get(row)! && visit.missing.length > cards.size - cards.collected) {
+                return true;
+            }
+            found.add(key);
+        }
+        return badges.some(badge => !found.has(badge));
+    }
+
+    #parse({text, loadedAt}: LoadedPage): DocumentFragment {
+        const dom = HTML.toDom(text);
+        for (const row of dom.querySelectorAll(".badge_row")) {
+            this.#rowTimes.set(row, loadedAt);
+        }
+        return dom;
+    }
+
+    #getPageUrl(p: number): URL {
+        const url = new URL(window.location.origin + window.location.pathname);
+        const sort = new URLSearchParams(window.location.search).get("sort");
+        if (sort) {
+            url.searchParams.set("sort", sort);
+        }
+        url.searchParams.set("p", String(p));
+        return url;
+    }
+
+    #append(sheet: Element, pages: Array<[number, DocumentFragment]>, isComplete: boolean): void {
+        // A badge can move to the next page between two loads
+        const found = new Set(Array.from(sheet.querySelectorAll<HTMLElement>(".badge_row"), getBadgeKey));
+        for (const [p, dom] of pages) {
             this.#addedPages.add(p);
+            for (const row of dom.querySelectorAll<HTMLElement>(".badges_sheet .badge_row")) {
+                const key = getBadgeKey(row);
+                if (key && found.has(key)) {
+                    row.remove();
+                }
+                found.add(key);
+            }
             sheet.append(...(dom.querySelector(".badges_sheet")?.children ?? []));
         }
         this.hasUnloadedPages = !isComplete;
@@ -138,12 +218,6 @@ export default class CBadges extends Context {
         let loaded: number = 1 + this.#addedPages.size;
         let pages: number = 0;
 
-        const url = new URL(window.location.origin + window.location.pathname);
-        const sort = new URLSearchParams(window.location.search).get("sort");
-        if (sort) {
-            url.searchParams.set("sort", sort);
-        }
-
         const skip = this.#currentPage;
         const lastPageNode = DOMHelper.selectLastNode(document, ".pagelink");
         if (!lastPageNode) {
@@ -162,15 +236,9 @@ export default class CBadges extends Context {
             for (let p = 1; p <= pages; p++) {
                 if (p === skip || this.#addedPages.has(p)) { continue; }
 
-                url.searchParams.set("p", String(p));
-
+                const url = this.#getPageUrl(p);
                 try {
-                    const {text, loadedAt} = await this.#loadPage(p, new URL(url));
-                    const dom = HTML.toDom(text);
-                    for (const row of dom.querySelectorAll(".badge_row")) {
-                        this.#rowTimes.set(row, loadedAt);
-                    }
-                    yield [p, dom];
+                    yield [p, this.#parse(await this.#loadPage(p, url))];
                 } catch (err) {
                     // Without this page, the list and the totals would only look complete
                     console.error(`Failed to request ${url.toString()}: ${err}`);
