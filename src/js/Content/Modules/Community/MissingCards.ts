@@ -8,6 +8,12 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 const SavedFor = 30 * 24 * 60 * 60 * 1000;
 
+interface SavedNames {
+    owned: string,
+    names: string[],
+    expiry: number
+}
+
 export interface TMissingCards {
     names: string[],
     isOutdated: boolean // the user's cards changed since their items were loaded
@@ -22,10 +28,35 @@ export function isMissing(card: Element): boolean {
 /** Names of the cards the user doesn't have, read from the game's badge page */
 export default class MissingCards {
 
+    /** By Steam ID and app id. An older version saved one account for each game. */
+    private static async getAll(): Promise<Record<string, Record<string, SavedNames>>> {
+        const result: Record<string, Record<string, SavedNames>> = {};
+        for (const [key, value] of Object.entries(await LocalStorage.get("missing_cards") ?? {})) {
+            if (typeof value.steamId === "string") {
+                const {steamId, ...names} = value as unknown as SavedNames & {steamId: string};
+                result[steamId] = {[key]: names, ...result[steamId]};
+            } else {
+                result[key] = {...result[key], ...value};
+            }
+        }
+        return result;
+    }
+
+    private static async save(steamId: string, appid: number, names: SavedNames): Promise<void> {
+        await navigator.locks.request("as_missing_cards", async () => {
+            const now = Date.now();
+            const all = await this.getAll();
+            all[steamId] = {...all[steamId], [appid]: names};
+            await LocalStorage.set("missing_cards", Object.fromEntries(Object.entries(all)
+                .map(([id, games]) => [id, Object.fromEntries(Object.entries(games).filter(([, {expiry}]) => expiry > now))] as const)
+                .filter(([, games]) => Object.keys(games).length > 0)));
+        });
+    }
+
     /** @param owned Hashes of the cards the user has, saved names are only used while these stay the same */
     static async getSaved(steamId: string, appid: number, owned: string[]): Promise<TMissingCards|null> {
-        const saved = (await LocalStorage.get("missing_cards"))?.[appid];
-        return saved && saved.steamId === steamId && saved.owned === owned.join("|") && saved.expiry > Date.now()
+        const saved = (await this.getAll())[steamId]?.[appid];
+        return saved && saved.owned === owned.join("|") && saved.expiry > Date.now()
             ? {names: saved.names, isOutdated: false}
             : null;
     }
@@ -54,10 +85,7 @@ export default class MissingCards {
 
         const isOutdated = cards.length - names.length !== owned.length;
         if (!isOutdated) {
-            await LocalStorage.set("missing_cards", {
-                ...await LocalStorage.get("missing_cards"),
-                [appid]: {steamId: user.steamId, owned: owned.join("|"), names, expiry: Date.now() + SavedFor}
-            });
+            await this.save(user.steamId, appid, {owned: owned.join("|"), names, expiry: Date.now() + SavedFor});
         }
         return {names, isOutdated};
     }

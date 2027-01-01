@@ -15,7 +15,8 @@ export interface TMarketBid {
     wanted?: number,
     // The first prices of each side with the copies at each, best price first. Not saved by older versions.
     bidSteps?: PriceStep[],
-    listingSteps?: PriceStep[]
+    listingSteps?: PriceStep[],
+    isFilled?: boolean // a copy was sold to it after it was loaded, see fillBid
 }
 
 /** A price in hundredths and how many copies are wanted or for sale at it */
@@ -183,7 +184,7 @@ export default class MarketBids {
         if (bidSteps.length === 0 && wanted !== 0) {
             return null; // only the first prices are saved
         }
-        return {...bid, bidSteps, amount: bidSteps[0]?.[0] ?? 0, ...wanted === undefined ? {} : {wanted}};
+        return {...bid, isFilled: true, bidSteps, amount: bidSteps[0]?.[0] ?? 0, ...wanted === undefined ? {} : {wanted}};
     }
 
     private static isBook(data: OrderBook): boolean {
@@ -194,7 +195,7 @@ export default class MarketBids {
     private static async saveFromPage(appid: number, marketHash: string, bid: TMarketBid, loadedAt: number): Promise<void> {
         const saved = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)];
         const savedAt = (saved?.expiry ?? 0) - MaxAge;
-        const isSame = saved?.data.amount === bid.amount && saved.data.lowestListing === bid.lowestListing && saved.data.currency === bid.currency;
+        const isSame = !saved?.data.isFilled && saved?.data.amount === bid.amount && saved.data.lowestListing === bid.lowestListing && saved.data.currency === bid.currency;
         if (savedAt < loadedAt && (!isSame || savedAt < loadedAt - SaveInterval)) {
             await this.save(appid, marketHash, bid, loadedAt);
         }

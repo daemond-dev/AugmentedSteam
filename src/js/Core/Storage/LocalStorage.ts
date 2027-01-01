@@ -66,7 +66,8 @@ export interface LocalStorageSchema extends StorageSchema {
         forSale?: number,
         wanted?: number,
         bidSteps?: Array<[number, number]>, // the first prices of each side, each with its copies
-        listingSteps?: Array<[number, number]>
+        listingSteps?: Array<[number, number]>,
+        isFilled?: boolean // changed by a sale after it was loaded
     }>>,
     buy_orders: { // the active ones
         steamId: string,
@@ -200,12 +201,11 @@ export interface LocalStorageSchema extends StorageSchema {
             changedAt: number // 0 until it's seen to change
         }>
     },
-    missing_cards: Record<number, {
-        steamId: string,
+    missing_cards: Record<string, Record<string, { // by Steam ID and app id
         owned: string, // the cards owned at that time, the list is outdated when they change
         names: string[],
         expiry: number
-    }>,
+    }>>,
     wallet_fees: {currency: string, minimum: number, step: number},
     steam_last_request: number,
     steam_cooldown: number, // no requests until then
