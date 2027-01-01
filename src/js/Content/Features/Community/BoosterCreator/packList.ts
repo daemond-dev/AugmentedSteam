@@ -1,6 +1,6 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
 import getCardAverage, {FewListings, type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
-import {getBidPrice, getStep, isBidOutdated} from "@Content/Modules/Market/bidPrice";
+import {getBidPrice, getCurrent, getStep} from "@Content/Modules/Market/bidPrice";
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import type {CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
@@ -218,23 +218,17 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const checks = results?.[pack.appid] ?? [];
     const hash = price?.hash ?? getPackHash(pack);
     const canBeSold = isPackOpen(pack.appid, hash, {isOpen, games});
-    const savedBid = bids[hash];
-    const keptBid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
-    // The bid is usually newer, the last copy could have been sold since the prices were loaded.
-    // Both are kept for a day, so a price can also be the newer one. Then it says what's for sale.
-    const isPriceNewer = keptBid !== undefined && price !== undefined && (price.loadedAt ?? 0) > (keptBid.loadedAt ?? Infinity);
-    const isOutdated = isPriceNewer && isBidOutdated(keptBid, price);
-    const bid = isOutdated ? undefined : keptBid;
+    const {bid, listing: lowest, outdatedBidAt} = getCurrent(bids[hash], price, sack?.currency ?? null);
     const row: PackRow = {
         ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listLimit: null, listProfit: null, bid: null, listReceived: null,
         flipProfit: null, openCost: null, isBought: false, listingAt: null, isListingFromBid: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
-        forSale: null,
+        forSale: lowest?.forSale ?? null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
         soldRecently: recent[hash]?.count ?? null,
         soldLong: recent[hash]?.longCount ?? null,
         needsStatus: false,
-        outdatedBidAt: isOutdated ? keptBid.loadedAt ?? null : null,
+        outdatedBidAt,
         bidAt: bid?.loadedAt ?? null,
         priceAt: price?.loadedAt ?? null,
         cardsAt: cardTimes?.get(pack.appid) ?? null,
@@ -256,14 +250,12 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         usualPrice: null, listing: null, buyProfit: null, nextListing: null, isCheap: false, canBuyToSell: false, listingCopies: null, isSellingLess: false, fewListed: false, listingRatio: null
     };
 
-    const lister = isPriceNewer ? undefined : bid;
-    row.forSale = (isPriceNewer ? price.forSale : bid?.forSale ?? price?.forSale) ?? null;
     if (row.forSale !== null && row.soldRecently) {
         row.stockDays = Math.round(row.forSale * 30 / row.soldRecently);
     }
-    const isListed = lister ? lister.lowestListing > 0 : typeof price?.value === "number";
+    const isUnlisted = lowest?.price === null;
+    const isListed = lowest !== null && !isUnlisted;
     row.isListed = isListed;
-    const isUnlisted = !isListed && (bid !== undefined || price?.value === null);
     if (!isListed && canBeSold === false) {
         row.wanted = null; // Steam keeps the old bids
         row.status = "closed";
@@ -280,7 +272,8 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     row.cost = getGemsCost(pack.gems, sackPrice);
 
     // A cheaper copy sells first. Anybody can ask for a high price, so a listing alone says nothing about what people pay.
-    const listing = !isListed ? 0 : lister ? lister.lowestListing : Math.round((price?.value ?? 0) * 100);
+    const listing = lowest?.price ?? 0;
+    const listingSteps = lowest?.isFromBid ? bid?.listingSteps : undefined;
     const expected = recent[hash]?.expected ?? null;
     // One or two sellers can ask anything. It's a note next to the sales, a small market can still be a good one.
     row.fewListed = row.forSale !== null && row.forSale > 0 && row.forSale <= FewListings;
@@ -289,7 +282,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     }
     // Whoever buys one copy sells it against the ones that stay for sale, and a cheaper copy sells first
     const next = listing > 0 && !isUnsure
-        ? getNextListing({lowestListing: listing, forSale: row.forSale ?? undefined, listingSteps: lister?.listingSteps})
+        ? getNextListing({lowestListing: listing, forSale: row.forSale ?? undefined, listingSteps})
         : null;
     row.canBuyToSell = next !== null && (next === Infinity || getReceived(next) > listing);
     // The usual price is already the lowest of what people paid lately, so a falling price doesn't look cheap
@@ -302,7 +295,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         } else {
             row.isCheap = getReceived(expected) > listing;
         }
-        row.listingCopies = lister?.listingSteps?.[0]?.[0] === listing ? lister.listingSteps[0][1] : null;
+        row.listingCopies = listingSteps?.[0]?.[0] === listing ? listingSteps[0][1] : null;
         row.isSellingLess = isSellingLess(recent[hash]!);
     }
     if ((isListed || isUnlisted) && !isUnsure) {
@@ -323,8 +316,8 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
 
     row.isBought = listing > 0 && listing < row.cost;
     if (listing > 0) {
-        row.isListingFromBid = lister !== undefined;
-        row.listingAt = (lister ? lister.loadedAt : price?.loadedAt) ?? null;
+        row.isListingFromBid = lowest!.isFromBid;
+        row.listingAt = lowest!.loadedAt;
     }
     row.openCost = row.isBought ? listing : row.cost;
     row.cards = getCardAverage(cards.get(pack.appid) ?? [], recent);
@@ -381,11 +374,11 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
             }
         }
         row.status = row.profit === null ? "no-bids" : "checked";
-    } else if (price?.value === null) {
+    } else if (isUnlisted) {
         row.potential = Infinity; // the highest bid can be anything when there are no listings
         row.status = "unchecked";
-    } else if (price) {
-        row.potential = getReceived(Math.round(price.value * 100)) - row.cost;
+    } else if (isListed) {
+        row.potential = getReceived(listing) - row.cost;
         row.status = row.potential > 0 ? "unchecked" : "no-profit";
     }
     return row;

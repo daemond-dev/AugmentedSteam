@@ -39,6 +39,58 @@ export function isBidOutdated(
         && listing.value !== null && bid.amount >= Math.round(listing.value * 100);
 }
 
+/** Without the time when it was just loaded */
+type Bid = TMarketBid & {loadedAt?: number};
+
+/** What's known about one item now, in hundredths */
+export interface CurrentItem {
+    bid: Bid|null, // also null when a later listing rules it out
+    listing: { // the newest answer, null when nothing was loaded
+        price: number|null, // null when none are for sale
+        forSale: number|null,
+        loadedAt: number|null, // null when it was just loaded
+        isFromBid: boolean // it came with the bid, a search for prices is the other source
+    }|null,
+    outdatedBidAt: number|null // when a bid was loaded that was ruled out. It counts as not loaded, see newerThan of MarketBids.getSavedOrFetch.
+}
+
+/**
+ * The bid is usually the newer one, the last copy could have been sold since the prices were loaded.
+ * Both are kept for a day, so a price can also be the newer one. Then it says what's for sale.
+ * @param price Without a time it isn't newer than a bid
+ * @param currency Leaves out a bid in another one, null for any. The price has to be in it already.
+ */
+export function getCurrent(
+    bid: Bid|undefined,
+    price: {value: number|null, forSale: number|null, loadedAt?: number}|undefined,
+    currency: string|null
+): CurrentItem {
+    const known = bid && (currency === null || bid.currency === currency) ? bid : null;
+    if (known && (price?.loadedAt ?? 0) <= (known.loadedAt ?? Infinity)) {
+        return {
+            bid: known,
+            listing: {
+                price: known.lowestListing > 0 ? known.lowestListing : null,
+                forSale: known.forSale ?? price?.forSale ?? null,
+                loadedAt: known.loadedAt ?? null,
+                isFromBid: true
+            },
+            outdatedBidAt: null
+        };
+    }
+    const isOutdated = known !== null && price !== undefined && isBidOutdated(known, price);
+    return {
+        bid: isOutdated ? null : known,
+        listing: price ? {
+            price: price.value === null ? null : Math.round(price.value * 100),
+            forSale: price.forSale,
+            loadedAt: price.loadedAt ?? null,
+            isFromBid: false
+        } : null,
+        outdatedBidAt: isOutdated ? known.loadedAt ?? null : null
+    };
+}
+
 /** "+$0.01" */
 export function formatStep(currency: string = CurrencyManager.storeCurrency): string {
     return `+${new Price(getStep(currency) / 100, currency).toString()}`;
