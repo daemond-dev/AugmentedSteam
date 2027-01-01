@@ -3,6 +3,7 @@ import {isTradeLocked} from "@Background/Modules/Inventory/tradeLock";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import BadgeVisits, {getPlainHash} from "@Content/Modules/Community/BadgeVisits";
 import {getItemRequests, getItemsError} from "@Content/Modules/Community/itemsLoad";
+import {withoutCardSuffix} from "@Content/Modules/Market/cardSuffix";
 import {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
@@ -38,10 +39,6 @@ interface Lock {
     copies: number,
     until: number|null,
     isBought: boolean
-}
-
-function getPlainName(name: string): string {
-    return name.replace(/ \((?:Trading Card|Foil|Foil Trading Card)\)$/, "").replace(/\(\d+\)/g, "").trim();
 }
 
 /**
@@ -123,7 +120,7 @@ export default class CardLocks {
 
     /** The saved names are English. On a page in another language the listings know which card it is. */
     #find(name: string): InventoryItem[]|null {
-        const byName = this.#items.filter(item => getPlainName(item.name) === name || getPlainName(item.hash.replace(/^\d+-/, "")) === name);
+        const byName = this.#items.filter(item => withoutCardSuffix(item.name) === name || withoutCardSuffix(item.hash.replace(/^\d+-/, "")) === name);
         if (byName.length > 0) {
             return byName;
         }
@@ -137,7 +134,7 @@ export default class CardLocks {
         return Object.entries(this.#listed)
             .filter(([key]) => key === hash || (key.startsWith(`${this.#appid}-`)
                 && isFoilHash(key) === this.#isFoil
-                && getPlainName(key.replace(/^\d+-/, "")) === name))
+                && withoutCardSuffix(key.replace(/^\d+-/, "")) === name))
             .reduce((sum, [, copies]) => sum + copies, 0);
     }
 
@@ -162,7 +159,7 @@ export default class CardLocks {
         if (hash) {
             return recent.filter(({marketHash}) => marketHash === hash);
         }
-        return this.#listings === undefined ? null : recent.filter(({marketHash}) => getPlainName(marketHash.replace(/^\d+-/, "")) === name);
+        return this.#listings === undefined ? null : recent.filter(({marketHash}) => withoutCardSuffix(marketHash.replace(/^\d+-/, "")) === name);
     }
 
     /**

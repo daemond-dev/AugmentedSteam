@@ -36,7 +36,7 @@ import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
 import BadgeVisits, {getPlainHash} from "@Content/Modules/Community/BadgeVisits";
 import {getPageTime} from "@Content/Modules/Community/pageTime";
-import {isMissing} from "@Content/Modules/Community/MissingCards";
+import {getCardName, isMissing} from "@Content/Modules/Community/MissingCards";
 import Settings from "@Core/Storage/Settings.svelte";
 
 export interface PackCraft {
@@ -62,13 +62,6 @@ interface LoadedPrices {
 
 const MaxAge = 60 * 60 * 1000;
 const ClosedAge = 7 * 24 * 60 * 60 * 1000; // of an empty list, a closed market has nothing new to find
-
-function getCardName(card: Element|null): string|null {
-    return card?.querySelector(".badge_card_set_text")?.textContent
-        ?.replace(/&amp;/g, "&")
-        .replace(/\(\d+\)/g, "")
-        .trim() ?? null;
-}
 
 export default class FCardMarketLinks extends Feature<CGameCard> {
 
@@ -103,7 +96,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const owned = assets.then(list => Array.from(document.querySelectorAll(".badge_card_set_card"))
             .filter(node => !isMissing(node))
             .map(node => {
-                const name = getCardName(node) ?? "";
+                const name = getCardName(node);
                 return {name, marketHash: findCardListing(list, name, this.context.isFoil)?.strHash ?? null};
             }));
         const orders = CommunityUtils.userIsOwner(this.context.user)
@@ -183,7 +176,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const costMap = new Map<string, Price|null>();
 
         for (const node of document.querySelectorAll(".badge_card_set_card")) {
-            const cardName = getCardName(node)!;
+            const cardName = getCardName(node);
 
             const isUnowned = node.classList.contains("unowned");
 
@@ -224,7 +217,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const nodes = Array.from(document.querySelectorAll(".badge_card_set_card"));
         const assets = await assetsPromise;
         const missing = nodes.filter(isMissing).map(node => {
-            const name = getCardName(node) ?? "";
+            const name = getCardName(node);
             const hash = findCardListing(assets, name, false)?.strHash ?? (language?.name === "english" && name ? `${appid}-${name}` : null);
             return {
                 hash: hash && getPlainHash(hash),
@@ -245,7 +238,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const owned = nodes.map(node => ({
             node,
             card: {
-                name: getCardName(node) ?? "",
+                name: getCardName(node),
                 copies: Number(node.querySelector(".badge_card_set_text_qty")?.textContent?.match(/\d+/)?.[0] ?? 0)
             }
         })).filter(({card}) => card.copies > 0);
@@ -332,7 +325,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         // The link to buy the remaining cards has exact ones.
         const link = document.querySelector<HTMLAnchorElement>('a[href*="/market/multibuy"]');
         const exact = link && new URL(link.href).searchParams.get("items[]");
-        const card = getCardName(document.querySelector(".badge_card_set_card"));
+        const node = document.querySelector(".badge_card_set_card");
+        const card = node && getCardName(node);
         const game = document.querySelector(`.profile_small_header_texture a[href*="/gamecards/${appid}"]`)?.textContent?.trim();
         for (const hash of [exact || (card && `${appid}-${card}`), game && `${appid}-${game} Booster Pack`]) {
             if (!hash) {

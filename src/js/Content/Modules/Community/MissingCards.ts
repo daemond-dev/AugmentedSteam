@@ -25,6 +25,14 @@ export function isMissing(card: Element): boolean {
         || /\(0\)/.test(card.querySelector(".badge_card_set_text_qty")?.textContent ?? "");
 }
 
+/** The number of copies comes before it. A name can have a number in parentheses too. */
+export function getCardName(card: Element): string {
+    return (card.querySelector(".badge_card_set_text")?.textContent ?? "")
+        .replace(/&amp;/g, "&")
+        .replace(/^\s*\(\d+\)/, "")
+        .trim();
+}
+
 /** Names of the cards the user doesn't have, read from the game's badge page */
 export default class MissingCards {
 
@@ -78,7 +86,7 @@ export default class MissingCards {
 
         const names = cards
             .filter(isMissing)
-            .map(card => (card.querySelector(".badge_card_set_text")?.textContent ?? "").replace(/^\s*\(\d+\)/, "").trim());
+            .map(getCardName);
 
         await CardSets.saveFromBadges(new Map([[appid, cards.length]]));
         await BadgeLevels.saveFromGamePage(dom, user.steamId, appid, false);

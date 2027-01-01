@@ -55,8 +55,7 @@
                 // @ts-expect-error
                 await LocalStorage.remove("market_stats2", "market_stats3"); // old entries, remove after some time
             } else {
-                totals = null;
-                promise = null;
+                promise = null; // the totals from before stay, the button goes on from here
             }
         } catch (e) {
             if (signal.aborted) {

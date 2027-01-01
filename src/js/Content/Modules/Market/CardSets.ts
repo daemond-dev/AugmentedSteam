@@ -1,5 +1,6 @@
 import {HTTPError} from "@Core/Errors/Errors";
 import RequestData from "@Content/Modules/Data/RequestData";
+import {withoutCardSuffix} from "@Content/Modules/Market/cardSuffix";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
@@ -148,7 +149,7 @@ export default class CardSets {
         if (!marketHash.endsWith(" Booster Pack")) {
             hashes.push(marketHash);
         }
-        const {size} = new Set(hashes.map(hash => hash.replace(/ \((?:Foil|Trading Card|Foil Trading Card)\)$/, "")));
+        const {size} = new Set(hashes.map(withoutCardSuffix));
 
         // The largest sets fill one page of 30 results exactly, normal and foil cards together
         if (data.total_count !== data.results.length || size < MinSize || size > MaxSize) {
