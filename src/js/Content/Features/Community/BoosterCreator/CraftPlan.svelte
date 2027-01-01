@@ -79,8 +79,7 @@
             return "Gems not known yet. Open this page with this account once.";
         }
         const left = missing! > 0 ? `${count(missing!, "sack")} short` : spare! > 0 ? `${count(spare!, "sack")} to spare` : "enough for this plan";
-        return `${balance.tradable.toLocaleString("en-US")} tradable gems, ${left}.`
-            + (balance.untradable > 0 ? ` Packs made with the other ${balance.untradable.toLocaleString("en-US")} can't be sold yet.` : "");
+        return `${balance.tradable.toLocaleString("en-US")} tradable gems, ${left}.`;
     }
 
     /** What's still missing after the sacks that another account can spare */
@@ -124,11 +123,8 @@
     <h4 id="as-craft-plan">Packs to craft today</h4>
     {#if isEmpty}
         <p class="note">{leftOut.length > 0 ? "No other profit found yet." : "No profit found yet."}{step ? ` Load ${step} next.` : ""}</p>
-    {:else}
-        <p class="note">
-            Each account can craft a game once a day.
-            {basis === "bid" ? "Your sack bid has to fill first." : basis === "held" ? "Profit is over what the gems would sell for." : ""}
-        </p>
+    {:else if basis === "held"}
+        <p class="note">Profit is over what the gems would sell for.</p>
     {/if}
     {#if ready.length > 0}
         <p class="ready">
@@ -189,7 +185,6 @@
         {@const sacks = getMissing(account)}
         <p class="sacks">
             {getLabel(account.steamId)} {moves.some(({to}) => to === account.steamId) ? "still needs" : "needs"} {count(sacks, "more sack")} of gems{sack.lowestListing > 0 ? `, ${formatSacks(sacks)} at the lowest listing` : ""}.
-            Bought gems and packs made with them are locked for 7 days.
         </p>
     {/each}
 </section>

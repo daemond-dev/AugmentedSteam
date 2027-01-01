@@ -213,14 +213,11 @@
         {:else}
             Backgrounds and emoticons {sack && sack.lowestListing > 0 ? `up to ${format(getMaxPrice(UsualMaxGems, sack))},` : "that cost up to"} the price of {UsualMaxGems} gems.
         {/if}
-        You can turn a bought item into gems right away. Selling or trading it has to wait.
     </p>
 </details>
 
 <LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} {load} {onloaded}
          note={unknown > 0 ? `No gem value for ${countOf(unknown, "item")}. Try again in half an hour.` : ""} bind:isLoading />
-
-<p class="note risk">Gems from a bought item may be trade locked, and so may packs made from them.</p>
 
 <div class="bar">
     <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>

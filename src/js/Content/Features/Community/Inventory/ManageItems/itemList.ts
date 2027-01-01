@@ -1,7 +1,6 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
-import {type BadgeLevelMap, getBadgeKey} from "@Content/Modules/Community/BadgeLevels";
+import {type BadgeLevelMap, getBadgeKey, MaxLevel} from "@Content/Modules/Community/BadgeLevels";
 
-const MaxLevel = 5;
 const MaxFoilLevel = 1;
 
 export type SortBy = "game"|"type"|"copies";

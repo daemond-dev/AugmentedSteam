@@ -21,7 +21,7 @@
 
     const format = (amount: number) => formatPackPrice(amount / 100);
     const count = (n: number) => n.toLocaleString("en-US");
-    const getAge = (what: string, loadedAt: number|null) => loadedAt !== null && isOld(loadedAt, now) ? `${what} loaded ${formatAge(loadedAt, now)}.` : "";
+    const getAge = (what: string, loadedAt: number|null) => loadedAt !== null && isOld(loadedAt, now) ? `${what} from ${formatAge(loadedAt, now)}` : "";
 
     function getBid({bid}: OwnedPack): Omit<Option, "key"|"title"> {
         if (!bid) {
@@ -32,9 +32,9 @@
             value: format(received),
             isKnown: true,
             notes: [
-                `The bid is ${format(price)}${wanted === null ? "" : `, ${count(wanted)} wanted`}.`,
-                atPrice !== null && atPrice < pack.copies ? `Only ${count(atPrice)} wanted at that price.` : "",
-                isOwn ? "It may be your own buy order." : "",
+                `Bid ${format(price)}${wanted === null ? "" : `, ${count(wanted)} wanted`}`,
+                atPrice !== null && atPrice < pack.copies ? `Only ${count(atPrice)} wanted at that price` : "",
+                isOwn ? "May be your own buy order" : "",
                 getAge("Bid", loadedAt)
             ]
         };
@@ -42,19 +42,19 @@
 
     function getListing({listing, listReceived, listLimit, soldLong, usual}: OwnedPack): Omit<Option, "key"|"title"> {
         const received = listReceived ?? listLimit;
-        const sales = soldLong === null ? "Past sales aren't loaded."
-            : soldLong < MinSales ? `${soldLong === 0 ? "None" : `Only ${soldLong}`} sold in 90 days.`
-            : usual === null ? "The currency of the sales isn't known."
-            : `People usually pay ${format(usual)}. ${count(soldLong)} sold in 90 days.`;
+        const sales = soldLong === null ? ""
+            : soldLong < MinSales ? `${soldLong === 0 ? "None" : `Only ${soldLong}`} sold in 90 days`
+            : usual === null ? "Couldn't read the sale prices"
+            : `Usually sells for ${format(usual)}, ${count(soldLong)} sold in 90 days`;
         return {
             value: received === null
                 ? listing === undefined ? "Not loaded" : "Not known"
                 : `${listReceived === null ? "Up to " : ""}${format(received)}`,
             isKnown: received !== null,
             notes: [
-                listing ? `The lowest listing is ${format(listing.price)}${listing.forSale === null ? "" : `, ${count(listing.forSale)} for sale`}.`
-                    : listing === null ? "Nobody is selling one." : "",
-                listing === undefined && soldLong === null ? "" : sales,
+                listing ? `Lowest listing ${format(listing.price)}${listing.forSale === null ? "" : `, ${count(listing.forSale)} for sale`}`
+                    : listing === null ? "Nobody is selling one" : "",
+                sales,
                 getAge("Price", listing?.loadedAt ?? null)
             ]
         };
@@ -69,20 +69,19 @@
             value: format(received),
             isKnown: true,
             notes: [
-                "For 3 average cards at their lowest listings. A pack can bring more or less.",
-                isFromHighCard ? `An expensive card raises the average. 3 cards of the middle price bring ${format(typical)}.` : "",
-                checkable.length > 0 ? `${count(checkable.length)} ${checkable.length === 1 ? "card needs its" : "cards need their"} past sales to say what people pay.` : "",
-                setSize !== null && listed < setSize ? `Only ${listed} of ${setSize} cards are for sale.` : "",
-                thin > 0 ? `${thin} of ${listed} cards have 2 or fewer for sale.` : "",
+                isFromHighCard ? `One expensive card raises this. 3 typical cards bring ${format(typical)}.` : "",
+                checkable.length > 0 ? `Past sales of ${count(checkable.length)} ${checkable.length === 1 ? "card" : "cards"} not loaded` : "",
+                setSize !== null && listed < setSize ? `Only ${listed} of ${setSize} cards for sale` : "",
+                thin > 0 ? `${thin} of ${listed} cards have 2 or fewer for sale` : "",
                 getAge("Cards", loadedAt)
             ]
         };
     }
 
     const options: Option[] = $derived([
-        {key: "bid", title: "Sell to the highest bid", ...getBid(pack)},
+        {key: "bid", title: "Sell to highest bid", ...getBid(pack)},
         {key: "list", title: "Put up for sale", ...getListing(pack)},
-        {key: "open", title: "Open it and sell the cards", ...getOpen(pack)}
+        {key: "open", title: "Open and sell cards", ...getOpen(pack)}
     ]);
 </script>
 

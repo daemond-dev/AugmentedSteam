@@ -48,7 +48,6 @@
     {#if profit}
         <div><strong class:profit={profit.isPositive}>{profit.text}</strong> after fees</div>
         <div>Bid {buy}, sell at {sell}, {sell === usual ? "the usual price" : "the lowest listing"}</div>
-        <div>You can't sell it again for 7 days.</div>
     {:else}
         <div>
             {#if usual}

@@ -1,6 +1,8 @@
 import CardSets from "@Content/Modules/Market/CardSets";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
+export const MaxLevel = 5; // of a normal badge
+
 export type BadgeLevelMap = Record<string, {level: number, changedAt: number}>;
 
 export function getBadgeKey(appid: number, isFoil: boolean): string {

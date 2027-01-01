@@ -651,11 +651,9 @@
             <div>
                 You receive <strong>{format(readyValue)}</strong> for {readyCopies} {readyCopies === 1 ? "item" : "items"}.
                 {#if action === "sell"}
-                    Buyers pay {format(readyPaid)}. Prices can be an hour old.
-                {:else}
-                    You can't turn gems back into items.
+                    Buyers pay {format(readyPaid)}.
                 {/if}
-                <br>{readyCopies.toLocaleString("en-US")} {readyCopies === 1 ? "request" : "requests"}, about {formatDuration(readyCopies)}. Keep this page open.
+                <br>{readyCopies.toLocaleString("en-US")} {readyCopies === 1 ? "request" : "requests"}, about {formatDuration(readyCopies)}.
                 An old item list loads again first, 1 request for every 2,000 items.
             </div>
         {/if}

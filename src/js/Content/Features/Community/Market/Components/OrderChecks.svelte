@@ -124,7 +124,6 @@
     {:else if checked}
         <p>
             {orders.length.toLocaleString("en-US")} {orders.length === 1 ? "buy order" : "buy orders"} for up to {totals}.
-            Steam's limit is 10 times your wallet balance.
         </p>
         {#if found.length > 0}
             <ul>
