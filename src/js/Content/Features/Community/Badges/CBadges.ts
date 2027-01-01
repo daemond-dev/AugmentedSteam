@@ -32,6 +32,7 @@ export default class CBadges extends Context {
     readonly pageUpdateEvent: ASEventHandler<void>
     readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
     readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids, or more badges
+    levelsSaved: Promise<unknown> = Promise.resolve(); // once the levels on every page that's shown are
     readonly #pages: Map<number, LoadedPage> = new Map(); // for as long as this page is open
     readonly #addedPages: Set<number> = new Set(); // their badges are in the list already
     readonly #rowTimes: WeakMap<Element, number> = new WeakMap();
@@ -52,8 +53,8 @@ export default class CBadges extends Context {
     /** The inventory page needs them, and every page shown is a request it doesn't have to make */
     saveLevels(dom: ParentNode): void {
         if (this.myProfile) {
-            BadgeLevels.saveFromBadgesPage(dom, this.user.steamId)
-                .catch(e => console.error(e));
+            const saving = BadgeLevels.saveFromBadgesPage(dom, this.user.steamId).catch(e => console.error(e));
+            this.levelsSaved = Promise.all([this.levelsSaved, saving]);
         }
     }
 

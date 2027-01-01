@@ -43,6 +43,10 @@
     --as-lines: 30px;
 }
 
+.as_binder_view:has(.as-badge-lines[data-short="4"]) {
+    --as-lines: 44px;
+}
+
 .as_binder_view {
     & .badge_row:is(.as-bids-highest, .as-bids-unchecked, .as-bids-outbid) {
         outline-offset: -2px; /* the sheet around them cuts off what sticks out */

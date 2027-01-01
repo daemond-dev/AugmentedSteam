@@ -45,6 +45,10 @@ export function getCollected(row: HTMLElement): {collected: number, size: number
     return numbers?.length === 2 ? {collected: Math.min(...numbers), size: Math.max(...numbers)} : null;
 }
 
+export function isFoilBadge(row: HTMLElement): boolean {
+    return new URL(row.querySelector<HTMLAnchorElement>("a.badge_row_overlay")!.href).searchParams.get("border") === "1";
+}
+
 /** With a set to collect: a badge that was never made, or one with cards for the next level */
 export function isUnfinished(row: HTMLElement): boolean {
     const link = row.querySelector<HTMLAnchorElement>("a.badge_row_overlay");

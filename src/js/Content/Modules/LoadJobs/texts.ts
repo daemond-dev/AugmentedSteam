@@ -4,9 +4,12 @@ export function isFirst(row: LoadRow|null, {id}: LoadJob): boolean {
     return row?.jobs.find(({end}) => !end)?.id === id;
 }
 
-export function getProgress({verb, what, next, count, extra, more, games}: Pick<LoadJob, "verb"|"what"|"next"|"count"|"extra"|"more"|"games">): string {
+export function getProgress({verb, what, next, count, extra, more, games, retries}: Pick<LoadJob, "verb"|"what"|"next"|"count"|"extra"|"more"|"games"|"retries">): string {
     const format = (amount: number) => amount.toLocaleString("en-US");
     const start = `${verb === "check" ? "Checking" : "Loading"} ${what}`;
+    if (retries) {
+        return `${start}, waiting for a connection`;
+    }
     return games
         ? `${start}, ${format(games.left)} of ${format(games.total)} games left`
         : `${start}, request ${format(Math.min(next, count - 1) + extra + 1)} of ${format(count + extra + more)}`;
