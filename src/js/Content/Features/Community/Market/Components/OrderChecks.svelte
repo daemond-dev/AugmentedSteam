@@ -6,13 +6,16 @@
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import {checkOrders, isPackHash, type CheckedOrder, type CheckedOrders} from "@Content/Modules/Market/orderCheck";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
+    import type {BookItem} from "@Content/Modules/Market/loadBooks";
+    import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
     import {onMount} from "svelte";
 
     interface Props {
-        steamId: string
+        steamId: string,
+        onchecked: (orders: CheckedOrder[]|null) => void
     }
 
-    let { steamId }: Props = $props();
+    let { steamId, onchecked }: Props = $props();
 
     let node = $state() as HTMLElement;
     let checked: CheckedOrders|null = $state.raw(null);
@@ -35,6 +38,9 @@
     });
     const highest = $derived(orders.filter(({check, bid}) => check.isHighest && !isOld(bid?.loadedAt, now)).length);
     const wasHighest = $derived(orders.filter(({check, bid}) => check.isHighest && isOld(bid?.loadedAt, now)).length);
+    const outdated = $derived.by((): BookItem[] => orders
+        .filter(({check, bid}) => !check.isClosed && (check.isHighest === null || isOld(bid?.loadedAt, now)))
+        .map(({order}) => order));
     const unknown = $derived(orders.filter(({check}) => check.isHighest === null && !check.isClosed).length);
 
     export function isConnected(): boolean {
@@ -64,6 +70,7 @@
             loadedAt = list ? await BuyOrders.getLoadedAt(steamId) : null;
             checked = list ? await checkOrders(steamId, list) : null;
             now = Date.now();
+            onchecked(checked?.orders ?? null);
         } catch (e) {
             console.error(e);
             error = getLoadError(e, "Couldn't check the buy orders. Reload this page to try again.");
@@ -158,7 +165,7 @@
                 {wasHighest.toLocaleString("en-US")} {wasHighest === 1 ? "order was" : "orders were"} at the highest bid when {wasHighest === 1 ? "that bid was" : "those bids were"} loaded, over an hour ago.
             {/if}
             {#if unknown > 0}
-                The highest bid isn't known for {unknown.toLocaleString("en-US")} {unknown === 1 ? "order" : "orders"}. It's saved when you open the item's market page.
+                The highest bid isn't known for {unknown.toLocaleString("en-US")} {unknown === 1 ? "order" : "orders"}.
             {/if}
             {#if checked.itemsLoadedAt === null}
                 Cards you already have aren't marked. Load your items with "Manage items" in your inventory first.
@@ -166,6 +173,7 @@
                 Your items were loaded {formatAge(checked.itemsLoadedAt, now)}.
             {/if}
         </p>
+        <CheckButton what="bids" items={outdated} onupdate={refresh}/>
     {/if}
     {#if isReady && (!checked || (loadedAt !== null && isOld(loadedAt, now)))}
         <p>

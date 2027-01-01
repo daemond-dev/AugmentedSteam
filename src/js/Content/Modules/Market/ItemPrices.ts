@@ -40,13 +40,19 @@ export interface PackPrice {
     loadedAt?: number // only from getKeptPacks
 }
 
+export interface KeptPrice {
+    value: number|null, // null when none were for sale
+    forSale: number|null, // null when that's not known
+    loadedAt: number
+}
+
 function isPack(hash: string): boolean {
     return hash.endsWith(" Booster Pack");
 }
 
 /**
  * Lowest listing of the user's items. Several games share a request. They count as current for an hour and stay saved for a day.
- * Every method except getKeptPacks leaves out what's older than an hour.
+ * Every method except getKept and getKeptPacks leaves out what's older than an hour.
  */
 export default class ItemPrices {
 
@@ -57,6 +63,20 @@ export default class ItemPrices {
         for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
             if (saved.expiry > now && saved.currency === currency) {
                 result[hash] = saved.value;
+            }
+        }
+        return result;
+    }
+
+    /** By market hash, also the ones that are too old to count as current. Only for lists that show the age. */
+    static async getKept(): Promise<Record<string, KeptPrice>> {
+        const oldest = Date.now() - KeepAge;
+        const currency = CurrencyManager.storeCurrency;
+        const result: Record<string, KeptPrice> = {};
+        for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
+            const loadedAt = saved.expiry - MaxAge;
+            if (loadedAt > oldest && saved.currency === currency) {
+                result[hash] = {value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
             }
         }
         return result;

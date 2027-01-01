@@ -26,7 +26,7 @@ export interface OwnListing extends Owner {
 export default class OwnAccounts {
 
     /** Only accounts that opened the Booster Pack Creator, and the one that's signed in. Others can be somebody else's. */
-    private static async getNames(steamId: string): Promise<Map<string, string>> {
+    static async getNames(steamId: string): Promise<Map<string, string>> {
         const saved = await LocalStorage.get("craftable_packs") ?? {};
         return new Map([[steamId, ""], ...Object.entries(saved).map(([id, {name}]): [string, string] => [id, name])]);
     }

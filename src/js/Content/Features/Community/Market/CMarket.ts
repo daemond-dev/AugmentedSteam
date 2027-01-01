@@ -14,6 +14,7 @@ import FGemCost from "@Content/Features/Community/Market/FGemCost";
 import FFoilGemValue from "@Content/Features/Community/Market/FFoilGemValue";
 import FFlipLine from "@Content/Features/Community/Market/FFlipLine";
 import FOrderCheck from "@Content/Features/Community/Market/FOrderCheck";
+import FListingCheck from "@Content/Features/Community/Market/FListingCheck";
 import FReceivedPrices from "@Content/Features/Community/Market/FReceivedPrices";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
@@ -23,6 +24,7 @@ export const enum MarketPage {
     Search,
     Listing,
     BuyOrders,
+    SellListings,
     Other
 }
 
@@ -121,6 +123,8 @@ export default class CMarket extends Context {
             this.currentPage = MarketPage.Search;
         } else if (currentUrl.pathname.match(/\/market\/buyorders\/?$/)) {
             this.currentPage = MarketPage.BuyOrders;
+        } else if (currentUrl.pathname.match(/\/market\/activelistings\/?$/)) {
+            this.currentPage = MarketPage.SellListings;
         } else if ((m = currentUrl.pathname.match(/\/market\/listings\/(\d+)\/([^\/]+)/))) {
             this.currentPage = MarketPage.Listing;
             this.appid = Number(m[1]);
@@ -181,6 +185,7 @@ export async function run(): Promise<void> {
         FFoilGemValue,
         FFlipLine,
         FOrderCheck,
+        FListingCheck,
         FReceivedPrices
     ]);
     context.setReady();

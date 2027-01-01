@@ -3,6 +3,7 @@ import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import getReceivedAmount, {PublisherFee, SteamFee} from "@Content/Modules/Market/getReceivedAmount";
 import {formatPerCard} from "@Content/Modules/Market/packPrice";
+import readPrice from "@Content/Modules/Market/readPrice";
 import SelectorMap from "@Content/SelectorMap";
 import CMarket, {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import Settings from "@Core/Storage/Settings.svelte";
@@ -84,21 +85,13 @@ export default class FReceivedPrices extends Feature<CMarket> {
      * Only the number is replaced, Steam doesn't always put the symbol where the extension does.
      */
     #getReceived(text: string): string {
-        const {symbol, format} = CurrencyManager.getCurrencyInfo(CurrencyManager.storeCurrency);
-        const number = text.match(/\d(?:[\d.,\s'-]*[\d-])?/)?.[0];
-        if (!number || !((symbol && text.includes(symbol)) || text.includes(format.symbolFormat.trim()))) {
+        const price = readPrice(text);
+        if (!price) {
             return "";
         }
 
-        const price = Price.parseFromString(number);
-        // The separators could be different from what's expected. Whole prices can end in "--"
-        const getDigits = (value: string) => value.replaceAll("-", "0").replace(/\D/g, "");
-        if (!price || getDigits(price.formattedValue()) !== getDigits(number)) {
-            return "";
-        }
-
-        const received = getReceivedAmount(Math.round(price.value * 100)) / 100;
-        const result = text.replace(number, () => new Price(received).formattedValue());
+        const received = getReceivedAmount(price.amount) / 100;
+        const result = text.replace(price.number, () => new Price(received).formattedValue());
         // The name in the address is always in English, and known before the item's type
         const isBooster = this.context.appid === 753 && decodeURIComponent(this.context.marketHash).endsWith(" Booster Pack");
         return isBooster ? `${result} · ${formatPerCard(received)}` : result;

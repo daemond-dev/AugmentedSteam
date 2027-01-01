@@ -3,6 +3,7 @@ import Storage, {type StorageSchema} from "./Storage";
 import type {TLogin} from "@Background/Modules/Community/_types";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import type {SeenListing} from "@Content/Modules/Market/SellListings";
 import type {OrderPurchases} from "@Content/Modules/Market/Purchases";
 import type {BadgeVisit} from "@Content/Modules/Community/BadgeVisits";
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
@@ -77,6 +78,10 @@ export interface LocalStorageSchema extends StorageSchema {
     listed_items: Record<string, { // by Steam ID, what each account had up for sale when its items were last loaded
         loadedAt: number,
         items: Record<string, number> // copies by market hash
+    }>,
+    sell_listings: Record<string, { // by Steam ID, seen on that account's own list of sell listings, see SellListings
+        savedAt: number,
+        listings: SeenListing[]
     }>,
     buy_orders_placed: { // also the ones that were filled or cancelled since
         steamId: string,
