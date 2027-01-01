@@ -154,6 +154,38 @@ export default class MarketBids {
         });
     }
 
+    /**
+     * After a copy was sold without a confirmation. At the highest bid or less it went to the buyer with that bid,
+     * and the next copy may get less. Sends nothing.
+     * @param paid By the buyer, in hundredths
+     */
+    static async fillBid(appid: number, marketHash: string, currency: string, paid: number): Promise<void> {
+        await navigator.locks.request(BidsLock, async () => {
+            const key = this.getKey(appid, marketHash);
+            const {[key]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
+            if (!saved || saved.data.currency !== currency || saved.data.amount <= 0 || paid > saved.data.amount) {
+                return;
+            }
+            const data = this.withoutCopy(saved.data);
+            await LocalStorage.set("market_bids", data ? {...others, [key]: {...saved, data}} : others);
+        });
+    }
+
+    /** Null when the next bid isn't known */
+    private static withoutCopy(bid: TMarketBid): TMarketBid|null {
+        const [first, ...rest] = bid.bidSteps ?? [];
+        if (!first) {
+            return null;
+        }
+        const [price, copies] = first;
+        const bidSteps: PriceStep[] = copies > 1 ? [[price, copies - 1], ...rest] : rest;
+        const wanted = bid.wanted === undefined ? undefined : Math.max(0, bid.wanted - 1);
+        if (bidSteps.length === 0 && wanted !== 0) {
+            return null; // only the first prices are saved
+        }
+        return {...bid, bidSteps, amount: bidSteps[0]?.[0] ?? 0, ...wanted === undefined ? {} : {wanted}};
+    }
+
     private static isBook(data: OrderBook): boolean {
         return Number.isFinite(data.amtMaxBuyOrder) && Boolean(data.eCurrency);
     }

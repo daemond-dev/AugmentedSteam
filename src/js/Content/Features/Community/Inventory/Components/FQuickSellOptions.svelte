@@ -26,6 +26,8 @@
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+    import MarketBids from "@Content/Modules/Market/MarketBids";
     import {HTTPError} from "@Core/Errors/Errors";
     import {onDestroy, untrack} from "svelte";
 
@@ -98,9 +100,13 @@
             return;
         }
 
+        const {globalId, contextId, assetId} = item;
+        if (!result.requires_confirmation) {
+            const currency = CurrencyManager.currencyIdToCode(item.walletCurrency);
+            await MarketBids.fillBid(globalId, item.hashName, currency, price).catch(e => console.error(e));
+        }
         marketPrices.delete(`${item.appid}_${item.hashName}`); // the bid can be filled now
 
-        const {globalId, contextId, assetId} = item;
         if (globalId === 753) {
             // The saved list of items still has it
             InventoryApiFacade.removeAsset(user.steamId, assetId, item.hashName).catch(e => console.error(e));

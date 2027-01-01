@@ -138,7 +138,12 @@ export default class SteamCommunityApi extends Api implements MessageHandlerInte
             throw new Error("Failed to retrieve steamID from profile");
         }
 
-        await this.logout(true);
+        if (await LocalStorage.get("cachedUser") === steamId) {
+            // A React page was the first one of this account. Those don't call this, and the currency they saved is its own.
+            await LocalStorage.remove("storeCountry");
+        } else {
+            await this.logout(true);
+        }
 
         const value = {steamId, profilePath};
         await LocalStorage.set("login", value);

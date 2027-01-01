@@ -62,10 +62,10 @@ export default class ItemPrices {
         const currency = CurrencyManager.storeCurrency;
         const result: ItemPriceMap = {};
         const times: Record<string, number> = {};
-        for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
-            if (saved.expiry > now && saved.currency === currency) {
-                result[hash] = saved.value;
-                times[hash] = saved.expiry - MaxAge;
+        for (const [hash, {value, loadedAt}] of Object.entries(await this.getKept())) {
+            if (loadedAt + MaxAge > now) {
+                result[hash] = value;
+                times[hash] = loadedAt;
             }
         }
         for (const [hash, bid] of Object.entries(await MarketBids.getAllKept(753))) {
@@ -76,7 +76,10 @@ export default class ItemPrices {
         return result;
     }
 
-    /** By market hash, also the ones that are too old to count as current. Only for lists that show the age. */
+    /**
+     * By market hash, also the ones that are too old to count as current. Only for lists that show the age.
+     * Packs, badges and the Boosters page load the normal cards of whole games with the same search, see CardValues.
+     */
     static async getKept(): Promise<Record<string, KeptPrice>> {
         const oldest = Date.now() - KeepAge;
         const currency = CurrencyManager.storeCurrency;
@@ -85,6 +88,13 @@ export default class ItemPrices {
             const loadedAt = saved.expiry - MaxAge;
             if (loadedAt > oldest && saved.currency === currency) {
                 result[hash] = {value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
+            }
+        }
+        for (const {cards, loadedAt} of (await CardValues.getKept()).values()) {
+            for (const {hash, price, forSale} of cards) {
+                if (loadedAt > (result[hash]?.loadedAt ?? 0)) {
+                    result[hash] = {value: price / 100, forSale: forSale ?? null, loadedAt};
+                }
             }
         }
         return result;

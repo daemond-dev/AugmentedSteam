@@ -239,6 +239,9 @@
                 error = getErrorMessage(e, currentName);
             }
         } finally {
+            if (kind === "run" && action === "sell") {
+                await readSaved().catch(e => console.error(e)); // the copies that are left go to the next bid
+            }
             progress = null;
             abort = null;
             task = null;
@@ -415,6 +418,8 @@
             return source ? [[item.hash, source] as const] : [];
         }));
 
+        const paid = new Map(ready.map(({item, quote}) => [item.hash, quote.paid]));
+
         doneCopies = 0;
         doneValue = 0;
         unconfirmed = 0;
@@ -448,6 +453,9 @@
                         await ItemActions.turnIntoGems(user, job.item, job.assetId, job.value, signal);
                     } else if (await ItemActions.sell(user, job.assetId, job.value, signal, checkPause)) {
                         unconfirmed++;
+                    } else {
+                        // The sale went through, whatever happens here
+                        await MarketBids.fillBid(753, job.item.hash, CurrencyManager.storeCurrency, paid.get(job.item.hash)!).catch(e => console.error(e));
                     }
                 } catch (e) {
                     // How Steam answers a wrong number of gems isn't known, an error status without a reason can be that too.

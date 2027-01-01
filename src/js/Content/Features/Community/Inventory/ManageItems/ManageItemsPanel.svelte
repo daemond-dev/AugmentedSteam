@@ -211,8 +211,12 @@
 
     async function checkItems(): Promise<void> {
         if (readAt < returnedAt || readAt < Date.now() - MaxAge) {
+            const since = returnedAt;
             try {
                 await loadItems(true);
+                if (readAt < since) {
+                    await loadItems(true); // the first one was started by another tab, before the user came back
+                }
             } catch (e) {
                 console.error(e);
                 throw new Error(getErrorMessage(e));

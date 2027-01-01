@@ -5,6 +5,7 @@ import type {IOrderBookResponse} from "@Content/Features/Community/Inventory/Com
 import BuyOrders, {type SteamBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import {isSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Settings from "@Core/Storage/Settings.svelte";
 
@@ -70,7 +71,12 @@ export default class FBuyOrders extends Feature<Context> {
             }
             // One after another, an order can be filled right after it's placed
             this.#queue = this.#queue
-                .then(() => event.type === "list" ? this.#saveReply(event) : this.#handle(event).then(() => true))
+                .then(async () => {
+                    if (!await isSameAccount(this.context.user.steamId)) {
+                        return false;
+                    }
+                    return event.type === "list" ? this.#saveReply(event) : this.#handle(event).then(() => true);
+                })
                 .catch(e => {
                     console.error(e);
                     return true;

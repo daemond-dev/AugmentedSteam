@@ -91,9 +91,8 @@ export default class MarketPrices {
         let priceHigh = bid.lowestListing;
 
         if (priceHigh > 0) {
-            const diff = Settings.quickinv_diff;
-            priceHigh = Math.max((priceHigh / 100) + Number(diff), 0);
-            priceHigh = Number(priceHigh.toFixed(2)) * 100;
+            // Steam's fee function compares amounts with ==, so a fraction of a cent gives another price
+            priceHigh = Math.max(Math.round(priceHigh + Number(Settings.quickinv_diff) * 100), 0);
         }
 
         return await SteamFacade.getMarketPrices(

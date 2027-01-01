@@ -14,8 +14,13 @@ export default class OtherAccountError extends Error {
  * Every page saves who it was opened with. A page without a sign-in saves "0", the store and the community each have their own.
  */
 export async function requireSameAccount(steamId: string): Promise<void> {
-    const current = await LocalStorage.get("cachedUser");
-    if (current && current !== "0" && current !== steamId) {
+    if (!await isSameAccount(steamId)) {
         throw new OtherAccountError();
     }
+}
+
+/** For what Steam's own page loads. It keeps loading after someone else signed in. */
+export async function isSameAccount(steamId: string): Promise<boolean> {
+    const current = await LocalStorage.get("cachedUser");
+    return !current || current === "0" || current === steamId;
 }
