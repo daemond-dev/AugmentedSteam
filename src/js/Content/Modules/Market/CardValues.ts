@@ -1,3 +1,5 @@
+import {KeepAge} from "@Content/Modules/Market/age";
+import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import CardNames from "@Content/Modules/Market/CardNames";
@@ -8,7 +10,6 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 const LockName = "as_card_values";
 const LoadLockName = "as_load_card_values";
 const MaxAge = 60 * 60 * 1000;
-const KeepAge = 24 * 60 * 60 * 1000;
 const MaxGames = 40; // per request, keeps the address short
 
 /** A normal card with its lowest listing */
@@ -18,6 +19,12 @@ export interface PricedCard {
     forSale?: number // copies at any price, not saved by older versions
 }
 
+export interface KeptCards {
+    cards: PricedCard[],
+    loadedAt: number,
+    staleAt: number // when the card that sells most often should be loaded again
+}
+
 export interface CardGame {
     appid: number,
     setSize: number
@@ -25,7 +32,7 @@ export interface CardGame {
 
 /**
  * The cards of a game that are for sale. As many games share a request as their cards fit in one.
- * They count as current for an hour and stay saved for a day, only getKept returns the older ones.
+ * They count as current for an hour and stay saved until newer ones come, only getKept returns the older ones.
  */
 export default class CardValues {
 
@@ -42,14 +49,19 @@ export default class CardValues {
     }
 
     /** Also the ones that are too old to count as current, each with the time it was loaded. Only for lists that show the age. */
-    static async getKept(): Promise<Map<number, {cards: PricedCard[], loadedAt: number}>> {
+    static async getKept(): Promise<Map<number, KeptCards>> {
         const oldest = Date.now() - KeepAge;
+        const getStaleAge = await getStaleAges(753);
         const currency = CurrencyManager.storeCurrency;
-        const result: Map<number, {cards: PricedCard[], loadedAt: number}> = new Map();
+        const result: Map<number, KeptCards> = new Map();
         for (const [appid, saved] of Object.entries(await LocalStorage.get("card_values") ?? {})) {
             const loadedAt = saved.expiry - MaxAge;
             if (loadedAt > oldest && saved.currency === currency && saved.cards) {
-                result.set(Number(appid), {cards: saved.cards, loadedAt});
+                result.set(Number(appid), {
+                    cards: saved.cards,
+                    loadedAt,
+                    staleAt: loadedAt + Math.min(...(saved.cards.length > 0 ? saved.cards : [{hash: ""}]).map(({hash}) => getStaleAge(hash)))
+                });
             }
         }
         return result;

@@ -1,11 +1,12 @@
 import type {InventoryItem, InventorySummary} from "@Background/Modules/Inventory/_types";
 import BadgeBidsBar from "@Content/Features/Community/Badges/Components/BadgeBidsBar.svelte";
-import findCards, {type BadgeRow} from "@Content/Features/Community/Badges/badgeCards";
+import findCards, {canPrice, type BadgeRow} from "@Content/Features/Community/Badges/badgeCards";
 import getBadgeCost, {type BadgeCost} from "@Content/Features/Community/Badges/badgeCost";
 import checkBadge, {isCardName, isNormalCard, type BadgeBids} from "@Content/Features/Community/Badges/badgeBids";
 import {eachGameRow, getBadgeBar, getBadgeName, getCollected, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+import {SavedPages} from "@Content/Features/Community/Badges/badgeListState";
 import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
 import {getItemRequests, getItemsError} from "@Content/Modules/Community/itemsLoad";
@@ -13,12 +14,16 @@ import Feature from "@Content/Modules/Context/Feature";
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import CardNames from "@Content/Modules/Market/CardNames";
 import CardSets from "@Content/Modules/Market/CardSets";
-import CardValues, {type CardGame, type PricedCard} from "@Content/Modules/Market/CardValues";
+import type {CardPrice} from "@Content/Modules/Market/CardPrices";
+import CardValues, {type CardGame} from "@Content/Modules/Market/CardValues";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import type {BookItem} from "@Content/Modules/Market/loadBooks";
+import {OrderMaxAge} from "@Content/Modules/Market/MarketBids";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import Purchases from "@Content/Modules/Market/Purchases";
-import {FreshAge, isOld} from "@Content/Modules/Market/age";
+import {isStale, ListAge, StaleAges} from "@Content/Modules/Market/age";
+import {getStaleAges, type GetStaleAge} from "@Content/Modules/Market/marketSpeed";
+import checkOrder from "@Content/Modules/Market/orderCheck";
 import {getCurrentItems, type CurrentItems} from "@Content/Modules/Market/savedMarket";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
@@ -39,12 +44,14 @@ export interface TimeRange {
 export interface BidsSummary {
     hasBadges: boolean, // some that can still be made
     ordersAt: number|null, // when the buy orders were loaded, null when they never were
-    isCurrent: boolean, // false when they're too old to show anything with
+    isCurrent: boolean, // false when they should be loaded again. What they say is shown anyway.
     orderRequests: number|null, // null when it isn't known how many orders there are
-    unchecked: BookItem[], // the ones without a current bid, on badges where that decides the outline
+    unchecked: BookItem[], // the ones without a current bid, on badges where that decides the outline. The ones that likely changed come first.
+    allBids: BookItem[], // every bid that wasn't checked a few minutes ago, in the same order
     bidsAt: TimeRange|null, // when the bids behind the outlines were loaded, null when none were
     costsAt: TimeRange|null,
     allCosts: (TimeRange & { // the last time they were known for every unfinished badge. Null when they never were, and when all those are in the list.
+        staleAt: number,
         canShow: boolean // their pages are saved, so showing them sends nothing
     })|null,
     unnamed: CardGame[], // with an order that can be for a background
@@ -54,8 +61,8 @@ export interface BidsSummary {
     unmatched: number, // badges whose cards don't agree with what's saved
     unmatchedByAge: number, // the ones of those that are older than the user's items. Loading the items again doesn't help there.
     outdated: number, // badges that need newer items, because they don't show all their cards
-    unpriced: CardGame[], // no prices were loaded in the last day. Only where it's known which cards are missing, here and below.
-    outdatedPrices: CardGame[], // loaded more than an hour ago
+    unpriced: CardGame[], // no prices were ever loaded. Only where it's known which cards are missing, here and below.
+    outdatedPrices: CardGame[], // one of them should be loaded again
     itemsAt: number|null, // when the user's items were loaded, null when there are none
     itemRequests: number|null, // for loading them again, null when that isn't known
     areItemsTooMany: boolean, // they were loaded before, but there were too many to save
@@ -124,8 +131,8 @@ export default class FBadgeBids extends Feature<CBadges> {
     async #refresh(useLatest: boolean): Promise<BidsSummary> {
         const {steamId} = this.context.user;
         const [latest, ordersAt] = await Promise.all([BuyOrders.getLatest(steamId), BuyOrders.getLoadedAt(steamId)]);
-        const orders = useLatest ? latest : await BuyOrders.getSaved(steamId);
-        const [inventory, getItem, names, markets, sales, others, prices, visits, purchases] = await Promise.all([
+        const isCurrent = useLatest ? latest !== null : await BuyOrders.getSaved(steamId, ListAge) !== null;
+        const [inventory, getItem, names, markets, sales, others, prices, visits, purchases, getStaleAge] = await Promise.all([
             this.#getInventory(steamId),
             getCurrentItems(CommunityAppid),
             CardNames.getSaved(),
@@ -134,7 +141,8 @@ export default class FBadgeBids extends Feature<CBadges> {
             this.#getOthers(steamId),
             CardValues.getKept(),
             BadgeVisits.getAll(steamId),
-            Purchases.get(steamId)
+            Purchases.get(steamId),
+            getStaleAges(CommunityAppid)
         ]);
         const items = inventory && this.#groupByGame(inventory.items.filter(isNormalCard), ({hash}) => parseInt(hash));
         const isCard = (hash: string, size: number): boolean|null => {
@@ -144,16 +152,17 @@ export default class FBadgeBids extends Feature<CBadges> {
         const purchasesByGame = this.#groupByGame(purchases, ({marketHash}) => parseInt(marketHash));
         const now = Date.now();
         const ordersByGame = this.#groupByGame(
-            orders?.filter(({appid}) => appid === CommunityAppid) ?? [],
+            latest?.filter(({appid}) => appid === CommunityAppid) ?? [],
             ({marketHash}: TBuyOrder) => parseInt(marketHash)
         );
 
         const summary: BidsSummary = {
             hasBadges: false,
             ordersAt,
-            isCurrent: orders !== null,
+            isCurrent,
             orderRequests: latest && BuyOrders.getRequests(latest.length),
             unchecked: [],
+            allBids: [],
             bidsAt: null,
             costsAt: null,
             allCosts: null,
@@ -170,10 +179,14 @@ export default class FBadgeBids extends Feature<CBadges> {
             itemRequests: inventory && getItemRequests(inventory, (await LocalStorage.get("listed_items"))?.[steamId]?.items ?? {}),
             hasOtherPages: this.context.hasUnloadedUnfinished,
             areItemsTooMany: !inventory && (await LocalStorage.get("inventory_counts"))?.steamId === steamId,
-            changesAt: orders && ordersAt ? ordersAt + FreshAge : Infinity
+            changesAt: isCurrent && ordersAt ? ordersAt + ListAge : Infinity
         };
         const bidTimes: number[] = [];
         const costTimes: number[] = [];
+        const unchecked: TBuyOrder[] = [];
+        const all: TBuyOrder[] = [];
+        let costsStaleAt = Infinity;
+        const oldPages: Set<number> = new Set(); // the same saved ones would come back after a reload
         for (const [row, appid] of eachGameRow()) {
             let result: BadgeBids|null = null;
             let cost: BadgeCost|null = null;
@@ -200,26 +213,36 @@ export default class FBadgeBids extends Feature<CBadges> {
                 }
                 // A finished badge without cards costs as much as the whole set, and nothing says the user wants it again
                 const isWanted = isUnfinished(row);
-                if (price && isWanted) {
-                    cost = getBadgeCost(cards, {...price, cards: this.#getListed(price, names[appid] ?? [], getItem)}, names[appid] ?? [], now);
+                if (isWanted) {
+                    cost = getBadgeCost(cards, price ?? null, hash => this.#getPrice(getItem(hash).listing), getStaleAge, names[appid] ?? [], now);
                 }
+                const isPriced = isWanted && cards.missing > 0 && canPrice(cards, now);
+                const costAt = cost?.loadedAt ?? price?.loadedAt ?? null;
+                const staleAt = cost?.staleAt ?? price?.staleAt ?? 0;
                 if (result?.hasUnknownTypes && !names[appid]) {
                     summary.unnamed.push({appid, setSize: badge.size});
                 }
-                if (isWanted && cards.state === "certain" && cards.missing > 0 && (!price || isOld(price.loadedAt, now))) {
-                    summary[price ? "outdatedPrices" : "unpriced"].push({appid, setSize: badge.size});
+                if (isPriced && (costAt === null || isStale({staleAt}, now))) {
+                    summary[costAt === null ? "unpriced" : "outdatedPrices"].push({appid, setSize: badge.size});
                 }
-                if (isWanted && cards.state === "certain" && cards.missing > 0 && price) {
-                    costTimes.push(price.loadedAt);
+                if (isPriced && costAt !== null) {
+                    costTimes.push(costAt);
+                    costsStaleAt = Math.min(costsStaleAt, staleAt);
                 }
-                const need = result?.needsItems ?? (isWanted && cards.state !== "certain" ? cards.state : null);
+                const need = result?.needsItems ?? (isWanted && !canPrice(cards, now) ? cards.state as "age"|"page" : null);
                 summary.unmatched += Number(need === "page");
-                summary.unmatchedByAge += Number(need === "page" && (inventory?.loadedAt ?? 0) > pageTimes[0]!);
+                if (need === "page" && (inventory?.loadedAt ?? 0) > pageTimes[0]!) {
+                    summary.unmatchedByAge++;
+                    if (rowTime !== null) {
+                        oldPages.add(rowTime);
+                    }
+                }
                 summary.outdated += Number(need === "age");
                 summary.changesAt = Math.min(summary.changesAt, cost?.changesAt ?? Infinity, cards.changesAt);
             }
             if (result) {
-                summary.unchecked.push(...result.unchecked.map(order => ({...order, newerThan: getItem(order.marketHash).outdatedBidAt ?? undefined})));
+                unchecked.push(...result.unchecked);
+                all.push(...result.orders);
                 bidTimes.push(...result.checkedAt);
                 summary.bids++;
                 summary.outbid += Number(result.state === "outbid");
@@ -228,9 +251,16 @@ export default class FBadgeBids extends Feature<CBadges> {
             }
             this.#mark(row, result, cost);
         }
+        const bids = this.#sortBids(all, getItem, getStaleAge, now);
+        const toCheck = new Set(unchecked.map(({marketHash}) => marketHash));
+        summary.unchecked = bids.filter(({marketHash}) => toCheck.has(marketHash));
+        summary.allBids = bids.filter(({newerThan}) => newerThan === undefined || newerThan <= now - OrderMaxAge);
+        for (const loadedAt of oldPages) {
+            await SavedPages.remove(loadedAt).catch(e => console.error(e));
+        }
         summary.bidsAt = this.#getRange(bidTimes);
         summary.costsAt = this.#getRange(costTimes);
-        summary.allCosts = await this.#updateAllCosts(steamId, summary).catch(e => {
+        summary.allCosts = await this.#updateAllCosts(steamId, summary, costsStaleAt).catch(e => {
             console.error(e);
             return null;
         });
@@ -238,24 +268,35 @@ export default class FBadgeBids extends Feature<CBadges> {
     }
 
     /** The list starts with one page again when it's opened the next time. This remembers that the others were loaded. */
-    async #updateAllCosts(steamId: string, {costsAt, unpriced, outdatedPrices, hasOtherPages}: BidsSummary): Promise<BidsSummary["allCosts"]> {
+    async #updateAllCosts(steamId: string, {costsAt, unpriced, outdatedPrices, hasOtherPages}: BidsSummary, staleAt: number): Promise<BidsSummary["allCosts"]> {
         if (hasOtherPages) {
             const last = (await LocalStorage.get("badge_costs"))?.[steamId];
-            return last ? {oldest: last.oldest, newest: last.newest, canShow: await this.context.canShowSaved(last)} : null;
+            return last ? {oldest: last.oldest, newest: last.newest, staleAt: last.staleAt ?? last.oldest + StaleAges.daily, canShow: await this.context.canShowSaved(last)} : null;
         }
         const list = this.context.listPages;
         if (list && costsAt && unpriced.length === 0 && outdatedPrices.length === 0) {
-            await LocalStorage.set("badge_costs", {...await LocalStorage.get("badge_costs"), [steamId]: {...costsAt, ...list}});
+            await LocalStorage.set("badge_costs", {...await LocalStorage.get("badge_costs"), [steamId]: {...costsAt, staleAt, ...list}});
         }
         return null;
     }
 
-    /** The prices of the game's search, or what was loaded about one of its cards since then */
-    #getListed(price: {cards: PricedCard[], loadedAt: number}, names: string[], getItem: CurrentItems): PricedCard[] {
-        return Array.from(new Set([...price.cards.map(({hash}) => hash), ...names])).flatMap(hash => {
-            const {listing} = getItem(hash);
-            return listing?.price && listing.loadedAt && listing.loadedAt >= price.loadedAt ? [{hash, price: listing.price}] : [];
-        });
+    /**
+     * The ones that were never checked come first, then those that are old for how often the item sells.
+     * A bid that's known to be beaten usually still is, so those come last.
+     */
+    #sortBids(orders: TBuyOrder[], getItem: CurrentItems, getStaleAge: GetStaleAge, now: number): BookItem[] {
+        return orders.map(order => {
+            const {bid, outdatedBidAt} = getItem(order.marketHash);
+            return {
+                item: {...order, newerThan: outdatedBidAt ?? bid?.loadedAt},
+                isOutbid: bid !== null && checkOrder(order, {bid}).outbid !== null,
+                age: bid ? (now - bid.loadedAt) / Math.max(getStaleAge(order.marketHash), bid.staleAt - bid.loadedAt) : Infinity
+            };
+        }).sort((a, b) => Number(a.isOutbid) - Number(b.isOutbid) || (a.age === b.age ? 0 : b.age - a.age)).map(({item}) => item);
+    }
+
+    #getPrice(listing: ReturnType<CurrentItems>["listing"]): CardPrice|null {
+        return listing?.loadedAt ? {price: listing.price, loadedAt: listing.loadedAt} : null;
     }
 
     #getRange(times: number[]): TimeRange|null {

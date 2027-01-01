@@ -996,6 +996,131 @@
         }
     });
 
+    /* ---------- Items for another account of the user, asked for by FFillGems ---------- */
+
+    const GemsPerSack = 1000;
+    const SackHash = "753-Sack of Gems";
+    const GemsHash = "753-Gems";
+
+    const getCopies = item => Number(item.original_amount ?? item.amount ?? 1);
+
+    /** The items of each market hash, once there are enough of them or nothing more to load. Null when it can't be loaded. */
+    async function findItems(hashes, isEnough) {
+        const getInventory = () => UserYou.GetContext(753, 6)?.inventory;
+        TradePageSelectInventory(UserYou, 753, "6");
+        const getLoader = () => loaders.get("false_753_6");
+        while (!getInventory() || getInventory().BIsPendingInventory()) {
+            if (getLoader()?.hasFailed && !getLoader().isLoading) {
+                return null;
+            }
+            await sleep(200);
+        }
+
+        const find = () => {
+            const found = new Map(hashes.map(hash => [hash, []]));
+            const {rgInventory} = getInventory();
+            for (const id of Object.keys(rgInventory ?? {})) {
+                found.get(rgInventory[id].market_hash_name)?.push(rgInventory[id]);
+            }
+            return found;
+        };
+
+        const loader = getLoader();
+        // A saved copy can have items that are used up by now, or miss new ones
+        if (loader?.isSaved && !loader.isLoading && (loader.isChanged || (loader.next === null && !isEnough(find())))) {
+            await loader.reload();
+        }
+        while (loader && !isEnough(find()) && (loader.isLoading || loader.next !== null)) {
+            if (loader.hasFailed || loader.isStopped) {
+                return {found: find(), isPart: true};
+            }
+            loader.needMore(1);
+            await sleep(200);
+        }
+        return {found: find(), isPart: Boolean(loader?.hasFailed)};
+    }
+
+    async function fillOffer({from, to, kind, amount, items}) {
+        const answer = {sacks: 0, gems: 0, items: 0, problem: null};
+        if (from !== g_steamID || to !== g_ulTradePartnerSteamID) {
+            return {...answer, problem: "account"};
+        }
+        const isEmpty = () => getOffered(false).length === 0 && getOffered(true).length === 0;
+        if (!isEmpty()) {
+            return {...answer, problem: "offer"};
+        }
+
+        const count = (found, hash) => {
+            let total = 0;
+            for (const item of found.get(hash)) {
+                total += getCopies(item);
+            }
+            return total;
+        };
+        /** How many of each go in */
+        const getWanted = found => {
+            if (kind === "items") {
+                return new Map(items.map(item => [item.hash, Math.min(item.count, count(found, item.hash))]));
+            }
+            const sacks = kind === "gems" ? 0 : Math.min(kind === "sacks" ? amount : Math.floor(amount / GemsPerSack), count(found, SackHash));
+            const left = kind === "sacks" ? 0 : amount - sacks * GemsPerSack;
+            return new Map([[SackHash, sacks], [GemsHash, Math.min(left, count(found, GemsHash))]]);
+        };
+        const isEnough = found => {
+            let total = 0;
+            getWanted(found).forEach((copies, hash) => {
+                total += kind === "value" && hash === SackHash ? copies * GemsPerSack : copies;
+            });
+            return total >= amount;
+        };
+
+        const result = await findItems(kind === "items" ? items.map(({hash}) => hash) : [SackHash, GemsHash], isEnough);
+        if (!result) {
+            return {...answer, problem: "load"};
+        }
+        if (!isEmpty()) {
+            return {...answer, problem: "offer"}; // the user picked something in the meantime
+        }
+
+        const {found, isPart} = result;
+        getWanted(found).forEach((copies, hash) => {
+            let left = copies;
+            for (const item of found.get(hash)) {
+                const part = Math.min(left, getCopies(item));
+                if (part <= 0) {
+                    break;
+                }
+                SetStackableItemInTrade(item, part);
+                left -= part;
+            }
+        });
+        // What's in the offer now, Steam's code can refuse an item
+        const offered = new Map(getOffered(false).map(asset => [String(asset.assetid), Number(asset.amount)]));
+        found.forEach((list, hash) => {
+            const type = kind === "items" ? "items" : hash === SackHash ? "sacks" : "gems";
+            for (const item of list) {
+                answer[type] += offered.get(String(item.id)) ?? 0;
+            }
+        });
+        return {...answer, problem: isPart && !isEnough(found) ? "load" : null};
+    }
+
+    document.addEventListener("as_trade_fill", async({detail}) => {
+        let result;
+        try {
+            const end = Date.now() + 10 * 1000;
+            while (!(window.g_bTradeOffer && window.UserYou?.GetContext(753, 6)) && Date.now() < end) {
+                await sleep(100);
+            }
+            document.dispatchEvent(new CustomEvent("as_trade_fill_state", {detail: "null"})); // it's on its way
+            result = await fillOffer(JSON.parse(detail));
+        } catch (e) {
+            console.error(e);
+            result = {sacks: 0, gems: 0, items: 0, problem: "load"};
+        }
+        document.dispatchEvent(new CustomEvent("as_trade_fill_state", {detail: JSON.stringify(result)}));
+    });
+
     /* ---------- Replacing Steam's functions ---------- */
 
     let isPatched = false;

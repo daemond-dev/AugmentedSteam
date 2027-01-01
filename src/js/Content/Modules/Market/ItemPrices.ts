@@ -1,7 +1,10 @@
+import {KeepAge} from "@Content/Modules/Market/age";
+import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
+import CardPrices from "@Content/Modules/Market/CardPrices";
 import CardValues from "@Content/Modules/Market/CardValues";
 import {SackHash} from "@Content/Modules/Market/GemCosts";
 import MarketBids from "@Content/Modules/Market/MarketBids";
@@ -11,7 +14,6 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_item_prices";
 const MaxAge = 60 * 60 * 1000;
-const KeepAge = 24 * 60 * 60 * 1000;
 const GamesPerSearch = 60; // keeps the address short
 export const PacksPerSearch = GamesPerSearch; // one for each game, so they fit on one page
 
@@ -37,13 +39,15 @@ export interface PackPrice {
     hash: string,
     value: number|null, // null when none are for sale
     forSale: number|null, // null when that's not known
-    loadedAt?: number // only from getKeptPacks
+    loadedAt?: number, // only from getKeptPacks, like the next one
+    staleAt?: number // when it should be loaded again
 }
 
 export interface KeptPrice {
     value: number|null, // null when none were for sale
     forSale: number|null, // null when that's not known
-    loadedAt: number
+    loadedAt: number,
+    staleAt: number // when it should be loaded again
 }
 
 function isPack(hash: string): boolean {
@@ -51,7 +55,7 @@ function isPack(hash: string): boolean {
 }
 
 /**
- * Lowest listing of the user's items. Several games share a request. They count as current for an hour and stay saved for a day.
+ * Lowest listing of the user's items. Several games share a request. They count as current for an hour and stay saved until newer ones come.
  * Every method except getKept and getKeptPacks leaves out what's older than an hour.
  */
 export default class ItemPrices {
@@ -84,17 +88,19 @@ export default class ItemPrices {
         const oldest = Date.now() - KeepAge;
         const currency = CurrencyManager.storeCurrency;
         const result: Record<string, KeptPrice> = {};
-        const [prices, games, sack] = await Promise.all([LocalStorage.get("item_prices"), CardValues.getKept(), MarketBids.getKeptSack()]);
+        const [prices, games, sack, getStaleAge] = await Promise.all([
+            LocalStorage.get("item_prices"), CardValues.getKept(), MarketBids.getKeptSack(), getStaleAges(753)
+        ]);
         for (const [hash, saved] of Object.entries(prices ?? {})) {
             const loadedAt = saved.expiry - MaxAge;
             if (loadedAt > oldest && saved.currency === currency) {
-                result[hash] = {value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
+                result[hash] = {value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt, staleAt: loadedAt + getStaleAge(hash)};
             }
         }
         for (const {cards, loadedAt} of games.values()) {
             for (const {hash, price, forSale} of cards) {
                 if (loadedAt > (result[hash]?.loadedAt ?? 0)) {
-                    result[hash] = {value: price / 100, forSale: forSale ?? null, loadedAt};
+                    result[hash] = {value: price / 100, forSale: forSale ?? null, loadedAt, staleAt: loadedAt + getStaleAge(hash)};
                 }
             }
         }
@@ -104,7 +110,8 @@ export default class ItemPrices {
             result[SackHash] = {
                 value: isListed ? sack.lowestListing / 100 : null,
                 forSale: isListed ? sack.forSale ?? null : 0,
-                loadedAt: sack.loadedAt
+                loadedAt: sack.loadedAt,
+                staleAt: sack.staleAt
             };
         }
         return result;
@@ -132,6 +139,7 @@ export default class ItemPrices {
     static async getKeptPacks(): Promise<Map<number, PackPrice>> {
         const oldest = Date.now() - KeepAge;
         const currency = CurrencyManager.storeCurrency;
+        const getStaleAge = await getStaleAges(753);
         const newest: Map<number, PackPrice> = new Map();
         const listed: Map<number, PackPrice> = new Map();
         for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
@@ -140,7 +148,7 @@ export default class ItemPrices {
                 continue;
             }
             const appid = parseInt(hash);
-            const pack = {hash, value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
+            const pack = {hash, value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt, staleAt: loadedAt + getStaleAge(hash)};
             const isNewer = (known: PackPrice|undefined) => !known || loadedAt > known.loadedAt!;
             if (isNewer(newest.get(appid)) || (loadedAt === newest.get(appid)!.loadedAt && saved.value !== null)) {
                 newest.set(appid, pack);
@@ -161,11 +169,19 @@ export default class ItemPrices {
                 Object.entries(await LocalStorage.get("item_prices") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
             );
             for (const [hash, value] of Object.entries(prices)) {
+                const known = saved[hash];
+                if (known && known.currency === currency && known.expiry > expiry) {
+                    continue; // a page the browser kept can be older than what's saved
+                }
                 const forSale = counts.get(hash);
                 saved[hash] = {value, currency, expiry, ...forSale === undefined ? {} : {forSale}};
             }
             await LocalStorage.set("item_prices", saved);
         });
+        await CardPrices.save(
+            Object.fromEntries(Object.entries(prices).map(([hash, value]) => [hash, value === null ? null : Math.round(value * 100)])),
+            currency, expiry - MaxAge
+        );
 
         await MarketBids.forgetMissing(753, assets.map(({strHash}) => strHash));
 
@@ -188,9 +204,9 @@ export default class ItemPrices {
         return result;
     }
 
-    /** Badge pages load the same prices */
-    static async saveFromSearch(assets: TMarketSearchAsset[]): Promise<void> {
-        await this.save(this.parse(assets), assets);
+    /** Badge pages load the same prices, and Steam's own search page */
+    static async saveFromSearch(assets: TMarketSearchAsset[], loadedAt: number = Date.now()): Promise<void> {
+        await this.save(this.parse(assets), assets, loadedAt + MaxAge);
     }
 
     /**

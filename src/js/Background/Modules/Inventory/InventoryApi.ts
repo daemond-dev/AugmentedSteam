@@ -188,7 +188,7 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
 
     /**
      * @param refresh Without it, saved items are returned no matter how old they are,
-     * unless they're being loaded right now
+     * unless they're being loaded right now or a booster pack was made since
      */
     private async getItems(refresh: boolean): Promise<InventorySummary> {
         const steamId = await getCurrentAccount();
@@ -199,8 +199,12 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         if (!refresh) {
             const saved = await LocalStorage.get("inventory");
             if (saved?.steamId === steamId) {
-                return this.loading?.steamId === steamId
-                    ? this.loading.summary.catch(() => saved)
+                if (this.loading?.steamId === steamId) {
+                    return this.loading.summary.catch(() => saved);
+                }
+                const madeAt = (await LocalStorage.get("packs_made"))?.[steamId] ?? 0;
+                return madeAt > (saved.startedAt ?? saved.loadedAt)
+                    ? this.loadOnce(steamId).catch(() => saved)
                     : saved;
             }
         }

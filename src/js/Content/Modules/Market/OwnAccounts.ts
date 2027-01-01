@@ -1,4 +1,5 @@
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import {KeepAge} from "@Content/Modules/Market/age";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const CommunityAppid = 753;
@@ -13,6 +14,19 @@ interface Owner {
 
 /** A buy order of one of the user's accounts. It can be filled or cancelled since. */
 export interface OwnOrder extends Owner, Pick<TBuyOrder, "price"|"quantity"|"currency"|"placedAt"> {}
+
+/**
+ * Whether a bid that was loaded then can be this order. The order was still there at most a day before that.
+ * @param bid Without a time it was just loaded
+ */
+export function canBeBid({price, currency, loadedAt}: OwnOrder, bid: {amount: number, currency: string, loadedAt?: number}): boolean {
+    return price === bid.amount && isInBids({currency, loadedAt}, bid);
+}
+
+/** The same for an order at any price, it's somewhere in the counts that came with the bid */
+export function isInBids({currency, loadedAt}: Pick<OwnOrder, "currency"|"loadedAt">, bid: {currency: string, loadedAt?: number}): boolean {
+    return currency === bid.currency && loadedAt > (bid.loadedAt ?? Date.now()) - Day;
+}
 
 /** What one of the user's accounts had for sale when its items were loaded */
 export interface OwnListing extends Owner {
@@ -35,8 +49,13 @@ export default class OwnAccounts {
         map.set(hash, [...map.get(hash) ?? [], value]);
     }
 
+    /** Of Steam items, however long ago. Only to tell them from the bids of others, which are kept as long. See canBeBid. */
+    static getAllOrders(steamId: string): Promise<Map<string, OwnOrder[]>> {
+        return this.getOrders(steamId, KeepAge);
+    }
+
     /** Of Steam items, less than a day old. The account that's signed in comes first. */
-    static async getOrders(steamId: string): Promise<Map<string, OwnOrder[]>> {
+    static async getOrders(steamId: string, maxAge: number = Day): Promise<Map<string, OwnOrder[]>> {
         const current = await LocalStorage.get("buy_orders");
         const lists = {...await LocalStorage.get("buy_orders_others")};
         if (current?.loadedAt) {
@@ -54,7 +73,7 @@ export default class OwnAccounts {
             }
             for (const {appid, marketHash, price, quantity, currency, placedAt} of list.orders) {
                 const loadedAt = Math.max(list.loadedAt, placedAt ?? 0); // it can be added to an older list
-                if (appid === CommunityAppid && quantity > 0 && loadedAt > Date.now() - Day) {
+                if (appid === CommunityAppid && quantity > 0 && loadedAt > Date.now() - maxAge) {
                     this.add(result, marketHash, {steamId: id, name, loadedAt, price, quantity, currency, placedAt});
                 }
             }

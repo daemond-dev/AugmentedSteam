@@ -2,10 +2,11 @@
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import PackOptions from "@Content/Features/Community/Inventory/ManageItems/PackOptions.svelte";
+    import SendPacks from "@Content/Features/Community/Inventory/ManageItems/SendPacks.svelte";
     import type {OwnedPack} from "@Content/Features/Community/Inventory/ManageItems/packValues";
     import {type BadgeLevelMap, MaxLevel} from "@Content/Modules/Community/BadgeLevels";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
-    import {isOld} from "@Content/Modules/Market/age";
+    import {isStale} from "@Content/Modules/Market/age";
     import CardValues from "@Content/Modules/Market/CardValues";
     import ItemPrices, {PacksPerSearch} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
@@ -28,6 +29,7 @@
         setSizes: ReadonlyMap<number, number>,
         levels: BadgeLevelMap,
         profileUrl: string,
+        steamId: string, // of the account that's signed in
         onload: () => Promise<void>, // reads what's saved again
         onstart?: (signal: AbortSignal) => Promise<boolean>, // before the first request, finds the currency. False when it can't go on.
         onfailed?: (e: unknown) => Promise<void>,
@@ -35,7 +37,7 @@
         onshow?: (item: InventoryItem) => void, // opens a window about it, the name leads to the market without this
     }
 
-    let { packs, market, setSizes, levels, profileUrl, onload, onstart, onfailed, getError, onshow }: Props = $props();
+    let { packs, market, setSizes, levels, profileUrl, steamId, onload, onstart, onfailed, getError, onshow }: Props = $props();
 
     let now: number = $state(Date.now());
     let limit: number = $state(PageSize);
@@ -45,23 +47,59 @@
     const currency = $derived((void market, CurrencyManager.storeCurrency));
     const canCompare = $derived(!currency || hasKnownFees(currency));
 
-    const unpriced = $derived(packs.filter(({item, listing}) => listing === undefined && !market.packs.has(item.appid) && !market.missing.has(item.hash)));
+    // Anything that was saved. Sales that an older version saved have no times.
+    type Loaded = {loadedAt?: number, staleAt?: number}|undefined;
+    const needsNewer = (saved: Loaded) => saved?.staleAt !== undefined && isStale({staleAt: saved.staleAt}, now);
+    /** How far past its time it is, an item that sells often gets there first */
+    const getOverdue = ({loadedAt = 0, staleAt = 0}: NonNullable<Loaded>) => (now - loadedAt) / Math.max(1, staleAt - loadedAt);
+
+    /** The most overdue come first */
+    function getStale<T>(list: T[], getSaved: (entry: T) => Loaded): T[] {
+        return list
+            .flatMap(entry => {
+                const saved = getSaved(entry);
+                return saved && needsNewer(saved) ? [{entry, overdue: getOverdue(saved)}] : [];
+            })
+            .sort((a, b) => b.overdue - a.overdue)
+            .map(({entry}) => entry);
+    }
+
+    const unpriced = $derived(packs.filter(({item, listing}) => {
+        const price = market.packs.get(item.appid); // can be of a pack with another name
+        return listing === undefined && (!price || needsNewer(price)) && !market.missing.has(item.hash);
+    }));
     const toBatches = (list: OwnedPack[]) => CardValues.getBatches(list.map(({item: {appid}}) => ({appid, setSize: setSizes.get(appid) ?? UsualSetSize})));
     const cardBatches = $derived(toBatches(packs.filter(({open}) => open === undefined)));
     const withoutBid = $derived(packs.filter(({item, bid}) => bid === undefined && !market.missing.has(item.hash)));
     const hashesWithoutSales = $derived([...new Set(packs.flatMap(({item, listing, soldLong, checkable, open}) => [
         ...soldLong === null && listing ? [item.hash] : [],
-        ...open && !isOld(open.loadedAt, now) ? checkable : [] // old prices are loaded again before any sales
+        ...open && !needsNewer(market.cards.get(item.appid)) ? checkable : [] // old prices are loaded again before any sales
     ]))].filter(hash => !unreadable.has(hash)));
-    const oldBids = $derived(packs.filter(({bid, item}) => bid !== undefined && isOld(market.bids[item.hash]?.loadedAt, now)));
-    const oldCards = $derived(toBatches(packs.filter(({item}) => isOld(market.cards.get(item.appid)?.loadedAt, now))));
+    const oldBids = $derived(getStale(
+        packs.filter(({bid, item}) => bid !== undefined && !market.missing.has(item.hash)),
+        ({item}) => market.bids[item.hash]
+    ));
+    // One search has the prices of many packs. Steam can know the pack of a renamed game by another name, then it says nothing about this one.
+    const oldPrices = $derived(getStale(
+        packs.filter(({item: {appid, hash}, bid}) => bid !== undefined && !market.missing.has(hash) && !needsNewer(market.bids[hash])
+            && (market.packs.get(appid)?.hash ?? hash) === hash),
+        ({loadedAt: {listing}, listingStaleAt}) => listing === null || listingStaleAt === null ? undefined : {loadedAt: listing, staleAt: listingStaleAt}
+    ));
+    const oldCards = $derived(toBatches(getStale(packs, ({item}) => market.cards.get(item.appid))));
+    const oldSales = $derived(getStale(
+        [...new Set(packs.flatMap(({item, listing, usual, cardSales}) =>
+            [...listing || (listing === null && usual !== null) ? [item.hash] : [], ...cardSales]))].filter(hash => !unreadable.has(hash)),
+        hash => market.recent[hash]
+    ));
 
     const step = $derived(!canCompare || packs.length === 0 ? null
         : unpriced.length + cardBatches.length > 0 ? "prices"
         : withoutBid.length > 0 ? "bids"
         : hashesWithoutSales.length > 0 ? "sales"
         : oldBids.length > 0 ? "newer bids"
-        : oldCards.length > 0 ? "newer cards" : null);
+        : oldPrices.length > 0 ? "newer prices"
+        : oldCards.length > 0 ? "newer cards"
+        : oldSales.length > 0 ? "newer sales" : null);
     const requests = $derived(getRequests() + (currency ? 0 : 1));
 
     function getRequests(): number {
@@ -70,23 +108,24 @@
             case "bids": return withoutBid.length;
             case "sales": return hashesWithoutSales.length;
             case "newer bids": return oldBids.length;
+            case "newer prices": return Math.ceil(oldPrices.length / PacksPerSearch);
             case "newer cards": return oldCards.length;
+            case "newer sales": return oldSales.length;
             default: return 0;
         }
     }
 
-    async function loadPrices(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const missing = unpriced.map(({item: {appid, hash}}) => ({appid, hash}));
-        const batches = cardBatches;
+    async function loadPrices(list: OwnedPack[], batches: ReturnType<typeof toBatches>, label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
+        const missing = list.map(({item: {appid, hash}}) => ({appid, hash}));
         const total = getRequests();
         let request = 0;
         for (let i = 0; i < missing.length; i += PacksPerSearch) {
             signal.throwIfAborted();
-            report(`Loading prices, request ${++request} of ${total}`);
+            report(`Loading ${label}, request ${++request} of ${total}`);
             await ItemPrices.loadPacks(missing.slice(i, i + PacksPerSearch), RequestDelay, signal);
             await onload();
         }
-        await loadCards(batches, signal, report, "prices", request, total);
+        await loadCards(batches, signal, report, label, request, total);
     }
 
     async function loadCards(
@@ -121,11 +160,11 @@
         }
     }
 
-    async function loadSales(hashes: string[], signal: AbortSignal, report: (text: string) => void): Promise<void> {
+    async function loadSales(hashes: string[], label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
         let failures = 0;
         for (const [i, hash] of hashes.entries()) {
             signal.throwIfAborted();
-            report(`Loading sales, request ${i + 1} of ${hashes.length}`);
+            report(`Loading ${label}, request ${i + 1} of ${hashes.length}`);
             try {
                 await SoldCounts.loadRecent(CommunityAppid, hash, {delay: SalesDelay, signal});
                 failures = 0;
@@ -150,11 +189,13 @@
                 return;
             }
             switch (current) {
-                case "prices": await loadPrices(signal, report); break;
+                case "prices": await loadPrices(unpriced, cardBatches, "prices", signal, report); break;
                 case "bids": await loadBids(withoutBid, "bids", signal, report); break;
-                case "sales": await loadSales(hashesWithoutSales, signal, report); break;
+                case "sales": await loadSales(hashesWithoutSales, "sales", signal, report); break;
                 case "newer bids": await loadBids(oldBids, "newer bids", signal, report); break;
+                case "newer prices": await loadPrices(oldPrices, [], "newer prices", signal, report); break;
                 case "newer cards": await loadCards(oldCards, signal, report, "newer cards"); break;
+                case "newer sales": await loadSales(oldSales, "newer sales", signal, report); break;
             }
         } catch (e) {
             await onfailed?.(e);
@@ -194,13 +235,16 @@
 </script>
 
 
+{#if packs.length > 0}
+    <SendPacks {packs} {steamId} />
+{/if}
 {#if packs.length === 0}
     <p>You don't have any booster packs.</p>
 {:else if !canCompare}
     <p>Can't compare packs in {currency}, because Steam's fees aren't known.</p>
 {:else}
     <p class="intro">After fees. Opening counts 3 average cards at their lowest listings.</p>
-    <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} />
+    <LoadBar {step} {requests} delay={step === "sales" || step === "newer sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} />
 
     {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}
         <section aria-label={item.name}>

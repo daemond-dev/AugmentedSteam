@@ -1,9 +1,11 @@
 <script lang="ts">
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
     import Price from "@Content/Modules/Currency/Price";
-    import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
+    import {formatAge, isOld} from "@Content/Modules/Market/age";
+    import ItemPrices, {type ItemPriceMap, type KeptPrice} from "@Content/Modules/Market/ItemPrices";
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import getGameValues, {type GameValue} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
+    import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
     import {onDestroy, tick} from "svelte";
     import {SvelteSet} from "svelte/reactivity";
 
@@ -13,10 +15,11 @@
         items: InventoryItem[],
         setSizes: Map<number, number>,
         prices: ItemPriceMap,
+        kept: Record<string, KeptPrice>, // also older ones
         onprices: (prices: ItemPriceMap) => void
     }
 
-    let { items, setSizes, prices, onprices }: Props = $props();
+    let { items, setSizes, prices, kept, onprices }: Props = $props();
 
     const ticked: SvelteSet<number> = new SvelteSet();
     let search: string = $state("");
@@ -25,15 +28,17 @@
     let error: string|null = $state(null);
     let abort: AbortController|null = $state.raw(null);
 
-    const games = $derived(getGameValues(items, prices));
+    const games = $derived(getGameValues(items, prices, kept));
+    const now = $derived((void games, Date.now()));
     const shown = $derived(games.filter(({game}) => game.toLowerCase().includes(search.trim().toLowerCase())));
-    const priced = $derived(games.filter(game => game.unloaded.length < game.items.length));
-    const partial = $derived(priced.filter(game => game.unloaded.length > 0).length);
+    const priced = $derived(games.filter(game => game.unknown < game.items.length));
+    const partial = $derived(priced.filter(game => game.unknown > 0).length);
 
     const toLoad = $derived(games.filter(({appid}) => ticked.has(appid)).flatMap(({unloaded}) => unloaded));
     const requests = $derived(ItemPrices.estimateRequests(toLoad, setSizes));
 
     const total = $derived(games.reduce((sum, {value}) => sum + value, 0));
+    const loadedAt = $derived(getOldest(games.map(game => game.loadedAt)));
     const unlisted = $derived(games.reduce((sum, game) => sum + game.unlisted, 0));
 
     function toggle({appid}: GameValue): void {
@@ -114,6 +119,9 @@
         {#if unlisted > 0}
             {unlisted} {unlisted === 1 ? "item has" : "items have"} no listings.
         {/if}
+        {#if loadedAt !== null && isOld(loadedAt, now)}
+            Oldest price from {formatAge(loadedAt, now)}.
+        {/if}
     </p>
 {/if}
 
@@ -138,8 +146,9 @@
                 </td>
                 <td class="number">{game.copies.toLocaleString("en-US")}</td>
                 <td class="number">
-                    {#if game.unloaded.length < game.items.length}
-                        {new Price(game.value).toString()}{#if !isLoaded}<span>, {game.unloaded.length} not loaded</span>{/if}
+                    {#if game.unknown < game.items.length}
+                        {new Price(game.value).toString()}{#if game.unknown > 0}<span>, {game.unknown} not loaded</span>{/if}
+                        {#if game.loadedAt !== null && isOld(game.loadedAt, now)}<span class="age">{formatAge(game.loadedAt, now)}</span>{/if}
                     {/if}
                 </td>
             </tr>
@@ -218,6 +227,11 @@
 
     td span {
         color: #acb2b8;
+    }
+
+    .age {
+        display: block;
+        font-size: 0.9em;
     }
 
     label {

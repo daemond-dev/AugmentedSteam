@@ -3,6 +3,9 @@ import type {GemBalance} from "@Content/Modules/Market/CraftablePacks";
 import {getReceived} from "@Content/Modules/Market/profit";
 
 const GemsPerSack = 1000;
+const Day = 24 * 60 * 60 * 1000;
+const WeeklyDays = 4; // with a sale, of the last 30
+const MaxQuietDays = 14;
 
 /** One pack for one account to craft today */
 export interface PlanLine {
@@ -16,9 +19,8 @@ export interface PlanLine {
 export interface PlanSkip {
     crafters: number,
     planned: number, // copies
-    reason: "wanted"|"next-bid"|"unknown"|"sold"|"listed",
+    reason: "wanted"|"next-bid"|"unknown"|"sold"|"slow"|"listed",
     count: number, // wanted, sold in 30 days or for sale already
-    soldLong: number, // in 90 days
     nextBid: number|null
 }
 
@@ -60,10 +62,20 @@ function getBids({bid, bidSteps, ownBids, crafters}: PackRow): number[] {
     return bidSteps.flatMap(([price, copies]) => Array<number>(Math.min(copies, crafters)).fill(price));
 }
 
+/**
+ * Whether one that's put up for sale has a buyer about every week. Many copies sold on one day don't say that.
+ * Seen from when the sales were loaded, there can be newer ones since.
+ */
+export function isSoldWeekly({sellingDays, soldRecently, lastSaleAt, salesAt}: PackRow): boolean {
+    return (sellingDays ?? soldRecently ?? 0) >= WeeklyDays // an older version didn't save the days
+        && (lastSaleAt === null || (salesAt ?? Date.now()) - lastSaleAt <= MaxQuietDays * Day);
+}
+
 /** How many more the market takes in a month, going by the last one. What the accounts have for sale already comes first. */
-function getRoom({soldRecently, soldLong, ownListings}: PackRow): {sold: number, listed: number} {
+function getRoom(row: PackRow): {sold: number, listed: number} {
+    const {soldRecently, ownListings} = row;
     return {
-        sold: soldRecently || (soldLong ? 1 : 0), // most packs that don't sell every month still sell
+        sold: isSoldWeekly(row) ? soldRecently ?? 0 : 0,
         listed: ownListings.reduce((sum, {copies}) => sum + copies, 0)
     };
 }
@@ -88,11 +100,10 @@ function planRow(row: PackRow, copies: number): PlanLine[] {
                 last.skipped = {
                     crafters: copies,
                     planned: i,
-                    reason: isByList ? (listed > 0 ? "listed" : "sold")
+                    reason: isByList ? (sold === 0 ? "slow" : listed > 0 ? "listed" : "sold")
                         : bid !== undefined ? "next-bid"
                         : row.bidSteps === null && (row.wantedByOthers ?? Infinity) > i ? "unknown" : "wanted",
                     count: isByList ? (listed > 0 ? listed : row.soldRecently ?? 0) : i,
-                    soldLong: row.soldLong ?? 0,
                     nextBid: bid ?? null
                 };
             }
@@ -149,9 +160,15 @@ export function getLeftOut(rows: PackRow[], own: string): PackRow[] {
     return rows
         .filter(row => {
             const {length} = getCrafters(row, own);
-            return length > 0 && (row.listProfit ?? 0) > 0 && getRoom(row).listed > 0 && planRow(row, length).length === 0;
+            return length > 0 && (row.listProfit ?? 0) > 0 && getRoom(row).listed > 0 && isSoldWeekly(row) && planRow(row, length).length === 0;
         })
         .sort((a, b) => b.listProfit! - a.listProfit!);
+}
+
+/** How many have a profit if listed, but sell too rarely for the plan */
+export function countSlow(rows: PackRow[], own: string): number {
+    return rows.filter(row => (row.listProfit ?? 0) > 0 && !isSoldWeekly(row) && getCrafters(row, own).length > 0
+        && planRow(row, 1).length === 0).length;
 }
 
 /** Sacks from accounts that have some left to the ones that are short. What's still missing after that has to be bought. */

@@ -8,9 +8,11 @@ import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import CardSets from "@Content/Modules/Market/CardSets";
 import CraftablePacks, {getAccountName, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
+import GemTransfers from "@Content/Modules/Market/GemTransfer";
 import {GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import {hasKnownFees} from "@Content/Modules/Market/profit";
 import {MountTargetError} from "@Core/Errors/Errors";
+import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
 
 /** Lists which booster packs are worth more than their gems. Making them stays in Steam's own form. */
@@ -45,6 +47,9 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
             try {
                 ({name, packs: own} = await CraftablePacks.save(user.steamId, name, own, gems));
                 others = await CraftablePacks.getOthers(user.steamId);
+                if (others.length > 0) {
+                    GemTransfers.loadOwnLink(user.steamId).catch(e => console.error(e)); // only needed once another account sends something
+                }
             } catch (e) {
                 console.error(e); // the list works without them
             }
@@ -75,6 +80,10 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
                     gems = current;
                     const page = await SteamFacade.global<{sm_rgBoosterData: BoosterData}>("CBoosterCreatorPage");
                     const packs = getPacks(page.sm_rgBoosterData);
+                    const before = new Map(own.map(({appid, availableAt}) => [appid, availableAt]));
+                    if (user.isSignedIn && packs.some(({appid, availableAt}) => availableAt !== null && before.get(appid) === null)) {
+                        await LocalStorage.set("packs_made", {...await LocalStorage.get("packs_made"), [user.steamId]: Date.now()});
+                    }
                     // The other account sees this at its next visit
                     own = user.isSignedIn ? (await CraftablePacks.save(user.steamId, name, packs, gems)).packs : packs;
                 }

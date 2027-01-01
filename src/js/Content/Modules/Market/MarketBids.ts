@@ -1,5 +1,8 @@
+import {getBidStaleAt, KeepAge} from "@Content/Modules/Market/age";
+import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import RequestData from "@Content/Modules/Data/RequestData";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import CardPrices from "@Content/Modules/Market/CardPrices";
 import {SackHash} from "@Content/Modules/Market/sackHash";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -17,7 +20,8 @@ export interface TMarketBid {
     // The first prices of each side with the copies at each, best price first. Not saved by older versions.
     bidSteps?: PriceStep[],
     listingSteps?: PriceStep[],
-    isFilled?: boolean // a copy was sold to it after it was loaded, see fillBid
+    isFilled?: boolean, // a copy was sold to it after it was loaded, see fillBid
+    steadySince?: number // when this highest bid was first loaded, if every load since then found the same one
 }
 
 /** A price in hundredths and how many copies are wanted or for sale at it */
@@ -55,9 +59,11 @@ export class ItemNotFoundError extends Error {
     }
 }
 
-/** A bid as it was when it was loaded, up to a day ago. Only for lists that show its age, never for an order or a sale. */
+/** A bid as it was when it was loaded, however long ago. Only for lists that show its age, never for an order or a sale. */
 export interface KeptBid extends TMarketBid {
-    loadedAt: number
+    loadedAt: number,
+    staleAt: number, // when it should be loaded again
+    listingStaleAt: number // the same for the listings that came with it. A bid that stays the same says nothing about those.
 }
 
 /** A Sack of Gems. Its bid can be gone while the listing still counts, the amount is 0 then. */
@@ -70,12 +76,11 @@ const MissingLock = "as_missing_items";
 const MaxAge = 60 * 60 * 1000;
 export const OrderMaxAge = 5 * 60 * 1000;
 const SaveInterval = 60 * 1000; // for a bid that stays the same while the page keeps asking for it
-const KeepAge = 24 * 60 * 60 * 1000;
 const MissingAge = 24 * 60 * 60 * 1000;
 
 /**
  * Highest buy orders and lowest listings of market items. They count as current for an hour, which keeps the number of requests down.
- * They stay saved for a day, so that a long list doesn't lose its first rows while the last ones load.
+ * They stay saved until a newer one comes, see KeepAge.
  * Every method except getAllKept leaves out what's older than an hour.
  */
 export default class MarketBids {
@@ -125,11 +130,14 @@ export default class MarketBids {
     /** Also the ones that are too old to count as current, each with the time it was loaded */
     static async getAllKept(appid: number): Promise<Record<string, KeptBid>> {
         const oldest = Date.now() - KeepAge;
+        const getStaleAge = await getStaleAges(appid);
         const result: Record<string, KeptBid> = {};
         for (const [key, {data, expiry}] of Object.entries(await LocalStorage.get("market_bids") ?? {})) {
             const loadedAt = expiry - MaxAge;
             if (key.startsWith(`${appid}/`) && loadedAt > oldest && data.lowestListing !== undefined) {
-                result[key.slice(`${appid}/`.length)] = {...data, loadedAt};
+                const hash = key.slice(`${appid}/`.length);
+                const age = getStaleAge(hash);
+                result[hash] = {...data, loadedAt, staleAt: getBidStaleAt(loadedAt, age, data.steadySince), listingStaleAt: loadedAt + age};
             }
         }
         return result;
@@ -143,7 +151,11 @@ export default class MarketBids {
         }
         const saved = await LocalStorage.get("sack_listing");
         const loadedAt = (saved?.expiry ?? 0) - MaxAge;
-        return saved && loadedAt > Date.now() - KeepAge ? {...saved.data, amount: 0, isBidGone: true, loadedAt} : null;
+        if (!saved || loadedAt <= Date.now() - KeepAge) {
+            return null;
+        }
+        const staleAt = loadedAt + (await getStaleAges(753))(SackHash);
+        return {...saved.data, amount: 0, isBidGone: true, loadedAt, staleAt, listingStaleAt: staleAt};
     }
 
     /** The same, up to an hour old. For what only needs the listing. */
@@ -166,8 +178,18 @@ export default class MarketBids {
         const bids = Object.fromEntries(
             Object.entries(await LocalStorage.get("market_bids") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
         );
-        bids[this.getKey(appid, marketHash)] = {data, expiry: loadedAt + MaxAge};
+        const key = this.getKey(appid, marketHash);
+        const last = bids[key];
+        const isSteady = last && !last.data.isFilled && last.data.amount === data.amount && last.data.currency === data.currency;
+        bids[key] = {
+            data: isSteady ? {...data, steadySince: last.data.steadySince ?? last.expiry - MaxAge} : data,
+            expiry: loadedAt + MaxAge
+        };
         await LocalStorage.set("market_bids", bids);
+        if (appid === 753) {
+            await CardPrices.save({[marketHash]: data.lowestListing > 0 ? data.lowestListing : null}, data.currency, loadedAt)
+                .catch(e => console.error(e)); // the bid is what was asked for
+        }
     }
 
     /** Only while holding the lock. What an open page has from before then doesn't count anymore, in any tab. */
@@ -193,6 +215,13 @@ export default class MarketBids {
             if (isSaved) {
                 await this.keepSackListing(key, saved);
                 await LocalStorage.set("market_bids", others);
+            }
+            // The ones that wait for the user to switch back to that currency
+            const waiting = await LocalStorage.get("market_bids_others");
+            const other = waiting?.[currency]?.[key];
+            if (other && other.expiry - MaxAge <= goneAt && isOwn(other.data)) {
+                const {[key]: _, ...left} = waiting[currency]!;
+                await LocalStorage.set("market_bids_others", {...waiting, [currency]: left});
             }
             if (isSaved || isOnPage) {
                 await this.forget(key, goneAt);
@@ -233,7 +262,7 @@ export default class MarketBids {
         if (bidSteps.length === 0 && wanted !== 0) {
             return null; // only the first prices are saved
         }
-        return {...bid, isFilled: true, bidSteps, amount: bidSteps[0]?.[0] ?? 0, ...wanted === undefined ? {} : {wanted}};
+        return {...bid, steadySince: undefined, isFilled: true, bidSteps, amount: bidSteps[0]?.[0] ?? 0, ...wanted === undefined ? {} : {wanted}};
     }
 
     private static isBook(data: OrderBook): boolean {

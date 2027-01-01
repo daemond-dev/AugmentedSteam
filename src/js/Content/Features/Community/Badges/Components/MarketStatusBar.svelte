@@ -51,6 +51,12 @@
         return `${isHidden ? "Show" : "Hide"} ${badges} with ${isOne ? "a closed market" : "closed markets"}`;
     }
 
+    function getCheckText(): string {
+        const count = unsearched.length || unchecked.length;
+        const game = count === 1 ? "game" : "games";
+        return `Check ${count} ${unsearched.length > 0 ? game : `more ${game}`} for ${count === 1 ? "a closed market" : "closed markets"}`;
+    }
+
     async function refresh(): Promise<void> {
         const [list, saved, packs, notFound, isShown] = await Promise.all([
             getGames(),
@@ -154,7 +160,7 @@
             {/if}
             {#if requests > 0}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={load}><span>
-                    {unsearched.length > 0 ? "Find closed markets" : `Check ${unchecked.length} more ${unchecked.length === 1 ? "game" : "games"}`}
+                    {getCheckText()}
                     ({requests} {requests === 1 ? "request" : "requests"})
                 </span></button>
             {:else if unnamed.length > 0 && hasChecked}

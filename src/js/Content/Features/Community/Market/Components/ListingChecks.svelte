@@ -1,6 +1,7 @@
 <script lang="ts">
     import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
     import type {ListingsSummary} from "@Content/Features/Community/Market/FListingCheck";
+    import {formatAgeRange, isOld} from "@Content/Modules/Market/age";
     import {onMount} from "svelte";
 
     interface Props {
@@ -20,14 +21,16 @@
         if (!summary) {
             return "";
         }
-        const {count, outpriced, unchecked, unclear} = summary;
+        const {count, outpriced, unchecked, unclear, checkedAt} = summary;
+        const now = Date.now(); // the summary is made again every minute
         const listings = `${count.toLocaleString("en-US")} ${count === 1 ? "listing" : "listings"}`;
         if (unchecked === count) {
             return `${listings}, none checked yet.`;
         }
         return `${outpriced === 0 ? "None" : outpriced.toLocaleString("en-US")} of ${listings} outpriced`
             + `${unclear > 0 ? `, ${unclear.toLocaleString("en-US")} unclear` : ""}`
-            + `${unchecked > 0 ? `, ${unchecked.toLocaleString("en-US")} not checked` : ""}.`;
+            + `${unchecked > 0 ? `, ${unchecked.toLocaleString("en-US")} not checked` : ""}.`
+            + `${checkedAt && isOld(checkedAt.oldest, now) ? ` Checked ${formatAgeRange(checkedAt.oldest, checkedAt.newest, now)}.` : ""}`;
     });
 
     export function isConnected(): boolean {

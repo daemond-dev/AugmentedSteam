@@ -13,6 +13,7 @@
         longCount: number, // sold in 90 days
         isTooFew: boolean,
         perDay: number,
+        oldSalesAt: number|null, // when the sales were loaded, only when that was over a day ago
         forSale: number|null, // these two are at any price
         wanted: number|null,
         own: {copies: number, loadedAt: number}|null // what the user had for sale
@@ -25,7 +26,7 @@
     let { line }: Props = $props();
 
     let newer: FlipLine|null = $state.raw(null); // what came after it was mounted
-    const { buy, bid, isOwnBid, usual, sell, listing, profit, count, longCount, isTooFew, perDay, forSale, wanted, own } = $derived(newer ?? line);
+    const { buy, bid, isOwnBid, usual, sell, listing, profit, count, longCount, isTooFew, perDay, oldSalesAt, forSale, wanted, own } = $derived(newer ?? line);
 
     export function update(next: FlipLine): void {
         newer = next;
@@ -80,6 +81,9 @@
         {/if}
     {:else}
         <div>None sold in 30 days</div>
+    {/if}
+    {#if oldSalesAt !== null}
+        <div>Sales loaded {formatAge(oldSalesAt, Date.now())}</div>
     {/if}
     {#if own}
         <div>You had {own.copies.toLocaleString("en-US")} for sale {formatAge(own.loadedAt, Date.now())}</div>

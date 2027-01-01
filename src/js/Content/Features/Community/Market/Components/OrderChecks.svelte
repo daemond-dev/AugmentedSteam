@@ -1,12 +1,12 @@
 <script lang="ts">
     import Price from "@Content/Modules/Currency/Price";
     import {OrdersChanged} from "@Content/Features/Community/Market/FBuyOrders";
-    import {formatAge, isOld} from "@Content/Modules/Market/age";
+    import {formatAge, formatAgeRange, isOld, isStale, ListAge} from "@Content/Modules/Market/age";
     import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import {checkOrders, isPackHash, type CheckedOrder, type CheckedOrders} from "@Content/Modules/Market/orderCheck";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
-    import type {BookItem} from "@Content/Modules/Market/loadBooks";
+    import {getOverdue, type CheckItem} from "@Content/Features/Community/Market/checkItems";
     import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
     import {onMount} from "svelte";
 
@@ -38,11 +38,16 @@
         }
         return Array.from(sums, ([currency, amount]) => new Price(amount / 100, currency).toString()).join(" and ");
     });
-    const highest = $derived(orders.filter(({check, bid}) => check.isHighest && !isOld(bid?.loadedAt, now)).length);
-    const wasHighest = $derived(orders.filter(({check, bid}) => check.isHighest && isOld(bid?.loadedAt, now)).length);
-    const outdated = $derived.by((): BookItem[] => orders
-        .filter(({check, bid}) => !check.isClosed && (check.isHighest === null || isOld(bid?.loadedAt, now)))
-        .map(({order, outdatedBidAt}) => ({...order, newerThan: outdatedBidAt ?? undefined})));
+    const highest = $derived(orders.filter(({check, bid}) => check.isHighest && bid && !isStale(bid, now)));
+    const wasHighest = $derived(orders.filter(({check, bid}) => check.isHighest && bid && isStale(bid, now)));
+    const outdated = $derived.by((): CheckItem[] => orders
+        .filter(({check, bid}) => !check.isClosed && (check.isHighest === null || (bid && isStale(bid, now))))
+        .map(({order, check, bid, outdatedBidAt}) => ({
+            ...order,
+            newerThan: outdatedBidAt ?? undefined,
+            overdue: getOverdue(check.isHighest === null ? null : bid, now),
+            isBeaten: check.outbid !== null
+        })));
     const unknown = $derived(orders.filter(({check}) => check.isHighest === null && !check.isClosed).length);
 
     export function isConnected(): boolean {
@@ -63,6 +68,13 @@
 
     function getBidAge({bid}: CheckedOrder): string {
         return bid && isOld(bid.loadedAt, now) ? ` Bid loaded ${formatAge(bid.loadedAt, now)}.` : "";
+    }
+
+    /** When the bids of these orders were loaded, empty when that was in the last hour */
+    function getBidAges(list: CheckedOrder[]): string {
+        const times = list.flatMap(({bid}) => bid ? [bid.loadedAt] : []);
+        const oldest = Math.min(...times);
+        return isOld(oldest, now) ? formatAgeRange(oldest, Math.max(...times), now) : "";
     }
 
     /** Sends nothing. What the page itself knows about the orders is saved before this is called again. */
@@ -142,6 +154,7 @@
                                 <div class="bad">
                                     People usually pay {format(check.loss.usual, order)}.
                                     {check.loss.amount > 0 ? `Selling at that loses ${format(check.loss.amount, order)} after fees.` : "Selling at that earns nothing after fees."}
+                                    {isOld(check.loss.loadedAt, now, ListAge) ? `Sales loaded ${formatAge(check.loss.loadedAt!, now)}.` : ""}
                                 </div>
                             {/if}
                             {#if owned > 0}
@@ -161,19 +174,19 @@
             <p>{unknown > 0 ? "No problems found yet." : "The saved prices show no problems."}</p>
         {/if}
         <p class="note">
-            {#if highest > 0}
-                {highest.toLocaleString("en-US")} at the highest bid.
+            {#if highest.length > 0}
+                {highest.length.toLocaleString("en-US")} at the highest bid{getBidAges(highest) && `, checked ${getBidAges(highest)}`}.
             {/if}
-            {#if wasHighest > 0}
-                {wasHighest.toLocaleString("en-US")} {wasHighest === 1 ? "was" : "were"} at the highest bid over an hour ago.
+            {#if wasHighest.length > 0}
+                {wasHighest.length.toLocaleString("en-US")} {wasHighest.length === 1 ? "was" : "were"} at the highest bid when last checked, {getBidAges(wasHighest)}.
             {/if}
             {#if unknown > 0}
                 Highest bid not known for {unknown.toLocaleString("en-US")} {unknown === 1 ? "order" : "orders"}.
             {/if}
             {#if checked.itemsLoadedAt === null}
-                Load your items in your inventory to see cards you already have.
-            {:else if isOld(checked.itemsLoadedAt, now)}
-                Your items are from {formatAge(checked.itemsLoadedAt, now)}.
+                Load your inventory to see the cards you already have.
+            {:else if isOld(checked.itemsLoadedAt, now, ListAge)}
+                Your inventory is from {formatAge(checked.itemsLoadedAt, now)}.
             {/if}
         </p>
         <CheckButton what="bids" items={outdated} onupdate={refresh}/>
@@ -181,9 +194,11 @@
     {#if isReady && (!checked || (loadedAt !== null && isOld(loadedAt, now)))}
         <p>
             {checked ? `This list is from ${formatAge(loadedAt!, now)}.` : "Your buy orders aren't loaded."}
-            <button type="button" onclick={load} disabled={isLoading}>
-                {isLoading ? "Loading…" : "Load buy orders (1 request for every 50)"}
-            </button>
+            {#if !checked || isOld(loadedAt, now, ListAge)}
+                <button type="button" onclick={load} disabled={isLoading}>
+                    {isLoading ? "Loading…" : "Load buy orders (1 request for every 50)"}
+                </button>
+            {/if}
         </p>
     {/if}
     {#if error}

@@ -12,7 +12,7 @@ import BlockingWaitDialog from "@Core/Modals/BlockingWaitDialog";
 import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
 import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
-import {isOld} from "@Content/Modules/Market/age";
+import {isOld, ListAge} from "@Content/Modules/Market/age";
 import {getLoadError} from "@Content/Modules/Market/loadError";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
@@ -82,11 +82,11 @@ export default class CBadges extends Context {
         return page;
     }
 
-    /** From the last hour, unless the user made one of its badges since */
+    /** From the last hours, unless the user made one of its badges since */
     async #getSavedPage(url: URL): Promise<LoadedPage|null> {
         try {
             const page = await SavedPages.get(url.href);
-            return page && !isOld(page.loadedAt, Date.now()) && !await this.#isOutdated([this.#parse(page)], []) ? page : null;
+            return page && !isOld(page.loadedAt, Date.now(), ListAge) && !await this.#isOutdated([this.#parse(page)], []) ? page : null;
         } catch (e) {
             console.error(e);
             return null;
@@ -122,7 +122,7 @@ export default class CBadges extends Context {
     /**
      * Adds the badges of the other pages to the list
      * @param onlyUnfinished Stops at the first page that only has finished badges, when the order allows it
-     * @param useSaved Doesn't ask Steam for the ones that were loaded in the last hour
+     * @param useSaved Doesn't ask Steam for the ones that were loaded in the last hours
      * @throws when a page can't load, with a message for the user. Nothing is added then, and the page links stay.
      */
     async addPages(onlyUnfinished: boolean, useSaved: boolean = false): Promise<void> {
@@ -163,7 +163,7 @@ export default class CBadges extends Context {
             });
         const added = saved.flatMap(([p, page]): Array<[number, DocumentFragment]> => page ? [[p, this.#parse(page)]] : []);
         if (added.length < pages.length || await this.#isOutdated(added.map(([, dom]) => dom), badges)) {
-            await this.addPages(!isComplete);
+            await this.addPages(!isComplete, added.length < pages.length); // only asks Steam for the missing ones
             return;
         }
         for (const [p, page] of saved) {

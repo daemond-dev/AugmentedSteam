@@ -1,4 +1,5 @@
-import type {Pack} from "@Content/Features/Community/BoosterCreator/packList";
+import {isThinProfit, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
+import {getStep} from "@Content/Modules/Market/bidPrice";
 import type {GemItem} from "@Content/Modules/Market/GemItems";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
@@ -19,6 +20,8 @@ export interface GemRow {
     saved: number|null, // compared to buying a sack
     sackProfit: number|null, // from selling the gems as a sack
     isCheaper: boolean,
+    loadedAt: number|null, // its price, or that no item is cheap enough. Null when it wasn't loaded, or just now.
+    staleAt: number|null, // when it should be loaded again
     status: "checked"|"unchecked"|"unpriced"|"none"|"too-few"
 }
 
@@ -47,7 +50,7 @@ export function getMaxPrice(gems: number, sack: TMarketBid): number {
 export default function getGemRows(
     packs: Pack[],
     {items, gems, gameGems, sack}: {
-        items: Map<number, GemItem>,
+        items: ReadonlyMap<number, GemItem & {loadedAt?: number, staleAt?: number}>,
         gems: Record<string, number>,
         gameGems: Record<string, number>, // of items that say what the others of their game give, also by market hash
         sack: TMarketBid|null
@@ -64,7 +67,7 @@ export default function getGemRows(
         const known = byGame.get(appid) || null;
         const row: GemRow = {
             appid, name, hash: null, price: 0, forSale: null, gems: known,
-            perSack: null, saved: null, sackProfit: null, isCheaper: false, status: "unpriced"
+            perSack: null, saved: null, sackProfit: null, isCheaper: false, loadedAt: null, staleAt: null, status: "unpriced"
         };
         if (known !== null && sack && getMaxPrice(known, sack) < WalletFees.lowestPrice) {
             row.status = "too-few";
@@ -75,13 +78,16 @@ export default function getGemRows(
         if (!item || !sack || sack.lowestListing <= 0) {
             return row;
         }
+        row.loadedAt = item.loadedAt ?? null;
+        row.staleAt = item.staleAt ?? null;
         if (item.hash === null) {
             row.status = "none";
             return row;
         }
 
-        Object.assign(row, item);
-        const exact = gems[item.hash];
+        const {hash, price, forSale} = item;
+        Object.assign(row, {hash, price, forSale});
+        const exact = gems[hash];
         if (exact === undefined) {
             // Another item of the game says this one costs too much
             row.status = known !== null && item.price > getMaxPrice(known, sack) ? "none" : "unchecked";
@@ -95,6 +101,9 @@ export default function getGemRows(
             row.saved = sack.lowestListing - row.perSack;
             row.sackProfit = getReceived(sack.lowestListing) - row.perSack;
             row.isCheaper = row.saved > 0;
+            if (row.loadedAt !== null && row.staleAt !== null && isThinProfit(row.saved, row.perSack, getStep(sack.currency))) {
+                row.staleAt = row.loadedAt + (row.staleAt - row.loadedAt) / 2; // like a thin profit from a pack
+            }
         }
         return row;
     }).sort((a, b) => Order[a.status] - Order[b.status]

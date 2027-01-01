@@ -6,7 +6,7 @@ import MarketBids, {type KeptBid, type TMarketBid} from "@Content/Modules/Market
 import {getCurrentItems} from "@Content/Modules/Market/savedMarket";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
 import {getGemsCost, getReceived, hasKnownFees} from "@Content/Modules/Market/profit";
-import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
+import OwnAccounts, {canBeBid} from "@Content/Modules/Market/OwnAccounts";
 import SoldCounts from "@Content/Modules/Market/SoldCounts";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import {ItemType} from "@Background/Modules/Inventory/_types";
@@ -22,7 +22,7 @@ export function isPackHash(marketHash: string): boolean {
 export interface OrderFacts {
     isClosed?: boolean,
     bid?: TMarketBid|null,
-    usual?: {amount: number, currency: string}|null, // what people paid for a pack, see RecentSales.expected
+    usual?: {amount: number, currency: string, loadedAt?: number}|null, // what people paid for a pack, see RecentSales.expected
     gems?: number|null,
     sack?: TMarketBid|null
 }
@@ -32,7 +32,7 @@ export interface OrderCheck {
     isClosed: boolean, // it can't be filled anymore
     outbid: number|null, // by how much, null when it isn't or when that isn't known
     isHighest: boolean|null, // or as high as the highest bid, null when no bid is known
-    loss: {usual: number, amount: number}|null, // for packs, 0 when nothing is left after the fees
+    loss: {usual: number, amount: number, loadedAt?: number}|null, // for packs, 0 when nothing is left after the fees. The time is of the sales.
     gems: {count: number, saved: number}|null // when the order pays less than the gems cost in a sack
 }
 
@@ -51,7 +51,7 @@ export default function checkOrder(
     }
     if (isPackHash(marketHash) && usual && usual.currency === currency && hasKnownFees(currency)) {
         const amount = price - getReceived(usual.amount);
-        result.loss = amount >= 0 ? {usual: usual.amount, amount} : null;
+        result.loss = amount >= 0 ? {usual: usual.amount, amount, loadedAt: usual.loadedAt} : null;
     }
     if (gems && sack && sack.currency === currency && sack.lowestListing > 0) {
         const saved = getGemsCost(gems, sack.lowestListing) - price;
@@ -87,7 +87,7 @@ export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise
         SoldCounts.getAllRecent(CommunityAppid),
         GemItems.getGems(),
         GemTypeValues.getFoils(),
-        OwnAccounts.getOrders(steamId),
+        OwnAccounts.getAllOrders(steamId),
         LocalStorage.get("inventory")
     ]);
     const current = new Map(await Promise.all(appids.map(async appid => [appid, await getCurrentItems(appid)] as const)));
@@ -104,19 +104,19 @@ export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise
         const isSteam = appid === CommunityAppid;
         const game = parseInt(marketHash);
         const {bid, outdatedBidAt} = current.get(appid)!(marketHash);
-        const expected = isSteam ? sales[marketHash]?.expected : null;
+        const recent = isSteam ? sales[marketHash] : null;
         return {
             order,
             bid,
             outdatedBidAt,
             isOtherAccount: isSteam && bid !== null && (own.get(marketHash) ?? []).some(other =>
-                other.steamId !== steamId && other.currency === bid.currency && other.price === bid.amount
+                other.steamId !== steamId && canBeBid(other, bid)
             ),
             owned: isSteam ? cards.get(marketHash) ?? 0 : 0,
             check: checkOrder(order, {
                 isClosed: statuses.get(appid)?.[marketHash] === false || (isSteam && games.get(game) === false),
                 bid,
-                usual: expected ? {amount: expected, currency: CurrencyManager.storeCurrency} : null,
+                usual: recent?.expected ? {amount: recent.expected, currency: CurrencyManager.storeCurrency, loadedAt: recent.loadedAt} : null,
                 gems: isSteam ? itemGems[marketHash] ?? (isFoilHash(marketHash) ? foilGems.get(game) : null) : null,
                 sack
             })

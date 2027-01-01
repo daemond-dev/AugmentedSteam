@@ -1,3 +1,4 @@
+import {KeepAge} from "@Content/Modules/Market/age";
 import {isSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -6,8 +7,8 @@ const LockName = "as_sell_listings";
 const Minute = 60 * 1000;
 const Hour = 60 * Minute;
 const Day = 24 * Hour;
-const GoneAge = Day; // no saved price is older, so none can still include the copy
-const MissingAge = 3 * Day;
+const GoneAge = KeepAge; // a saved price can be as old, and still include the copy
+const MissingAge = 3 * Day; // after that it counts as gone
 const ListedAge = 90 * Day; // it's only seen when the user opens that page of the list, and can stay for sale for months
 
 /** Copies of an item one account sells at one price */
@@ -85,9 +86,11 @@ export default class SellListings {
             const now = Date.now();
             const all = await LocalStorage.get("sell_listings") ?? {};
             const before = all[steamId];
-            const saved = (before?.listings ?? []).filter(({goneAt, missingAt, seenAt}) => goneAt !== undefined
-                ? goneAt > now - GoneAge
-                : seenAt > now - (missingAt === undefined ? ListedAge : MissingAge));
+            const saved = (before?.listings ?? [])
+                .map(seen => seen.goneAt === undefined && seen.missingAt !== undefined && seen.seenAt <= now - MissingAge
+                    ? {...seen, goneAt: now}
+                    : seen)
+                .filter(({goneAt, seenAt}) => goneAt !== undefined ? goneAt > now - GoneAge : seenAt > now - ListedAge);
 
             let here = saved.filter(seen => seen.goneAt === undefined && (isComplete || (seen.page === page && seen.missingAt === undefined)));
             if (!isComplete) {
@@ -164,11 +167,11 @@ export default class SellListings {
     /** Of all accounts of the user */
     static async getOwn(steamId: string): Promise<OwnCopies> {
         const names = await OwnAccounts.getNames(steamId);
-        const oldest = Date.now() - ListedAge;
+        const now = Date.now();
         const seen: Map<string, Array<SeenListing & {isOther: boolean}>> = new Map();
         for (const [id, {listings}] of Object.entries(await LocalStorage.get("sell_listings") ?? {})) {
             for (const listing of names.has(id) ? listings : []) {
-                if (listing.seenAt > oldest) {
+                if (listing.goneAt !== undefined || listing.seenAt > now - ListedAge) {
                     const key = getItemKey(listing);
                     seen.set(key, [...seen.get(key) ?? [], {...listing, isOther: id !== steamId}]);
                 }

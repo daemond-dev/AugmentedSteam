@@ -24,6 +24,8 @@
     import DuplicateSummary from "@Content/Features/Community/Inventory/ManageItems/DuplicateSummary.svelte";
     import getDuplicateValues, {getSetValue, sortByValue} from "@Content/Features/Community/Inventory/ManageItems/duplicateValues";
     import PackList from "@Content/Features/Community/Inventory/ManageItems/PackList.svelte";
+    import {getLastPrice} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
+    import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
     import getOwnedPacks from "@Content/Features/Community/Inventory/ManageItems/packValues";
     import SetValueNote from "@Content/Features/Community/Inventory/ManageItems/SetValueNote.svelte";
     import GroupHeader from "@Content/Features/Community/Inventory/ManageItems/GroupHeader.svelte";
@@ -101,7 +103,9 @@
         return duplicatesBy === "value" ? sortByValue(groups, duplicateValues) : groups;
     });
     const packs = $derived(getOwnedPacks(items, market, setSizes));
-    const worthMoreOpened = $derived(new Set(canCompare ? packs.filter(({best}) => best === "open").map(({item}) => item.hash) : []));
+    const worthMoreOpened = $derived(new Map(canCompare
+        ? packs.filter(({best}) => best === "open").map(({item, loadedAt}) => [item.hash, getOldest(Object.values(loadedAt))] as const)
+        : []));
     const gamesWithoutLevel = $derived(
         new Set(duplicates.filter(d => d.extraAfterBadge === "unknown").map(d => d.item.appid)).size
     );
@@ -134,7 +138,7 @@
         if (e instanceof OtherAccountError) {
             return "You signed in to another account since this page opened. Reload the page to see its items.";
         }
-        return getReloadMessage() ?? "Couldn't load your items. Wait a minute, then try again.";
+        return getReloadMessage() ?? "Couldn't load your inventory. Wait a minute, then try again.";
     }
 
     async function loadSackPrice(): Promise<void> {
@@ -312,7 +316,7 @@
             </div>
             <div class="status">
                 {#if isLoading}
-                    <span role="status">Loading your items, about 5 seconds for every 2,000.</span>
+                    <span role="status">Loading your inventory, about 5 seconds for every 2,000 items.</span>
                 {:else}
                     {#if summary}<span>Loaded {formatTime(summary.loadedAt)}</span>{/if}
                     <button type="button" class="btn_grey_grey btn_small" class:btn_disabled={isBusy} disabled={isBusy}
@@ -386,8 +390,9 @@
                         {/if}
                         <div class="tiles">
                             {#each group.items as {item, copies} (item.hash)}
-                                <ItemTile {item} {copies} price={prices[item.hash]} isWorthMoreAsGems={comparison.worthMore.has(item.hash)}
-                                          isWorthMoreOpened={worthMoreOpened.has(item.hash)} showGame={sortBy !== "game"}
+                                {@const price = getLastPrice(item.hash, prices, market.prices)}
+                                <ItemTile {item} {copies} price={price?.value} priceAt={price?.loadedAt ?? null} isWorthMoreAsGems={comparison.worthMore.has(item.hash)}
+                                          isWorthMoreOpened={worthMoreOpened.has(item.hash)} openedAt={worthMoreOpened.get(item.hash) ?? null} showGame={sortBy !== "game"}
                                           isSelected={selection.has(item.hash)} onselect={n => select([[item.hash, n]])} />
                             {/each}
                         </div>
@@ -438,14 +443,14 @@
 
             <!-- These stay in the page, prices keep loading while another tab is open -->
             <div hidden={tab !== "value" || action !== null}>
-                <ValueTab {items} {setSizes} {prices} onprices={loaded => {
+                <ValueTab {items} {setSizes} {prices} kept={market.prices} onprices={loaded => {
                     prices = loaded;
                     loadSackPrice().catch(e => console.error(e)); // can be one of them
                     getSavedMarket(user.steamId).then(saved => market = saved).catch(e => console.error(e)); // cards of the same games
                 }} />
             </div>
             <div hidden={tab !== "packs" || action !== null}>
-                <PackList {packs} {market} {setSizes} {levels} profileUrl={user.profileUrl} onload={loadSaved} />
+                <PackList {packs} {market} {setSizes} {levels} profileUrl={user.profileUrl} steamId={user.steamId} onload={loadSaved} />
             </div>
 
             {#if action === null && (tab === "items" || tab === "duplicates") && total > limit}

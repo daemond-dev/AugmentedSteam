@@ -1,6 +1,6 @@
 <script lang="ts">
     import Price from "@Content/Modules/Currency/Price";
-    import {formatAge, isOld} from "@Content/Modules/Market/age";
+    import {formatAge, isOld, ListAge} from "@Content/Modules/Market/age";
     import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
     import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
     import checkOrder, {isPackHash} from "@Content/Modules/Market/orderCheck";
@@ -12,7 +12,7 @@
         isClosed: boolean,
         loadedAt?: number|null, // of the list of orders, when it can be old
         isOwned?: boolean,
-        usual?: {amount: number, currency: string}|null // what people paid for a pack
+        usual?: {amount: number, currency: string, loadedAt?: number}|null // what people paid for a pack
     }
 
     let { order, bid, isClosed, loadedAt = null, isOwned = false, usual = null }: Props = $props();
@@ -43,6 +43,7 @@
     <div class="order-status">
         People usually pay {format(check.loss.usual)}.
         {check.loss.amount > 0 ? `Selling at that loses ${format(check.loss.amount)} after fees.` : "Selling at that earns nothing after fees."}
+        {isOld(check.loss.loadedAt, Date.now(), ListAge) ? `Sales loaded ${formatAge(check.loss.loadedAt!, Date.now())}.` : ""}
     </div>
 {/if}
 

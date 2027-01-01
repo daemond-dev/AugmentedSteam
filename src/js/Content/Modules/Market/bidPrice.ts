@@ -56,7 +56,7 @@ export interface CurrentItem<T extends Bid = Bid> {
 
 /**
  * The bid is usually the newer one, the last copy could have been sold since the prices were loaded.
- * Both are kept for a day, so a price can also be the newer one. Then it says what's for sale.
+ * Both are kept for months, so a price can also be the newer one. Then it says what's for sale.
  * @param price Without a time it isn't newer than a bid
  * @param currency Leaves out a bid in another one, null for any. The price has to be in it already.
  */

@@ -2,6 +2,7 @@
     import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
     import {BidHashes, formatStep, getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
     import {formatCardsPrice} from "@Content/Modules/Market/packPrice";
+    import {formatAge} from "@Content/Modules/Market/age";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
@@ -47,8 +48,10 @@
     });
 
     let loading: BidType|null = $state(null);
-    const loaded = $derived(cards.filter(card => card.bid).length);
-    const requests = $derived(cards.filter(({bid, isOld}) => !bid || isOld).length);
+    // An old bid only counts for the total, pressing a button loads it again first
+    const loaded = $derived(cards.filter(({bid, isOld}) => bid && !isOld).length);
+    const requests = $derived(cards.length - loaded);
+    const oldest = $derived(Math.min(...cards.map(({isOld, loadedAt}) => isOld && loadedAt ? loadedAt : Infinity)));
     function getTotal(type: BidType): string|null {
         const amounts = cards.map(({bid}) => bid);
         const currency = amounts[0]?.currency;
@@ -77,11 +80,13 @@
         link.style.display = cards.length > 0 ? "" : "none";
     });
 
-    onMount(() => {
+    $effect(() => {
         assets.then(list => {
             prices = new Map(list?.map(({strHash, strMinSellSubtotal}) => [strHash, Price.parseFromString(strMinSellSubtotal)?.value ?? 0]));
         }).catch(e => console.error(e));
+    });
 
+    onMount(() => {
         let isLoaded = false;
         ordersLoaded.finally(() => isLoaded = true);
         const onclick = async(event: MouseEvent) => {
@@ -98,7 +103,7 @@
         return () => link.removeEventListener("click", onclick);
     });
 
-    const error = $derived(cards.find(card => card.error && !card.bid)?.error);
+    const error = $derived(cards.find(card => card.error && (!card.bid || card.isOld))?.error);
 
     async function handleClick(type: BidType): Promise<void> {
         loading = type;
@@ -134,7 +139,7 @@
             </button>
         {/each}
         {#if cards.length > 0}
-            <span class="note">Bid Lowest+ adds {formatStep().slice(1)}.</span>
+            <span class="note">{oldest < Infinity && getTotal("lowest") !== null ? `Bids loaded ${formatAge(oldest, bids.now)}. ` : ""}Bid Lowest+ adds {formatStep().slice(1)}.</span>
         {/if}
         {#each competing as [label, count] (label)}
             <span class="note competing">

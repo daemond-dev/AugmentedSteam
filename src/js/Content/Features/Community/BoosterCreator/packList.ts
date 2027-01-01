@@ -1,11 +1,12 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
 import getCardAverage, {FewListings, type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import {isOld, ListAge, StaleAges} from "@Content/Modules/Market/age";
 import {getBidPrice, getCurrent, getStep} from "@Content/Modules/Market/bidPrice";
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import type {CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
 import type {PackPrice} from "@Content/Modules/Market/ItemPrices";
-import type {OwnListing, OwnOrder} from "@Content/Modules/Market/OwnAccounts";
+import {canBeBid, isInBids, type OwnListing, type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
 import type {PriceStep, TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {isSellingLess, MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 import {isBidProfit, isCraftProfit, isFlipProfit, type PackCheck, type PackChecks} from "@Content/Modules/Market/PackResults";
@@ -44,11 +45,14 @@ export interface PackRow extends Pack {
     flipProfit: number|null, // bought at the highest bid and put up for sale
     openCost: number|null, // the cheaper one of crafting and buying
     isBought: boolean, // that's buying
-    listingAt: number|null, // when the lowest listing was loaded, null for one that was just loaded or isn't there
+    listingAt: number|null, // when the lowest listing was loaded, or that there's none. Null when it was just loaded, or never.
+    listingStaleAt: number|null, // when it should be loaded again, null when its time is. The same goes for the ones below.
     isListingFromBid: boolean, // it came with the bid, a search for prices is the other source
     hasCards: boolean, // loaded, there can still be none for sale
     cards: CardAverage|null,
     cardsToCheck: string[], // their sales can make the difference between a profit and a loss
+    staleCardSales: string[], // the same for sales that should be loaded again
+    cardSalesAt: number|null, // when the oldest sales that count for the cards were loaded
     openReceived: number|null, // from three average cards
     openProfit: number|null,
     isListed: boolean,
@@ -60,10 +64,15 @@ export interface PackRow extends Pack {
     needsStatus: boolean, // nobody sells it, that can mean Steam doesn't allow it anymore
     potential: number, // profit if the highest bid was as high as the lowest listing, it can't be higher
     outdatedBidAt: number|null, // when a bid was loaded that can't be right anymore, the row goes without it
-    bidAt: number|null, // when the bid was loaded, this and the next three are null for what was just loaded or isn't there
+    bidAt: number|null, // when the bid was loaded, the times are null for what was just loaded or isn't there
+    bidStaleAt: number|null,
     priceAt: number|null,
     cardsAt: number|null,
+    cardsStaleAt: number|null,
     salesAt: number|null,
+    salesStaleAt: number|null,
+    isSalesStale: boolean,
+    priceStep: number, // the smallest difference between two prices
     trend: number|null, // median price of 30 days divided by the one of 90 days, this and the next three come with the sales
     sellingDays: number|null, // with a sale, of the last 30
     longestGap: number|null, // days between two sales, in 90 days
@@ -112,9 +121,10 @@ const Order: Record<PackRow["status"], number> = {
     "closed": 6
 };
 
+
 export interface PackData {
     prices: Map<number, PackPrice>,
-    bids: Record<string, TMarketBid & {loadedAt?: number}>, // without the time for one that was just loaded
+    bids: Record<string, TMarketBid & {loadedAt?: number, staleAt?: number, listingStaleAt?: number}>, // without the times for one that was just loaded
     sold: Record<string, number>,
     recent: Record<string, RecentSales>,
     cards: Map<number, PricedCard[]>,
@@ -122,7 +132,8 @@ export interface PackData {
     isOpen: Record<string, boolean>, // false when it can no longer be bought or sold
     games: ReadonlyMap<number, boolean>, // the same for all items of a game
     sack: TMarketBid|null,
-    cardTimes?: ReadonlyMap<number, number>, // when a game's cards were loaded
+    cardTimes?: ReadonlyMap<number, {loadedAt: number, staleAt: number}>, // of a game's cards
+    now?: number,
     results?: PackChecks,
     ownOrders?: ReadonlyMap<string, OwnOrder[]>, // this and the next one by market hash
     ownListings?: ReadonlyMap<string, OwnListing[]>,
@@ -209,20 +220,30 @@ export function getBadgeUrl(appid: number): string {
     return `https://steamcommunity.com/my/gamecards/${appid}`;
 }
 
+/** A buy order is filled in with a limit that comes from these. Once they're stale there's a button for newer ones, so a limit without them can always be fixed. */
+function isUsableForOrder({staleAt, loadedAt}: RecentSales, now: number): boolean {
+    return staleAt === undefined ? !isOld(loadedAt, now, StaleAges.daily) : staleAt > now;
+}
+
 /** undefined when it isn't known. An open game doesn't say it about its pack. */
 export function isPackOpen(appid: number, hash: string, {isOpen, games}: Pick<PackData, "isOpen"|"games">): boolean|undefined {
     return isOpen[hash] ?? (games.get(appid) === false ? false : undefined);
 }
 
-function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results, ownOrders, ownListings, gemBasis = "listing"}: PackData): PackRow {
+function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen, games, sack, cardTimes, results, ownOrders, ownListings, gemBasis = "listing", now = Date.now()}: PackData): PackRow {
     const price = prices.get(pack.appid);
     const checks = results?.[pack.appid] ?? [];
     const hash = price?.hash ?? getPackHash(pack);
     const canBeSold = isPackOpen(pack.appid, hash, {isOpen, games});
     const {bid, listing: lowest, outdatedBidAt} = getCurrent(bids[hash], price, sack?.currency ?? null);
+    const isStaleSales = (sales: RecentSales|undefined) => (sales?.staleAt ?? Infinity) <= now;
     const row: PackRow = {
         ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listLimit: null, listProfit: null, bid: null, listReceived: null,
-        flipProfit: null, openCost: null, isBought: false, listingAt: null, isListingFromBid: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
+        flipProfit: null, openCost: null, isBought: false,
+        listingAt: lowest?.loadedAt ?? null,
+        listingStaleAt: (lowest?.isFromBid ? bid?.listingStaleAt : price?.staleAt) ?? null,
+        isListingFromBid: lowest?.isFromBid ?? false,
+        hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], staleCardSales: [], cardSalesAt: null, openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
         forSale: lowest?.forSale ?? null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
@@ -231,9 +252,14 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         needsStatus: false,
         outdatedBidAt,
         bidAt: bid?.loadedAt ?? null,
+        bidStaleAt: bid?.staleAt ?? null,
         priceAt: price?.loadedAt ?? null,
-        cardsAt: cardTimes?.get(pack.appid) ?? null,
+        cardsAt: cardTimes?.get(pack.appid)?.loadedAt ?? null,
+        cardsStaleAt: cardTimes?.get(pack.appid)?.staleAt ?? null,
         salesAt: recent[hash]?.loadedAt ?? null,
+        salesStaleAt: recent[hash]?.staleAt ?? null,
+        isSalesStale: isStaleSales(recent[hash]),
+        priceStep: sack ? getStep(sack.currency) : 1,
         trend: recent[hash]?.trend ?? null,
         sellingDays: recent[hash]?.sellingDays ?? null,
         longestGap: recent[hash]?.longestGap ?? null,
@@ -257,7 +283,8 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const isUnlisted = lowest?.price === null;
     const isListed = lowest !== null && !isUnlisted;
     row.isListed = isListed;
-    if (!isListed && canBeSold === false) {
+    // A closed market stays closed, only something that was for sale lately can say otherwise
+    if (canBeSold === false && (!isListed || isOld(lowest.loadedAt, now, ListAge))) {
         row.wanted = null; // Steam keeps the old bids
         row.status = "closed";
         return row;
@@ -316,17 +343,21 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     }
 
     row.isBought = listing > 0 && listing < row.cost;
-    if (listing > 0) {
-        row.isListingFromBid = lowest!.isFromBid;
-        row.listingAt = lowest!.loadedAt;
-    }
     row.openCost = row.isBought ? listing : row.cost;
-    row.cards = getCardAverage(cards.get(pack.appid) ?? [], recent);
-    if (row.cards) {
+    const pricedCards = cards.get(pack.appid) ?? [];
+    row.cards = getCardAverage(pricedCards, recent);
+    const forOrder = getCardAverage(pricedCards, recent, sales => isUsableForOrder(sales, now));
+    const addCardSales = ({unchecked, checked}: CardAverage) => {
+        row.cardsToCheck = unchecked;
+        row.staleCardSales = checked.filter(hash => isStaleSales(recent[hash]));
+    };
+    if (row.cards && forOrder) {
+        const times = row.cards.checked.map(hash => recent[hash]?.loadedAt).filter(time => time !== undefined);
+        row.cardSalesAt = times.length > 0 ? Math.min(...times) : null;
         row.openReceived = Math.round(row.cards.average * CardsPerBooster);
         row.openProfit = row.openReceived - row.openCost;
         if (Math.round(row.cards.highest * CardsPerBooster) > row.openCost) {
-            row.cardsToCheck = row.cards.unchecked;
+            addCardSales(row.cards);
         }
         // A buy order is a third way to a pack. One step under what the cards bring, so that something is left.
         const step = getStep(sack.currency);
@@ -334,8 +365,8 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
             const limit = Math.floor(average * CardsPerBooster / step) * step - step;
             return limit >= getBidPrice({...sack, amount: 0}, "lowest") ? limit : null; // Steam takes no orders under that
         };
-        row.openBidLimit = getLimit(row.cards.average);
-        row.openBidMost = row.cards.unchecked.length > 0 ? getLimit(row.cards.highest) : null;
+        row.openBidLimit = getLimit(forOrder.average);
+        row.openBidMost = forOrder.unchecked.length > 0 ? getLimit(forOrder.highest) : null;
     }
     if (bid && !isUnsure) {
         row.openBid = bid.amount;
@@ -343,7 +374,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         row.canBidToOpen = row.openBidLimit !== null && price <= row.openBidLimit;
         // Their sales can put the limit over or under the bid, also when crafting and buying can't pay
         if (row.cards && row.openBidMost !== null && price <= row.openBidMost) {
-            row.cardsToCheck = row.cards.unchecked;
+            addCardSales(row.cards);
         }
     }
 
@@ -358,12 +389,12 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
             row.received = getReceived(bid.amount);
             // The highest bid often wants one copy. The second account's pack sells to the next one.
             // An order that was placed after the bids were loaded isn't one of them.
-            const own = (ownOrders?.get(hash) ?? []).filter(({currency, placedAt}) =>
-                currency === bid.currency && (placedAt ?? 0) <= (bid.loadedAt ?? Infinity));
+            const own = (ownOrders?.get(hash) ?? []).filter(order =>
+                isInBids(order, bid) && (order.placedAt ?? 0) <= (bid.loadedAt ?? Infinity));
             const ordered = own.reduce((sum, {quantity}) => sum + quantity, 0);
             row.ownOrders = own;
             row.wantedByOthers = bid.wanted === undefined ? null : Math.max(0, bid.wanted - ordered);
-            row.ownBids = own.filter(({price}) => price === bid.amount);
+            row.ownBids = own.filter(order => canBeBid(order, bid));
             row.bidSteps = getOtherSteps(bid, own);
             row.otherBid = row.ownBids.length === 0 ? bid.amount
                 : row.bidSteps?.[0]?.[0] ?? (row.bidSteps && (bid.wanted ?? 0) <= ordered ? 0 : null);
@@ -394,10 +425,42 @@ export function getBidProfit({profit, otherProfit, ownBids}: PackRow): number|nu
     return ownBids.length > 0 ? otherProfit : profit;
 }
 
-/** Sales are only worth a request when the pack could make a profit, or when its price isn't known without them */
+export type PackView = "craft"|"flip"|"open";
+
+const ThinSteps = 2;
+const ThinShare = 10; // one part of this many of the cost
+
+/** A small change of a price takes all of it */
+export function isThinProfit(profit: number|null, cost: number|null, priceStep: number): boolean {
+    return profit !== null && profit > 0 && (profit <= ThinSteps * priceStep || profit * ThinShare < (cost ?? 0));
+}
+
+/** The profits of a view, each with what's paid to get it */
+function getProfits({profit, listProfit, cost, flipProfit, bid, buyProfit, listing, openProfit, openCost}: PackRow, view: PackView): Array<[profit: number|null, cost: number|null]> {
+    switch (view) {
+        case "craft": return [[profit, cost], [listProfit, cost]];
+        case "flip": return [[flipProfit, bid], [buyProfit, listing]];
+        case "open": return [[openProfit, openCost]];
+    }
+}
+
+/**
+ * How much of its time a number has had, it should be loaded again from 1 on. 0 for one that was just loaded or isn't there.
+ * It gets half the time when a thin profit comes from it. Not the sales, those move slowly and take the most requests.
+ */
+export function getOverdue(row: PackRow, source: "bid"|"listing"|"cards"|"sales", view: PackView, now: number): number {
+    const [loadedAt, staleAt] = [row[`${source}At`], row[`${source}StaleAt`]];
+    if (loadedAt === null || staleAt === null) {
+        return 0;
+    }
+    const isSooner = source !== "sales" && getProfits(row, view).some(([profit, cost]) => isThinProfit(profit, cost, row.priceStep));
+    return (now - loadedAt) / ((staleAt - loadedAt) * (isSooner ? 0.5 : 1));
+}
+
+/** Sales are only worth a request when the pack could make a profit, or when its price isn't known without them. Stale ones count as missing. */
 export function needsSales(row: PackRow, isFlipping: boolean): boolean {
-    const {status, soldRecently, profit} = row;
-    return soldRecently === null && (status === "checked" || status === "no-bids")
+    const {status, soldRecently, isSalesStale, profit} = row;
+    return (soldRecently === null || isSalesStale) && (status === "checked" || status === "no-bids")
         && ((profit ?? 0) > 0 || canProfit(row, false) || (isFlipping && (canProfit(row, true) || row.canBuyToSell)));
 }
 
@@ -425,15 +488,25 @@ export function getListNote(row: PackRow, isFlipping: boolean): string {
 }
 
 /**
- * The packs whose bid is older than an hour, in the order to load them again:
- * first the ones that made a profit at their last check or often before, the oldest of those first, then the rest.
+ * The packs whose bid should be loaded again, in the order to do it:
+ * first the ones that made a profit at their last check or often before, the most overdue of those first, then the rest.
  * Stopping early leaves the best rows current.
  */
-export function getStaleRows(rows: PackRow[], oldest: number): PackRow[] {
+export function getStaleRows(rows: PackRow[], view: PackView, now: number): PackRow[] {
     const isLikely = (row: PackRow) => (row.profit ?? 0) > 0 || (row.listProfit ?? 0) > 0 || row.pastProfits > 0;
     return rows
-        .filter(({bidAt, status}) => bidAt !== null && bidAt <= oldest && (status === "checked" || status === "no-bids"))
-        .sort((a, b) => Number(isLikely(b)) - Number(isLikely(a)) || a.bidAt! - b.bidAt!);
+        .filter(row => (row.status === "checked" || row.status === "no-bids") && getOverdue(row, "bid", view, now) >= 1)
+        .sort((a, b) => Number(isLikely(b)) - Number(isLikely(a)) || getOverdue(b, "bid", view, now) - getOverdue(a, "bid", view, now));
+}
+
+/**
+ * The packs with a bid that's still good, but a profit if listed that comes from a stale listing.
+ * One search has the listings of many packs, so they don't need a request each.
+ */
+export function getStaleListings(rows: PackRow[], view: PackView, now: number): PackRow[] {
+    return rows.filter(row => (row.status === "checked" || row.status === "no-bids")
+        && (view === "flip" ? row.flipProfit ?? row.buyProfit : row.listProfit) !== null
+        && getOverdue(row, "bid", view, now) < 1 && getOverdue(row, "listing", view, now) >= 1);
 }
 
 /** Best profit first, then the ones that could still make one. Of those, the ones that made a profit before come first. */
@@ -459,7 +532,7 @@ export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"receive
 export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {
     const direction = isDescending ? -1 : 1;
     if (column === "sold") {
-        // Most packs don't sell every day, and the count of 24 hours is gone sooner than the one of 30 days
+        // Most packs don't sell every day, and the count of 24 hours is only shown for an hour
         const isUnknown = ({sold, soldRecently}: PackRow) => sold === null && soldRecently === null;
         return [...rows].sort((a, b) => isUnknown(a) || isUnknown(b)
             ? Number(isUnknown(a)) - Number(isUnknown(b))

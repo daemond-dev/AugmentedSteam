@@ -1,5 +1,5 @@
 import {isFromHistory} from "@Content/Modules/Community/pageTime";
-import {isOld} from "@Content/Modules/Market/age";
+import {isOld, ListAge} from "@Content/Modules/Market/age";
 
 const MaxAge = 24 * 60 * 60 * 1000;
 const KeepTime = 5000; // what's shown on the badges comes in after the page
@@ -23,6 +23,7 @@ export interface BadgeListState {
 export interface BadgeCostsLoad {
     oldest: number, // when the costs were loaded
     newest: number,
+    staleAt?: number, // when the first one should be loaded again, missing in what an older version saved
     sort: string|null, // the order Steam sent the pages in
     page: number, // the one that was open
     pages: number[] // the ones that were added to it
@@ -129,11 +130,21 @@ export class SavedPages {
         return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt} : null;
     }
 
-    /** Whether get() has all of them, from the last hour */
+    /** Whether get() has all of them, new enough to show as they are */
     static async areFresh(urls: string[]): Promise<boolean> {
         const cache = await caches.open(CacheName);
         const pages = await Promise.all(urls.map(url => cache.match(url)));
-        return pages.every(page => page && !isOld(Number(page.headers.get(TimeHeader)), Date.now()));
+        return pages.every(page => page && !isOld(Number(page.headers.get(TimeHeader)), Date.now(), ListAge));
+    }
+
+    /** The ones from that moment, they don't have cards the user got since */
+    static async remove(loadedAt: number): Promise<void> {
+        const cache = await caches.open(CacheName);
+        for (const request of await cache.keys()) {
+            if (Number((await cache.match(request))?.headers.get(TimeHeader)) === loadedAt) {
+                await cache.delete(request);
+            }
+        }
     }
 
     /** The ones get() doesn't use anymore. The others can still be needed to go back to a list, also in another tab. */

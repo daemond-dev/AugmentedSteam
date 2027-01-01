@@ -1,6 +1,7 @@
 <script lang="ts">
     import type {UsualPrice} from "@Content/Features/Community/Market/FGemCost";
     import type Price from "@Content/Modules/Currency/Price";
+    import {formatAge} from "@Content/Modules/Market/age";
     import {CardsPerBooster, type TBoosterCost} from "@Content/Modules/Market/GemCosts";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
 
@@ -48,7 +49,7 @@
             <div title={value.profit || value.listing
                 ? "The lowest of what people usually paid in the last 30 days, in the last 90 days and for the last few copies."
                 : "The lower one of what people usually paid in the last 30 days and in the last 90 days."}>
-                Usual price: {value.price}, {value.count.toLocaleString("en-US")} sold in 30 days{value.isSellingLess ? ` and ${value.longCount.toLocaleString("en-US")} in 90 days` : ""}
+                Usual price: {value.price}, {value.count.toLocaleString("en-US")} sold in 30 days{value.isSellingLess ? ` and ${value.longCount.toLocaleString("en-US")} in 90 days` : ""}{value.oldSalesAt === null ? "" : `, loaded ${formatAge(value.oldSalesAt, Date.now())}`}
             </div>
             {#if value.profit}
                 {#if value.next}

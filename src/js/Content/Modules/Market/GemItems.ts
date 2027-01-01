@@ -1,3 +1,4 @@
+import {KeepAge} from "@Content/Modules/Market/age";
 import {HTTPError} from "@Core/Errors/Errors";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
@@ -6,6 +7,7 @@ import GemTypeValues, {RetryDelay, type TGemType} from "@Content/Modules/Market/
 import MarketSearch, {MaxResultsPerPage} from "@Content/Modules/Market/MarketSearch";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import {ItemType} from "@Background/Modules/Inventory/_types";
+import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_gem_items";
@@ -82,12 +84,25 @@ export default class GemItems {
             .map(([hash]) => hash));
     }
 
+    /** Also the ones that are too old to count as current, each with the time it was loaded. Only for lists that show the age. */
+    static async getKept(kind: GemItemKind = "items"): Promise<Map<number, GemItem & {loadedAt: number, staleAt: number}>> {
+        const oldest = Date.now() - KeepAge;
+        const currency = CurrencyManager.storeCurrency;
+        const getStaleAge = await getStaleAges(CommunityAppid);
+        return new Map(Object.entries(await LocalStorage.get(this.getKey(kind)) ?? {})
+            .filter(([, saved]) => saved.currency === currency && saved.expiry - MaxAge > oldest)
+            .map(([appid, {hash, price, forSale, expiry}]) => {
+                const loadedAt = expiry - MaxAge;
+                return [Number(appid), {hash, price, forSale, loadedAt, staleAt: loadedAt + getStaleAge(hash ?? "")}];
+            }));
+    }
+
     private static async save(kind: GemItemKind, items: Map<number, GemItem>): Promise<void> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         await navigator.locks.request(LockName, async () => {
             const saved = Object.fromEntries(
-                Object.entries(await LocalStorage.get(this.getKey(kind)) ?? {}).filter(([, {expiry}]) => expiry > now)
+                Object.entries(await LocalStorage.get(this.getKey(kind)) ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
             );
             for (const [appid, item] of items) {
                 saved[appid] = {...item, currency, expiry: now + MaxAge};

@@ -35,7 +35,7 @@
                     Dates can be a day late.
                 {/if}
                 {#if !locks.summary && totals.unchecked > 0}
-                    {totals.locked > 0 ? "The others aren't checked." : "Trade locks aren't checked."}{locks.isTooLarge ? " Your items were too many to save." : ""}
+                    {totals.locked > 0 ? "The others aren't checked." : "Trade locks aren't checked."}{locks.isTooLarge ? " Your inventory was too big to save." : ""}
                 {:else if totals.unchecked > 0}
                     {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card" : "cards"} not checked{totals.locked > 0 ? "" : " for trade locks"}.
                 {/if}
@@ -45,16 +45,16 @@
                     Reload this page to update.
                 {/if}
                 {#if totals.hasUnread}
-                    Load your items again for the missing dates.
+                    Update your inventory for the missing dates.
                 {/if}
                 {#if locks.summary}
-                    Items loaded {formatAge(locks.summary.loadedAt, Date.now())}.
+                    Inventory loaded {formatAge(locks.summary.loadedAt, Date.now())}.
                 {/if}
             </div>
         {/if}
         {#if canLoad && !totals.isPending}
             <button type="button" class="btn_grey_grey btn_small_thin" disabled={locks.loading} onclick={() => locks.load()}>
-                <span>{locks.loading ? "Loading your items…" : getLoadItemsText(locks.requests)}</span>
+                <span>{locks.loading ? "Loading your inventory…" : getLoadItemsText(locks.requests)}</span>
             </button>
         {/if}
         {#if locks.error}

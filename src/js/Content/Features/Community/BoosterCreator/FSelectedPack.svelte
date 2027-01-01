@@ -2,7 +2,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import MarketBids, {ItemNotFoundError, type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {getCurrent, type CurrentItem} from "@Content/Modules/Market/bidPrice";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
@@ -26,7 +26,7 @@
 
     let pack = $state.raw<Pack|null>(null);
     let hash: string = $state("");
-    let bid: TMarketBid|null = $state.raw(null);
+    let bid = $state.raw<TMarketBid & Partial<KeptBid>|null>(null); // without the times when it was just loaded
     let listing: CurrentItem["listing"] = $state.raw(null); // can be newer than the bid
     let sold: number|null = $state(null);
     let recent = $state.raw<RecentSales|null>(null); // only what the list loaded, this panel doesn't ask for it
@@ -37,6 +37,8 @@
     let abort: AbortController|null = null;
 
     const link = $derived(getMarketUrl(pack?.appid ?? 0, hash, isMissing));
+
+    const isBidStale = $derived(bid?.staleAt !== undefined && bid.staleAt <= Date.now()); // the bid is read again every minute
 
     function format(amount: number, currency: string): string {
         return formatPackPrice(amount / 100, currency);
@@ -49,24 +51,25 @@
             MarketBids.getAllMissing(CommunityAppid), GameMarkets.getSaved(), SoldCounts.getAllRecent(CommunityAppid)
         ]).then(([prices, bids, sold, isOpen, missing, games, recent]) => {
             const kept = prices.get(selected.appid);
-            const hash = kept?.hash ?? defaultHash; // a renamed game's pack keeps its name for longer than a price is current
+            const hash = kept?.hash ?? defaultHash; // a renamed game's pack keeps its name for longer than a price is saved
             const now = Date.now();
-            const {bid, listing, outdatedBidAt} = getCurrent(
-                isOld(bids[hash]?.loadedAt, now) ? undefined : bids[hash], isOld(kept?.loadedAt, now) ? undefined : kept, currency
-            );
+            const {bid, listing, outdatedBidAt} = getCurrent(bids[hash], kept, currency);
             const isUnlisted = listing?.price === null;
             const isListed = listing !== null && !isUnlisted;
             const canBeSold = isPackOpen(selected.appid, hash, {isOpen, games});
+            // Steam keeps the old bids of a pack that can't be sold. One that was for sale an hour ago at most still can.
+            const isUnsure = isUnlisted && canBeSold === undefined && !(bid && bid.lowestListing > 0 && !isOld(bid.loadedAt, now));
             return {
                 hash,
                 bid,
-                listing: bid || outdatedBidAt !== null ? listing : null, // without a bid it's loaded with the next one
+                listing,
                 outdatedBidAt,
                 sold: sold[hash] ?? null,
                 recent: recent[hash] ?? null,
-                isClosed: !isListed && canBeSold === false,
+                isClosed: canBeSold === false && (!isListed || isOld(listing.loadedAt, now)),
                 isMissing: missing.has(hash),
-                needsStatus: isUnlisted && canBeSold === undefined && !(bid && bid.lowestListing > 0) // one was for sale an hour ago at most
+                isUnsure,
+                needsStatus: isUnsure && !isOld(listing?.loadedAt, now) // an older one gets a new bid first, that can say it's for sale
             };
         });
     }
@@ -100,13 +103,14 @@
         isClosed = !isOpen;
     }
 
-    function showPrices({isClosed, needsStatus, ...saved}: Awaited<ReturnType<typeof getSavedFor>>): void {
-        const isShown = !isClosed && !needsStatus;
+    function showPrices({isClosed, isUnsure, ...saved}: Awaited<ReturnType<typeof getSavedFor>>): void {
+        const isShown = !isClosed && !isUnsure;
         bid = isShown ? saved.bid : null;
         listing = isShown ? saved.listing : null;
     }
 
-    async function loadAll(selected: Pack, delay: number, signal: AbortSignal): Promise<void> {
+    /** @param isAsked The user wants newer prices, picking a pack only loads stale ones */
+    async function loadAll(selected: Pack, delay: number, isAsked: boolean, signal: AbortSignal): Promise<void> {
         const saved = await getSavedFor(selected, hash);
         if (signal.aborted) {
             return;
@@ -116,7 +120,8 @@
         sold = saved.sold;
         recent = saved.recent;
         showPrices(saved);
-        if (isClosed || (bid && sold !== null)) {
+        const needsBid = !bid || isBidStale || (isAsked && isOld(bid.loadedAt, Date.now()));
+        if (isClosed || (!needsBid && sold !== null)) {
             return;
         }
 
@@ -125,7 +130,7 @@
         if (saved.needsStatus) {
             await loadStatus(signal);
         }
-        if (!bid && !isClosed) {
+        if (needsBid && !isClosed) {
             const loaded = await fetchBid(selected, saved.outdatedBidAt, signal);
             signal.throwIfAborted();
             if (loaded.lowestListing <= 0 && !saved.needsStatus) {
@@ -142,7 +147,7 @@
         window.dispatchEvent(new Event(PacksChanged));
     }
 
-    async function load(selected: Pack|null, delay: number): Promise<void> {
+    async function load(selected: Pack|null, delay: number, isAsked: boolean = false): Promise<void> {
         abort?.abort();
         const {signal} = abort = new AbortController();
 
@@ -161,7 +166,7 @@
         }
 
         try {
-            await loadAll(selected, delay, signal);
+            await loadAll(selected, delay, isAsked, signal);
         } catch (e) {
             if (signal.aborted) {
                 return;
@@ -186,7 +191,7 @@
             return;
         }
         const saved = await getSavedFor(selected, hash);
-        if (pack !== selected || isLoading || (isMissing && saved.isMissing && !saved.bid && !saved.isClosed)) {
+        if (pack !== selected || isLoading || (isMissing && saved.isMissing && !saved.isClosed && (!saved.bid || isOld(saved.bid.loadedAt, Date.now())))) {
             return;
         }
         isMissing = false;
@@ -195,7 +200,7 @@
         sold = saved.sold;
         recent = saved.recent;
         showPrices(saved);
-        if (isClosed || (bid && sold !== null)) {
+        if (isClosed || (bid && !isBidStale && sold !== null)) {
             error = null;
         }
     }
@@ -233,8 +238,16 @@
             abort?.abort();
         };
     });
+
+    const isSameLoad = $derived.by(() => typeof bid?.loadedAt === "number" && listing?.loadedAt === bid.loadedAt);
 </script>
 
+
+{#snippet age(loadedAt: number|null|undefined)}
+    {#if typeof loadedAt === "number" && isOld(loadedAt, Date.now())}
+        <span>loaded {formatAge(loadedAt, Date.now())}</span>
+    {/if}
+{/snippet}
 
 {#if pack}
     <section aria-label="Market prices for {pack.name}">
@@ -255,6 +268,7 @@
                         {#if listing.price !== null && listing.forSale !== null}
                             <span>{listing.forSale.toLocaleString("en-US")} for sale</span>
                         {/if}
+                        {#if !isSameLoad}{@render age(listing.loadedAt)}{/if}
                     {:else if isLoading}
                         Loading…
                     {/if}
@@ -266,6 +280,7 @@
                         {#if bid.amount > 0 && bid.wanted !== undefined}
                             <span title="How many copies people want to buy, at any price">{bid.wanted.toLocaleString("en-US")} wanted</span>
                         {/if}
+                        {#if !isSameLoad}{@render age(bid.loadedAt)}{/if}
                     {:else if isLoading}
                         Loading…
                     {/if}
@@ -285,18 +300,19 @@
                         {#if getLongGap(recent.longestGap, recent.lastSaleAt, Date.now()) !== null}
                             <span>longest gap {recent.longestGap} days</span>
                         {/if}
-                        {#if recent.loadedAt !== undefined && isOld(recent.loadedAt, Date.now())}
-                            <span>loaded {formatAge(recent.loadedAt, Date.now())}</span>
-                        {/if}
+                        {@render age(recent.loadedAt)}
                     </dd>
                 {/if}
             </dl>
+            {#if isSameLoad && isOld(bid?.loadedAt, Date.now())}
+                <p>Price and bid loaded {formatAge(bid!.loadedAt!, Date.now())}.</p>
+            {/if}
         {/if}
         {#if error}
             <p role="alert">{error}</p>
         {/if}
-        {#if error || (!isLoading && !isMissing && !isClosed && (!bid || sold === null))}
-            <button type="button" class="btn_grey_grey btn_medium" onclick={() => load(pack, 0)}>
+        {#if error || (!isLoading && !isMissing && !isClosed && (!bid || isBidStale || sold === null))}
+            <button type="button" class="btn_grey_grey btn_medium" onclick={() => load(pack, 0, true)}>
                 <span>{error ? "Try again" : "Load prices"}</span>
             </button>
         {/if}

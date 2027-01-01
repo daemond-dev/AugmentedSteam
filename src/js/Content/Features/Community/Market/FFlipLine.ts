@@ -6,6 +6,7 @@ import FBuyColumnLine, {type Line} from "@Content/Features/Community/Market/FBuy
 import {BidsChanged, OrdersChanged} from "@Content/Features/Community/Market/FBuyOrders";
 import {EItemClass, MarketPage} from "@Content/Features/Community/Market/CMarket";
 import {getBidPrice} from "@Content/Modules/Market/bidPrice";
+import {isOld, ListAge} from "@Content/Modules/Market/age";
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import BuyOrders from "@Content/Modules/Market/BuyOrders";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
@@ -75,6 +76,7 @@ export default class FFlipLine extends FBuyColumnLine<Props> {
             longCount: sales.longCount,
             isTooFew: sales.longCount < MinSales,
             perDay: sales.count / SalesDays,
+            oldSalesAt: isOld(sales.loadedAt, Date.now(), ListAge) ? sales.loadedAt! : null,
             forSale: bid.forSale ?? null,
             wanted: bid.wanted ?? null,
             own: own && own.copies > 0 ? {copies: own.copies, loadedAt: own.loadedAt} : null

@@ -23,11 +23,11 @@
     const count = (n: number) => n.toLocaleString("en-US");
     const getAge = (what: string, loadedAt: number|null) => loadedAt !== null && isOld(loadedAt, now) ? `${what} from ${formatAge(loadedAt, now)}` : "";
 
-    function getBid({bid}: OwnedPack): Omit<Option, "key"|"title"> {
+    function getBid({bid, loadedAt}: OwnedPack): Omit<Option, "key"|"title"> {
         if (!bid) {
-            return {value: bid === null ? "Nobody is bidding" : "Not loaded", isKnown: false, notes: []};
+            return {value: bid === null ? "Nobody is bidding" : "Not loaded", isKnown: false, notes: [getAge("Bid", loadedAt.bid)]};
         }
-        const {price, received, wanted, atPrice, isOwn, loadedAt} = bid;
+        const {price, received, wanted, atPrice, isOwn} = bid;
         return {
             value: format(received),
             isKnown: true,
@@ -35,12 +35,12 @@
                 `Bid ${format(price)}${wanted === null ? "" : `, ${count(wanted)} wanted`}`,
                 atPrice !== null && atPrice < pack.copies ? `Only ${count(atPrice)} wanted at that price` : "",
                 isOwn ? "May be your own buy order" : "",
-                getAge("Bid", loadedAt)
+                getAge("Bid", loadedAt.bid)
             ]
         };
     }
 
-    function getListing({listing, listReceived, listLimit, soldLong, usual}: OwnedPack): Omit<Option, "key"|"title"> {
+    function getListing({listing, listReceived, listLimit, soldLong, usual, loadedAt}: OwnedPack): Omit<Option, "key"|"title"> {
         const received = listReceived ?? listLimit;
         const sales = soldLong === null ? ""
             : soldLong < MinSales ? `${soldLong === 0 ? "None" : `Only ${soldLong}`} sold in 90 days`
@@ -55,16 +55,17 @@
                 listing ? `Lowest listing ${format(listing.price)}${listing.forSale === null ? "" : `, ${count(listing.forSale)} for sale`}`
                     : listing === null ? "Nobody is selling one" : "",
                 sales,
-                getAge("Price", listing?.loadedAt ?? null)
+                getAge("Price", loadedAt.listing),
+                getAge("Sales", loadedAt.sales)
             ]
         };
     }
 
-    function getOpen({open, checkable, isFromHighCard}: OwnedPack): Omit<Option, "key"|"title"> {
+    function getOpen({open, checkable, isFromHighCard, loadedAt}: OwnedPack): Omit<Option, "key"|"title"> {
         if (!open) {
-            return {value: open === null ? "None of the cards are for sale" : "Not loaded", isKnown: false, notes: []};
+            return {value: open === null ? "None of the cards are for sale" : "Not loaded", isKnown: false, notes: [getAge("Cards", loadedAt.cards)]};
         }
-        const {received, typical, listed, setSize, thin, loadedAt} = open;
+        const {received, typical, listed, setSize, thin} = open;
         return {
             value: format(received),
             isKnown: true,
@@ -73,7 +74,8 @@
                 checkable.length > 0 ? `Past sales of ${count(checkable.length)} ${checkable.length === 1 ? "card" : "cards"} not loaded` : "",
                 setSize !== null && listed < setSize ? `Only ${listed} of ${setSize} cards for sale` : "",
                 thin > 0 ? `${thin} of ${listed} cards have 2 or fewer for sale` : "",
-                getAge("Cards", loadedAt)
+                getAge("Cards", loadedAt.cards),
+                getAge("Card sales", loadedAt.cardSales)
             ]
         };
     }

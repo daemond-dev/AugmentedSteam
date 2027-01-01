@@ -16,7 +16,7 @@ export function getItemsError(e: unknown): string {
     }
     return name?.endsWith("LoginError")
         ? "Steam says you're signed out. Sign in, then reload this page."
-        : getReloadMessage() ?? "Couldn't load your items. Wait a minute, then try again.";
+        : getReloadMessage() ?? "Couldn't load your inventory. Wait a minute, then try again.";
 }
 
 /**
@@ -32,5 +32,5 @@ export function getItemRequests({assetCount, items}: InventorySummary, listed: R
 
 /** @param requests Null when nothing is saved to count with */
 export function getLoadItemsText(requests: number|null): string {
-    return `Load items (${requests === null ? "1 request for every 2,000 items" : `about ${requests} ${requests === 1 ? "request" : "requests"}`})`;
+    return `${requests === null ? "Load" : "Update"} inventory (${requests === null ? "1 request for every 2,000 items" : `about ${requests} ${requests === 1 ? "request" : "requests"}`})`;
 }

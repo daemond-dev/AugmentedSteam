@@ -12,7 +12,8 @@ export class CardBid {
     loading: boolean = $state(false);
     error: string|null = $state(null);
     isOld: boolean = $state(false); // loaded more than an hour ago
-    loadedAt: number|null = $state(null); // of an old bid, to show its age
+    loadedAt: number|null = $state(null); // of a saved bid, to show its age
+    staleAt: number|null = $state(null); // when a saved bid should be loaded again
     listing: CurrentItem["listing"] = $state.raw(null); // null when nothing is newer than the prices this page started with
 
     constructor(marketHash: string) {
@@ -36,10 +37,14 @@ export default class CardBids {
     /** @param prices When the ones this page starts with were loaded, null when they couldn't be */
     constructor(prices: Promise<{loadedAt: number}|null>) {
         this.refresh().catch(e => console.error(e));
-        prices.then(loaded => {
-            this.#pricesAt = loaded?.loadedAt ?? Infinity;
-            return this.refresh(); // they're saved then
-        }).catch(e => console.error(e));
+        prices.then(loaded => this.setPricesAt(loaded?.loadedAt ?? Infinity)) // they're saved then
+            .catch(e => console.error(e));
+    }
+
+    /** Only newer listings count next to the prices the page shows */
+    setPricesAt(loadedAt: number): Promise<void> {
+        this.#pricesAt = loadedAt;
+        return this.refresh();
     }
 
     /**
@@ -77,11 +82,10 @@ export default class CardBids {
     async loadFresh(cards: CardBid[]): Promise<void> {
         const isRead = await this.refresh().then(() => true, () => false); // load() says what's wrong
         for (const card of cards) {
-            if (!card.loading && (card.isOld || !isRead)) {
-                card.bid = null;
-                card.isOld = false;
+            if (!isRead && !card.loading && card.bid) {
+                card.isOld = true; // nothing says how old it is
             }
-            this.load(card);
+            this.load(card, card.isOld); // an old one stays until the new one is here
         }
         await this.idle();
     }
@@ -91,14 +95,31 @@ export default class CardBids {
         await this.#queue;
     }
 
-    /** The ones without a bid from the last hour */
+    /** The ones without a bid, or with a stale one */
     get missingToLoad(): CardBid[] {
-        return this.missing.filter(({bid, isOld}) => !bid || isOld);
+        return this.#getToLoad(this.missing);
     }
 
     /** The same for the cards the user has */
     get ownedToLoad(): CardBid[] {
-        return this.owned.filter(({bid, isOld}) => !bid || isOld);
+        return this.#getToLoad(this.owned);
+    }
+
+    /** Never loaded first, then the ones that are the most overdue for how often they sell */
+    #getToLoad(cards: CardBid[]): CardBid[] {
+        return cards
+            .map(card => ({card, overdue: this.#getOverdue(card)}))
+            .filter(({overdue}) => overdue >= 1)
+            .sort((a, b) => a.overdue === b.overdue ? 0 : b.overdue - a.overdue)
+            .map(({card}) => card);
+    }
+
+    /** 1 or more when it should be loaded again */
+    #getOverdue({bid, loadedAt, staleAt}: CardBid): number {
+        if (!bid) {
+            return Infinity;
+        }
+        return loadedAt === null || staleAt === null ? 0 : (this.now - loadedAt) / (staleAt - loadedAt);
     }
 
     loadMissing(): Promise<void> {
@@ -131,21 +152,14 @@ export default class CardBids {
         if (!this.#getItem) {
             return;
         }
-        const {bid, listing, outdatedBidAt} = this.#getItem(card.marketHash);
+        const {bid, listing} = this.#getItem(card.marketHash);
         card.listing = listing && (listing.loadedAt ?? Infinity) >= this.#pricesAt ? listing : null;
-        if (bid && !isOld(bid.loadedAt, Date.now())) {
-            card.bid = bid;
-            card.isOld = false;
+        card.bid = bid; // null when a later listing rules it out, or it was the user's own and is gone
+        card.isOld = isOld(bid?.loadedAt, this.now);
+        card.loadedAt = bid?.loadedAt ?? null;
+        card.staleAt = bid?.staleAt ?? null;
+        if (bid && !card.isOld) {
             card.error = null;
-        } else if (outdatedBidAt !== null) {
-            card.bid = null; // a later listing rules it out, so it has to be loaded again
-            card.isOld = false;
-        } else {
-            if (!bid) {
-                card.bid = null; // removed since, it was the user's own. Or it's more than a day old.
-            }
-            card.isOld = card.bid !== null;
-            card.loadedAt = bid?.loadedAt ?? null;
         }
     }
 
@@ -163,6 +177,7 @@ export default class CardBids {
             this.#update(card);
             card.bid = bid;
             card.isOld = false;
+            card.staleAt = null; // in case it couldn't be saved, the next refresh has it otherwise
         } catch (e) {
             console.error(e);
             card.error = getLoadError(e, "Couldn't load the bid. Wait a minute, then try again.");

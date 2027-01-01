@@ -3,6 +3,7 @@ import Feature from "@Content/Modules/Context/Feature";
 import type CMarket from "@Content/Features/Community/Market/CMarket";
 import {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import ListingChecks from "@Content/Features/Community/Market/Components/ListingChecks.svelte";
+import {getOverdue, type CheckItem} from "@Content/Features/Community/Market/checkItems";
 import getListingStatus, {getUnknownStatus, type ListingFacts} from "@Content/Features/Community/Market/listingStatus";
 import OwnListPanel, {type Panel} from "@Content/Features/Community/Market/OwnListPanel";
 import {getOwnCount, getOwnRows, getRowTexts, hasStatus, setStatus, type OwnRow} from "@Content/Features/Community/Market/ownRows";
@@ -14,8 +15,8 @@ import GemItems from "@Content/Modules/Market/GemItems";
 import GemTypeValues, {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
 import checkListing, {isCertain, type ListingCheck, type SaleBook} from "@Content/Modules/Market/listingCheck";
-import type {BookItem} from "@Content/Modules/Market/loadBooks";
 import MarketBids from "@Content/Modules/Market/MarketBids";
+import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import readPrice from "@Content/Modules/Market/readPrice";
 import SellListings from "@Content/Modules/Market/SellListings";
 import SoldCounts from "@Content/Modules/Market/SoldCounts";
@@ -40,7 +41,8 @@ export interface ListingsSummary {
     unchecked: number,
     unclear: number, // the cheaper copy can be the user's
     hasUnseen: boolean, // a cheaper copy can be on a page of the list that wasn't opened yet
-    outdated: BookItem[] // without a current answer, can have the same item several times
+    checkedAt: {oldest: number, newest: number}|null, // of the prices this goes by
+    outdated: CheckItem[] // without a current answer, can have the same item several times
 }
 
 /** Shows on each of the user's listings whether somebody else sells the same item for less */
@@ -137,17 +139,19 @@ export default class FListingCheck extends Feature<CMarket> {
             MarketBids.getSaved(CommunityAppid, SackHash),
             ...appids.map(async appid => [appid, {
                 bids: await MarketBids.getAllKept(appid),
-                sales: await SoldCounts.getAllRecent(appid)
+                sales: await SoldCounts.getAllRecent(appid),
+                getStaleAge: await getStaleAges(appid)
             }] as const)
         ]);
         const games = new Map(details);
         const now = Date.now();
 
-        const summary: ListingsSummary = {count: listings.length, outpriced: 0, unchecked: 0, unclear: 0, hasUnseen: false, outdated: []};
+        const summary: ListingsSummary = {count: listings.length, outpriced: 0, unchecked: 0, unclear: 0, hasUnseen: false, checkedAt: null, outdated: []};
         for (const {row, price, listedAt} of listings) {
             const {appid, marketHash} = row;
             const isSteam = appid === CommunityAppid;
-            const {bids, sales} = games.get(appid)!;
+            const {bids, sales, getStaleAge} = games.get(appid)!;
+            const staleAge = getStaleAge(marketHash); // not the one of the bid, a steady bid says nothing about the listings
             const bid = bids[marketHash]?.currency === currency ? bids[marketHash] : null;
             const saved = isSteam ? prices[marketHash] : null;
             const game = isSteam ? cards.get(parseInt(marketHash)) : null;
@@ -170,16 +174,29 @@ export default class FListingCheck extends Feature<CMarket> {
                 at => own.count({appid, marketHash, price: at, currency}, time)
             );
             const checks = books.sort((a, b) => b.loadedAt - a.loadedAt).map(book => checkAt(book, book.loadedAt));
-            // Only the one with the copies at each price can tell the user's own from others
-            const check = checks.find(check => isCertain(check) && !isOld(check.book.loadedAt, now)) ?? checks[0];
+            // Only the one with the copies at each price can tell the user's own from others. An old one still does while the lowest price is the same.
+            const check = checks.find(check => isCertain(check) && !isOld(check.book.loadedAt, now, staleAge)
+                && (!isOld(check.book.loadedAt, now) || check.book.lowest === checks[0]!.book.lowest)) ?? checks[0];
 
-            if (!check || !isCertain(check) || isOld(check.book.loadedAt, now)) {
-                if (!bidBook || isOld(bidBook.loadedAt, now)) {
-                    summary.outdated.push({appid, marketHash, currency});
+            if (!check || !isCertain(check) || isOld(check.book.loadedAt, now, staleAge)) {
+                const item: CheckItem = {
+                    appid, marketHash, currency,
+                    overdue: getOverdue(check && check.state !== "unsure" ? {loadedAt: check.book.loadedAt, staleAt: check.book.loadedAt + staleAge} : null, now),
+                    isBeaten: check?.state === "outpriced"
+                };
+                // A newer price without the copies can rule out an old answer that has them
+                const isRuledOut = bidBook && check?.book !== bidBook && isOld(bidBook.loadedAt, now);
+                if (!bidBook || isOld(bidBook.loadedAt, now, staleAge) || isRuledOut) {
+                    summary.outdated.push(item);
                 } else if (list && isCertain(checkAt(bidBook, list.seenAt))) {
                     // It's from before the listing was seen. An answer from now can tell.
-                    summary.outdated.push({appid, marketHash, currency, newerThan: bidBook.loadedAt});
+                    summary.outdated.push({...item, newerThan: bidBook.loadedAt});
                 }
+            }
+            if (check && check.state !== "unsure") {
+                const {loadedAt} = check.book;
+                const {oldest, newest} = summary.checkedAt ?? {oldest: loadedAt, newest: loadedAt};
+                summary.checkedAt = {oldest: Math.min(oldest, loadedAt), newest: Math.max(newest, loadedAt)};
             }
             summary.unchecked += Number(!check || check.state === "unsure");
             summary.unclear += Number(check?.state === "maybeOwn");
@@ -189,7 +206,7 @@ export default class FListingCheck extends Feature<CMarket> {
             }
 
             const facts: ListingFacts = {
-                price, marketHash, currency, listedAt,
+                price, marketHash, currency, listedAt, staleAge,
                 sales: sales[marketHash] ?? null,
                 gems: isSteam ? gems[marketHash] ?? (isFoilHash(marketHash) ? foilGems.get(parseInt(marketHash)) : null) ?? null : null,
                 sack: sack?.currency === currency ? sack : null

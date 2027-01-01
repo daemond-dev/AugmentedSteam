@@ -59,7 +59,7 @@ export interface LocalStorageSchema extends StorageSchema {
         }|null
     },
     market_stats_others: Record<string, LocalStorageSchema["market_stats4"]>, // of the accounts used before, by Steam ID
-    // expiry is an hour after it was loaded, readers that fill in an order or sell go by that. It stays saved for a day, see MarketBids.getAllKept.
+    // expiry is an hour after it was loaded, readers that fill in an order or sell go by that. It stays saved, see MarketBids.getAllKept.
     market_bids: Record<string, CacheEntry<{
         amount: number,
         lowestListing: number,
@@ -68,7 +68,8 @@ export interface LocalStorageSchema extends StorageSchema {
         wanted?: number,
         bidSteps?: Array<[number, number]>, // the first prices of each side, each with its copies
         listingSteps?: Array<[number, number]>,
-        isFilled?: boolean // changed by a sale after it was loaded
+        isFilled?: boolean, // changed by a sale after it was loaded
+        steadySince?: number // see TMarketBid
     }>>,
     // What's left of a Sack of Gems when its bid was the user's own and is gone. What gems cost only needs the listing.
     sack_listing: CacheEntry<{
@@ -77,6 +78,7 @@ export interface LocalStorageSchema extends StorageSchema {
         forSale?: number,
         listingSteps?: Array<[number, number]>
     }>,
+    market_bids_others: Record<string, LocalStorageSchema["market_bids"]>, // by currency, while the wallet has another one
     market_bids_forgotten: Record<string, number>, // by the same names, when an own bid was cancelled or a copy sold. An open page can still have the bids from before.
     buy_orders: { // the active ones
         steamId: string,
@@ -126,6 +128,16 @@ export interface LocalStorageSchema extends StorageSchema {
             readyAt?: number|null // the same as a time, a past one for a pack that was crafted before that. Null when the text can't be read.
         }>
     }>,
+    trade_links: Record<string, {token: string|null, loadedAt: number}>, // by Steam ID, of the user's own accounts
+    main_account: string, // Steam ID, what the others send goes there first
+    gem_transfer: { // what the next trade offer is filled in with, see GemTransfer.ts
+        from: string,
+        to: string,
+        kind: "sacks"|"gems"|"value"|"items",
+        amount: number,
+        items?: Array<{hash: string, count: number}>,
+        at: number
+    },
     price_currency: string, // of the saved bids
     wallet_currency: string, // read from a page with the user's wallet, "currency" can also be a guess
     badge_levels_others: Record<string, Record<string, {level: number, changedAt: number}>>, // by Steam ID, of the accounts that aren't the one in badge_levels
@@ -146,7 +158,7 @@ export interface LocalStorageSchema extends StorageSchema {
     game_markets: Record<string, CacheEntry<boolean>>, // by app id, false when its cards can no longer be bought or sold, whatever the expiry
     market_status: Record<string, CacheEntry<boolean>>, // false when it can no longer be bought or sold, whatever the expiry
     missing_items: Record<string, number>, // expiry of market items Steam doesn't know, a day after the answer
-    sales_history: Record<string, { // by app id and market hash, "753/1000-Game Booster Pack". See RecentSales. Kept a day, three for items with under 10 sales in 90 days.
+    sales_history: Record<string, { // by app id and market hash, "753/1000-Game Booster Pack". See RecentSales. They also say how long other numbers of the item stay good, see getStaleAges.
         count: number, // in 30 days
         median: number|null,
         longCount: number, // in 90 days
@@ -168,7 +180,7 @@ export interface LocalStorageSchema extends StorageSchema {
             sack: number // the price of a sack of gems the profits were worked out with
         }>>
     >,
-    sold_counts: Record<string, CacheEntry<number> & { // in 24 hours, kept an hour
+    sold_counts: Record<string, CacheEntry<number> & { // in 24 hours, current for an hour
         recent?: { // written by an older version, sales_history has these now
             count: number,
             median: number|null,
@@ -183,8 +195,9 @@ export interface LocalStorageSchema extends StorageSchema {
     card_values: Record<number, { // by game, its normal cards that are for sale
         cards?: Array<{hash: string, price: number, forSale?: number}>, // lowest listings in hundredths, missing in entries of an older version
         currency: string,
-        expiry: number // an hour after it was loaded. It stays saved for a day, see CardValues.getKept.
+        expiry: number // an hour after it was loaded. It stays saved, see CardValues.getKept.
     }>,
+    card_prices: Record<string, {price: number|null, currency: string, loadedAt: number}>, // by market hash, in hundredths, of cards seen outside card_values, see CardPrices
     card_names: Record<string, string[]>, // by app id, market hashes of the normal cards seen for sale, see CardNames. Kept for good.
     gem_items: Record<number, { // by game, its cheapest background or emoticon
         hash: string|null, // null when none are cheap enough
@@ -198,6 +211,7 @@ export interface LocalStorageSchema extends StorageSchema {
     item_gem_types: Record<string, {appid: number, itemType: number, border: number}>, // by market hash, until their gems are known
     unknown_item_gems: Record<string, number>, // by market hash, when to ask again for the ones Steam didn't say
     inventory: InventorySummary,
+    packs_made: Record<string, number>, // by Steam ID, when a booster pack was last made. Items loaded before that don't have it.
     kept_items: Record<string, { // by Steam ID, of the accounts that aren't signed in now. They go back to where they were, see keepItems.
         keptAt: number,
         inventory?: InventorySummary,

@@ -1,6 +1,6 @@
 /*
  * Tells the extension about buy orders that Steam's own pages place, cancel or fill, and about the bids and lists they load again.
- * It only reads the replies.
+ * The prices of a search come along too. It only reads the replies.
  */
 (function() {
     if (window.asBuyOrders) {
@@ -64,10 +64,11 @@
         const query = url.searchParams.get("q");
         const isBook = url.pathname === "/market/orderbook" && query === "Load";
         const isList = url.pathname === "/market/actions" && query === "QueryMyBuyOrders";
-        if (url.origin === location.origin && response.ok && (isBook || isList)) {
+        const isSearch = url.pathname === "/market/actions" && query === "Search";
+        if (url.origin === location.origin && response.ok && (isBook || isList || isSearch)) {
             const params = JSON.parse(url.searchParams.get("qp"));
             const reply = await response.json();
-            send({type: isBook ? "orderbook" : "list", params, reply, startedAt});
+            send({type: isBook ? "orderbook" : isList ? "list" : "search", params, reply, startedAt});
         }
     }
 

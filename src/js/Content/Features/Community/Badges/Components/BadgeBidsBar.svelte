@@ -2,11 +2,12 @@
     import {onMount} from "svelte";
     import type {BidsSummary, TimeRange} from "@Content/Features/Community/Badges/FBadgeBids";
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
+    import type {BookItem} from "@Content/Modules/Market/loadBooks";
     import BuyOrders from "@Content/Modules/Market/BuyOrders";
     import CardValues, {type CardGame} from "@Content/Modules/Market/CardValues";
     import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {formatAge, isOld} from "@Content/Modules/Market/age";
+    import {formatAge, formatAgeRange, isOld, isStale} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
 
     interface Props {
@@ -37,6 +38,7 @@
     let isOutdated = false;
 
     const unchecked = $derived.by(() => summary?.unchecked.filter(({marketHash}) => !useless.has(marketHash)) ?? []);
+    const allBids = $derived.by(() => summary?.allBids.filter(({marketHash}) => !useless.has(marketHash)) ?? []);
     const incomparable = $derived.by(() => summary?.unchecked.filter(({marketHash}) => useless.has(marketHash)).length ?? 0);
     const nameBatches = $derived.by(() => CardValues.getBatches(summary?.unnamed ?? []));
     const priced = $derived.by(() => summary?.unpriced.length ? summary.unpriced : summary?.outdatedPrices ?? []);
@@ -63,37 +65,41 @@
             : "No bids known to be outbid";
     }
 
-    /** The last load when everything is current. Otherwise the oldest one, which is why there's a button. */
-    function getAge({oldest, newest}: TimeRange, isCurrent: boolean): string {
-        const time = isCurrent ? newest : oldest;
-        return now - time < Minute ? "just now" : formatAge(time, now);
-    }
+    /** Opening a card's page updates its price and bid, so a few can be much newer than the rest */
+    const getAge = ({oldest, newest}: TimeRange): string => formatAgeRange(oldest, newest, now);
 
     // Not when this page has badges that came after it
     const allCosts = $derived.by(() => summary?.unpriced.length ? null : summary?.allCosts ?? null);
-    const areAllCurrent = $derived.by(() => allCosts !== null && !isOld(allCosts.oldest, now));
+    const areAllCurrent = $derived.by(() => allCosts !== null && !isStale(allCosts, now));
 
     const timesText = $derived.by(() => {
-        const bids = summary?.isCurrent && summary.bidsAt && `bids checked ${getAge(summary.bidsAt, unchecked.length === 0)}`;
+        const bids = summary?.bidsAt && `bids checked ${getAge(summary.bidsAt)}`;
         const costs = allCosts && areAllCurrent
-            ? `costs for all unfinished badges updated ${getAge(allCosts, true)}`
-            : summary?.costsAt && `costs updated ${getAge(summary.costsAt, priced.length === 0)}`;
-        const text = [bids, costs].filter(part => part).join(", ");
+            ? `costs for all unfinished badges updated ${getAge(allCosts)}`
+            : summary?.costsAt && `costs updated ${getAge(summary.costsAt)}`;
+        // The button for newer orders comes after a day, with its own line
+        const orders = summary?.isCurrent && summary.ordersAt && isOld(summary.ordersAt, now) ? `buy orders loaded ${formatAge(summary.ordersAt, now)}` : null;
+        const text = [bids, costs, orders].filter(part => part).join(", ");
         return text.charAt(0).toUpperCase() + text.slice(1);
     });
 
     function getItemsText({unmatched, outdated, itemsAt, areItemsTooMany}: BidsSummary): string {
         const badges = count(unmatched + outdated);
         if (!canLoadItems) {
-            return `Reload this page to match ${badges} with your items.`;
+            return `Reload this page to match ${badges} with your inventory.`;
         }
         if (itemsAt !== null) {
-            return `${badges} ${unmatched + outdated === 1 ? "needs" : "need"} newer items than yours from ${formatAge(itemsAt, Date.now())}.`;
+            return `Update your inventory from ${formatAge(itemsAt, Date.now())} to see the bids and costs of ${badges}.`;
         }
         return areItemsTooMany
-            ? `Your items were too many to save. Load them to see the bids and costs of ${badges} until you leave this page.`
-            : `Load your items to see the bids and costs of ${badges}.`;
+            ? `Your inventory was too big to save. Load it to see the bids and costs of ${badges} until you leave this page.`
+            : `Load your inventory to see the bids and costs of ${badges}.`;
     }
+
+    const uncheckedText = $derived.by(() => {
+        const old = unchecked.filter(({newerThan}) => newerThan !== undefined).length;
+        return old === 0 ? "Check new bids" : old === unchecked.length ? "Check old bids" : "Check new and old bids";
+    });
 
     const hasUnmatched = $derived.by(() => summary !== null && summary.unmatched + summary.outdated > 0);
 
@@ -162,7 +168,7 @@
 
     /** In the background, which goes on when this page is closed. There's nothing here to stop it with. */
     async function loadAllItems(): Promise<void> {
-        progress = "Loading your items";
+        progress = "Loading your inventory";
         canStop = false;
         await run(loadItems, e => (e as Error).message);
         canStop = true;
@@ -209,8 +215,7 @@
         }, e => arePagesLoaded ? getLoadError(e, CostsError) : (e as Error).message);
     }
 
-    function checkBids(): Promise<void> {
-        const orders = unchecked;
+    function checkBids(orders: BookItem[]): Promise<void> {
         return run(async signal => {
             for (const [i, {marketHash, currency, newerThan}] of orders.entries()) {
                 signal.throwIfAborted();
@@ -265,7 +270,7 @@
         {:else}
             {#if !summary.isCurrent}
                 <span>
-                    {#if summary.ordersAt && !isOld(summary.ordersAt, Date.now())}
+                    {#if summary.ordersAt && !isOld(summary.ordersAt, now)}
                         Your buy orders changed while they loaded. Load them again.
                     {:else if summary.ordersAt}
                         Your buy orders are from {formatAge(summary.ordersAt, Date.now())}.
@@ -273,7 +278,8 @@
                         Your buy orders show how your bids stand.
                     {/if}
                 </span>
-            {:else if summary.bids > 0}
+            {/if}
+            {#if summary.bids > 0}
                 <span>{getBidsText(summary)}</span>
             {/if}
             {#if timesText}
@@ -288,8 +294,11 @@
             {#if !summary.isCurrent}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadOrders}><span>{getButtonText("Load buy orders", summary.orderRequests ?? 1)}</span></button>
             {/if}
-            {#if unchecked.length > 0}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={checkBids}><span>{getButtonText("Check bids", unchecked.length)}</span></button>
+            {#if unchecked.length > 0 && unchecked.length < allBids.length}
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={() => checkBids(unchecked)}><span>{getButtonText(uncheckedText, unchecked.length)}</span></button>
+            {/if}
+            {#if allBids.length > 0}
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={() => checkBids(allBids)}><span>{getButtonText("Check all bids", allBids.length)}</span></button>
             {/if}
             {#if nameBatches.length > 0}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadNames}><span>{getButtonText("Find bids for cards", nameBatches.length)}</span></button>

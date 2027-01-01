@@ -1,5 +1,6 @@
 import SteamFacade from "@Content/Facades/SteamFacade";
 import type {SteamBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import type {TReactQueryData} from "@Content/Features/_types";
 
 interface PageEntry<T> {
@@ -85,6 +86,16 @@ export default class MarketPageData {
             }
         }
         return null;
+    }
+
+    /** The items a search page came with */
+    static async getSearchResults(): Promise<Array<{results: TMarketSearchAsset[], loadedAt: number}>> {
+        return (await this.load()).flatMap(({queryKey, state}) => {
+            const data = state?.data;
+            const pages = Array.isArray(data?.pages) ? data.pages : [data]; // a list that grows has them in pages
+            const results = queryKey[0] === "market" ? pages.flatMap((page: any) => Array.isArray(page?.results) ? page.results : []) : [];
+            return results.length > 0 ? [{results, loadedAt: Number(state?.["dataUpdatedAt"]) || Date.now()}] : [];
+        });
     }
 
     /** The user's orders for the item this page was opened on */
