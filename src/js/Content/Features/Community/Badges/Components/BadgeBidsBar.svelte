@@ -92,16 +92,12 @@
     const hasUnmatched = $derived.by(() => summary !== null && summary.unmatched + summary.outdated > 0);
 
     function getCostsText(): string {
-        const place = summary?.unloadedPages ? " on this page" : "";
+        const place = summary?.hasOtherPages ? " on this page" : "";
         return getButtonText(`${summary?.unpriced.length ? "Load" : "Update"} costs for ${count(priced.length)}${place}`, priceBatches.length);
     }
 
-    /** How many badges the other pages have is only known once they're loaded */
-    function getAllCostsText({unloadedPages, canStopEarly}: BidsSummary): string {
-        const pages = unloadedPages ?? 0;
-        const requests = `${canStopEarly && pages > 1 ? "up to " : ""}${pages} ${pages === 1 ? "request" : "requests"}`;
-        return `Load costs for all unfinished badges (${requests}, then 1 for about 12 badges)`;
-    }
+    // How many is only known once the other pages are loaded: one for each page, then one for about 12 badges. The progress counts them.
+    const AllCostsText = "Load costs for all unfinished badges (many requests)";
 
     /** One at a time. What changes during one is in the next, however many times it was asked for. */
     function update(useLatest: boolean = false): Promise<void> {
@@ -292,8 +288,8 @@
             {#if priceBatches.length > 0}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadCosts}><span>{getCostsText()}</span></button>
             {/if}
-            {#if summary.unloadedPages !== null}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllCosts}><span>{getAllCostsText(summary)}</span></button>
+            {#if summary.hasOtherPages}
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllCosts}><span>{AllCostsText}</span></button>
             {/if}
             {#if hasUnmatched && canLoadItems}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllItems}><span>{getLoadItemsText(summary.itemRequests)}</span></button>

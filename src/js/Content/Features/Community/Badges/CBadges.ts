@@ -76,21 +76,13 @@ export default class CBadges extends Context {
     }
 
     /** Steam's default order has the unfinished badges first */
-    get isUnfinishedFirst(): boolean {
+    get #isUnfinishedFirst(): boolean {
         const link = document.querySelector<HTMLAnchorElement>(".profile_badges_sortoptions a.active");
         return link !== null && new URL(link.href).searchParams.get("sort") === "p";
     }
 
     get #currentPage(): number {
         return Number(new URLSearchParams(window.location.search).get("p") ?? 1);
-    }
-
-    /** At most this many requests */
-    getUnloadedPages(): number {
-        const last = Number(DOMHelper.selectLastNode(document, ".pagelink")?.textContent ?? 0);
-        return Array.from({length: last}, (_, i) => i + 1)
-            .filter(p => p !== this.#currentPage && !this.#pages.has(p))
-            .length;
     }
 
     /**
@@ -103,7 +95,7 @@ export default class CBadges extends Context {
         if (!sheet || !(onlyUnfinished ? this.hasUnloadedUnfinished : this.hasUnloadedPages)) {
             return;
         }
-        const canStop = onlyUnfinished && this.isUnfinishedFirst;
+        const canStop = onlyUnfinished && this.#isUnfinishedFirst;
         const added: Array<[number, DocumentFragment]> = [];
         let isComplete = true;
         for await (const [p, dom] of this.#eachPage()) {

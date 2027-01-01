@@ -55,8 +55,7 @@ export interface BidsSummary {
     itemsAt: number|null, // when the user's items were loaded, null when there are none
     itemRequests: number|null, // for loading them again, null when that isn't known
     areItemsTooMany: boolean, // they were loaded before, but there were too many to save
-    unloadedPages: number|null, // with unfinished badges, at most. Null when they're all in the list.
-    canStopEarly: boolean, // it can take less requests than that
+    hasOtherPages: boolean, // that can have unfinished badges and aren't loaded
     changesAt: number // when an outline can be outdated, because something it's based on gets too old
 }
 
@@ -164,8 +163,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             outdatedPrices: [],
             itemsAt: inventory?.loadedAt ?? null,
             itemRequests: inventory && getItemRequests(inventory, (await LocalStorage.get("listed_items"))?.[steamId]?.items ?? {}),
-            unloadedPages: this.context.hasUnloadedUnfinished ? this.context.getUnloadedPages() : null,
-            canStopEarly: this.context.isUnfinishedFirst,
+            hasOtherPages: this.context.hasUnloadedUnfinished,
             areItemsTooMany: !inventory && (await LocalStorage.get("inventory_counts"))?.steamId === steamId,
             changesAt: orders && ordersAt ? ordersAt + FreshAge : Infinity
         };
