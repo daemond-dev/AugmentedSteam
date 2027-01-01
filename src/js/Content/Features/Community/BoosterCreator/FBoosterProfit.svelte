@@ -1164,10 +1164,12 @@
                                 {/if}
                             </td>
                             <td class="number" data-label="Bid up to" class:profit={row.canBidToOpen && !isOld(row.cardsAt, now)}>
-                                {#if row.openBidLimit !== null}
+                                {#if row.openBidLimit !== null || row.openBidMost !== null}
                                     {@const hasOldCards = isOld(row.cardsAt, now)}
                                     {@const isMissing = row.openBid === null && notFound.has(row.hash)}
-                                    {@render packPrice(row.openBidLimit)}
+                                    {#if row.openBidLimit !== null}
+                                        {@render packPrice(row.openBidLimit)}
+                                    {/if}
                                     {@const hasOrder = orders.has(row.hash) || getOlderOrder(row) !== undefined}
                                     <div class="note">
                                         {isMissing ? "No market page with this name" : row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatPackPrice(row.openBid / 100, currency)}` : "No bids"}
