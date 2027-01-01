@@ -105,7 +105,7 @@
     <p class="left-out">{leftOut}</p>
 {/if}
 
-{#if limitedUntil !== null}
+{#if limitedUntil !== null && !isLoading}
     <div class="error" role="alert">{new RateLimitError(limitedUntil).message}</div>
 {:else if follower.error}
     <div class="error" role="alert">{follower.error}</div>
