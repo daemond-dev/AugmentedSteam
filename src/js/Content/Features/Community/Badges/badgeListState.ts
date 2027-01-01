@@ -86,8 +86,10 @@ export function keepInPlace({badge, offset}: {badge: string, offset: number}): v
         }
     };
     const observer = new ResizeObserver(scroll);
+    const orderObserver = new MutationObserver(scroll); // sorting again can leave the list as high as it was
     const stop = () => {
         observer.disconnect();
+        orderObserver.disconnect();
         for (const type of UserEvents) {
             window.removeEventListener(type, stop);
         }
@@ -98,6 +100,7 @@ export function keepInPlace({badge, offset}: {badge: string, offset: number}): v
     }
     observer.observe(sheet);
     observer.observe(document.body); // what's above the list
+    orderObserver.observe(sheet, {childList: true});
     setTimeout(stop, KeepTime);
     scroll();
 }
