@@ -40,7 +40,7 @@ export default class CacheApi implements MessageHandlerInterface{
                 "trade_links",
                 "gem_transfer",
                 "main_account",
-                "packs_made",
+                "items_changed",
                 "buy_orders",
                 "buy_orders_others",
                 "listed_items",

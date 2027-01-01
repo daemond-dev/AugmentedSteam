@@ -1034,7 +1034,9 @@
             if (loader.hasFailed || loader.isStopped) {
                 return {found: find(), isPart: true};
             }
-            loader.needMore(1);
+            if (!loader.isLoading) {
+                loader.needMore(1);
+            }
             await sleep(200);
         }
         return {found: find(), isPart: Boolean(loader?.hasFailed)};
@@ -1208,6 +1210,14 @@
         window.RequestFullInventory = requestFullInventory;
 
         $J(window).on("scroll.AsTradeInventory resize.AsTradeInventory", fillVisible);
+        // Before the answer, the page can close right after it
+        $J(document).ajaxSend((_event, _xhr, {url}) => {
+            if (/\/tradeoffer\/\d+\/accept/.test(url)) {
+                document.dispatchEvent(new CustomEvent("as_trade_accepted", {
+                    detail: JSON.stringify({steamId: g_steamID, partner: g_ulTradePartnerSteamID})
+                }));
+            }
+        });
         $J(document).ajaxSuccess((_event, _xhr, {url}) => {
             if (/\/tradeoffer\/(new\/send|\d+\/accept)/.test(url)) {
                 forgetTraded();

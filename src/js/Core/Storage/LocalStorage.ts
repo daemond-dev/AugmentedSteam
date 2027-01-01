@@ -211,7 +211,7 @@ export interface LocalStorageSchema extends StorageSchema {
     item_gem_types: Record<string, {appid: number, itemType: number, border: number}>, // by market hash, until their gems are known
     unknown_item_gems: Record<string, number>, // by market hash, when to ask again for the ones Steam didn't say
     inventory: InventorySummary,
-    packs_made: Record<string, number>, // by Steam ID, when a booster pack was last made. Items loaded before that don't have it.
+    items_changed: Record<string, number>, // by Steam ID, when a booster pack was made or a trade accepted, see ItemChanges
     kept_items: Record<string, { // by Steam ID, of the accounts that aren't signed in now. They go back to where they were, see keepItems.
         keptAt: number,
         inventory?: InventorySummary,

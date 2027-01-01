@@ -2,6 +2,7 @@ import Context from "../../../Modules/Context/Context";
 import {bootstrap, EBootstrapMode, features} from "@Content/bootstrap";
 import FMyTradeOffersLink from "@Content/Features/Community/TradeOffer/FMyTradeOffersLink";
 import FCountTradeItems from "@Content/Features/Community/TradeOffer/FCountTradeItems";
+import FAcceptedOffer from "@Content/Features/Community/TradeOffer/FAcceptedOffer";
 import FFillGems from "@Content/Features/Community/TradeOffer/FFillGems";
 import GemTransfers from "@Content/Modules/Market/GemTransfer";
 import FTradeInventory from "@Content/Features/Community/TradeOffer/FTradeInventory";
@@ -24,7 +25,7 @@ export async function run(): Promise<void> {
     await features(context, [
         ...(isErrorPage
             ? [FMyTradeOffersLink]
-            : [FCountTradeItems, FTradeInventory, FFillGems])
+            : [FCountTradeItems, FTradeInventory, FFillGems, FAcceptedOffer])
         ]
     );
 }
