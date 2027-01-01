@@ -182,7 +182,7 @@ export default class CBadges extends Context {
             this.#addedPages.add(p);
             for (const row of dom.querySelectorAll<HTMLElement>(".badges_sheet .badge_row")) {
                 const key = getBadgeKey(row);
-                if (found.has(key)) {
+                if (key && found.has(key)) {
                     row.remove();
                 }
                 found.add(key);
