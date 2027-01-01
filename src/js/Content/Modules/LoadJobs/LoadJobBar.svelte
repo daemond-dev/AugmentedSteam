@@ -18,6 +18,7 @@
     let now: number = $state(Date.now());
     let limitedUntil: number|null = $state(null);
     let isHidden: boolean = $state(true); // the button for it is on the screen
+    let lookedFor: string|null = $state(null); // the job that was looked up for, a new one can have its button on the screen
     let isVisible: boolean = $state(document.visibilityState === "visible");
     let stopping: string|null = $state(null);
     let ended = $state.raw<LoadJob|null>(null); // stays until it's closed or the next page
@@ -28,7 +29,8 @@
     const isPaused = $derived(loads.row !== null && now - loads.row.at > PausedAfter);
     // One that took a single request isn't worth a message, unless it failed
     const unseen = $derived(loads.row?.jobs.filter(({end, count, extra}) => end && !end.isSeen && (end.reason !== "done" || count + extra > 1)) ?? []);
-    const shown = $derived(isHidden ? null : running ?? ended);
+    const current = $derived(running ?? ended);
+    const shown = $derived(isHidden || current?.id !== lookedFor ? null : current);
     const text = $derived.by(() => {
         if (needsReload && wasShown) {
             return getReloadMessage();
@@ -61,7 +63,9 @@
         isVisible = document.visibilityState === "visible";
         needsReload = getReloadMessage() !== null;
         if (!needsReload && loads.row?.jobs.length) {
-            isHidden = isShownByControl((running ?? ended ?? unseen[0] ?? loads.row.jobs[0]!).source);
+            const {id, source} = current ?? unseen[0] ?? loads.row.jobs[0]!;
+            isHidden = isShownByControl(source);
+            lookedFor = id;
             limitedUntil = await SteamQueue.getLimitedUntil();
         }
     }

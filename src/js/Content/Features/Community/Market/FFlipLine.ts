@@ -71,7 +71,7 @@ export default class FFlipLine extends FBuyColumnLine<Props> {
             usual: sales.expected === null ? null : format(sales.expected),
             sell: sell === null ? null : format(sell),
             listing: bid.lowestListing > 0 ? format(bid.lowestListing) : null,
-            profit: profit === null ? null : {text: formatProfit(profit, bid.currency), isPositive: profit > 0},
+            profit: profit === null ? null : {text: profit < 0 ? format(-profit) : formatProfit(profit, bid.currency), isPositive: profit > 0, isZero: profit === 0},
             count: sales.count,
             longCount: sales.longCount,
             isTooFew: sales.longCount < MinSales,
