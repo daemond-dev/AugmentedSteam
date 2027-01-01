@@ -1,6 +1,7 @@
 <script lang="ts">
     import {L} from "@Core/Localization/Localization";
     import {__loading} from "@Strings/_strings";
+    import {formatAge} from "@Content/Modules/Market/age";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import OrderStatus from "@Content/Features/Community/GameCard/Components/OrderStatus.svelte";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -36,10 +37,14 @@
             <span>Highest booster pack bid:</span>
             {#if pack.bid}
                 <span>{pack.bid.amount > 0 ? formatPackPrice(pack.bid.amount / 100, pack.bid.currency) : "No bids"}</span>
-            {:else if pack.loading}
+                {#if pack.isOld && pack.loadedAt}
+                    <span>{formatAge(pack.loadedAt, bids.now)}</span>
+                {/if}
+            {/if}
+            {#if pack.loading}
                 <span>{L(__loading)}</span>
-            {:else}
-                <button type="button" class="btn_grey_grey btn_small_thin" onclick={() => bids.load(pack)}><span>{pack.error ? "Try again" : "Show bid"} (1 request)</span></button>
+            {:else if !pack.bid || pack.isOld}
+                <button type="button" class="btn_grey_grey btn_small_thin" onclick={() => bids.load(pack, true)}><span>{pack.error ? "Try again" : pack.bid ? "Show newer bid" : "Show bid"} (1 request)</span></button>
             {/if}
             {#if pack.error}
                 <span role="alert">{pack.error}</span>

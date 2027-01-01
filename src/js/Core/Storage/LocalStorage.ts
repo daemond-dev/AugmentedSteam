@@ -69,6 +69,13 @@ export interface LocalStorageSchema extends StorageSchema {
         listingSteps?: Array<[number, number]>,
         isFilled?: boolean // changed by a sale after it was loaded
     }>>,
+    // What's left of a Sack of Gems when its bid was the user's own and is gone. What gems cost only needs the listing.
+    sack_listing: CacheEntry<{
+        lowestListing: number,
+        currency: string,
+        forSale?: number,
+        listingSteps?: Array<[number, number]>
+    }>,
     market_bids_forgotten: Record<string, number>, // by the same names, when an own bid was cancelled or a copy sold. An open page can still have the bids from before.
     buy_orders: { // the active ones
         steamId: string,

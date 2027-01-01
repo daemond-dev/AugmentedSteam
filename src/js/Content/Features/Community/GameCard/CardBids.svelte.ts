@@ -12,6 +12,7 @@ export class CardBid {
     loading: boolean = $state(false);
     error: string|null = $state(null);
     isOld: boolean = $state(false); // loaded more than an hour ago
+    loadedAt: number|null = $state(null); // of an old bid, to show its age
     listing: CurrentItem["listing"] = $state.raw(null); // null when nothing is newer than the prices this page started with
 
     constructor(marketHash: string) {
@@ -24,6 +25,7 @@ export default class CardBids {
 
     missing: CardBid[] = $state([]);
     owned: CardBid[] = $state([]);
+    now: number = $state(Date.now()); // when it was last compared with what's saved
 
     readonly #cards: Map<string, CardBid> = new Map();
     #queue: Promise<void> = Promise.resolve();
@@ -117,6 +119,7 @@ export default class CardBids {
     /** Takes the bids and prices other tabs saved. The page can also be open for longer than a bid is current. Sends nothing. */
     async refresh(): Promise<void> {
         this.#getItem = await getCurrentItems(CommunityAppid);
+        this.now = Date.now();
         for (const card of this.#cards.values()) {
             if (!card.loading) {
                 this.#update(card);
@@ -142,6 +145,7 @@ export default class CardBids {
                 card.bid = null; // removed since, it was the user's own. Or it's more than a day old.
             }
             card.isOld = card.bid !== null;
+            card.loadedAt = bid?.loadedAt ?? null;
         }
     }
 

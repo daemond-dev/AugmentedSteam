@@ -12,7 +12,7 @@
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices, {PacksPerSearch, type PackPrice} from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {ItemNotFoundError, type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import MarketBids, {ItemNotFoundError, type KeptBid, type KeptSack, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatAge, FreshAge, getDaysSince, getLongGap, isOld} from "@Content/Modules/Market/age";
     import PackResults, {isCraftProfit, isFlipProfit, MaxChecks, RepeatChecks, type PackChecks} from "@Content/Modules/Market/PackResults";
     import {formatPackPrice, formatPerCard} from "@Content/Modules/Market/packPrice";
@@ -144,7 +144,7 @@
     let notFound: ReadonlySet<string> = $state.raw(new Set());
     let isOpen: Record<string, boolean> = $state.raw({});
     let games: Map<number, boolean> = $state.raw(new Map());
-    let sack = $state.raw<KeptBid|null>(null);
+    let sack = $state.raw<KeptSack|null>(null);
     let cardTimes: Map<number, number> = $state.raw(new Map());
     let results: PackChecks = $state.raw({}); // what earlier checks came to
     let now: number = $state(Date.now()); // for the age of what's saved
@@ -211,6 +211,9 @@
     const unchecked = $derived(rows.filter(({status}) => status === "unchecked"));
     // What's older than an hour stays in the list with its age, and is only loaded again when the user asks for it
     const isSackOld = $derived(isOld(sack?.loadedAt, now));
+    // A bid of the user's own on a sack is gone when the order is. The listing stays, so only the other two gem prices need a new one.
+    const isSackBidGone = $derived(view !== "flip" && sack?.isBidGone === true);
+    const needsSack = $derived(!sack || isSackOld || (isSackBidGone && gemBasis !== "listing"));
     const staleBids = $derived(getStaleRows(rows, now - FreshAge).filter(({hash}) => !notFound.has(hash)));
     const stalePrices = $derived(rows.filter(({status, bidAt, priceAt}) => status === "no-profit" && bidAt === null && isOld(priceAt, now)));
     const staleCardBatches = $derived(CardValues.getBatches(rows
@@ -239,15 +242,15 @@
 
     // Every text that points to the button uses this name for what it loads
     const step = $derived.by(() => unpriced.length > 0 ? "prices"
-        : !sack || isSackOld ? "gem price"
+        : needsSack ? "gem price"
         : view === "open" && cardBatches.length > 0 ? "cards"
         : view === "open" && cardsToCheck.length > 0 ? "card sales"
         : view === "open" && staleCardBatches.length > 0 ? "newer cards"
         : view !== "open" && unchecked.length > 0 ? "bids"
         : view !== "open" && withoutSales.length > 0 ? "sales"
-        : oldBids.length > 0 ? "newer bids" : oldPrices.length > 0 ? "newer prices" : null);
+        : oldBids.length > 0 ? "newer bids" : oldPrices.length > 0 ? "newer prices" : isSackBidGone ? "gem price" : null);
     const requests = $derived(step === "prices"
-        ? Math.ceil(unpriced.length / PacksPerSearch) + (sack && !isSackOld ? 0 : 1)
+        ? Math.ceil(unpriced.length / PacksPerSearch) + (needsSack ? 1 : 0)
         : step === "gem price" ? 1
         : step === "cards" ? cardBatches.length : step === "card sales" ? cardsToCheck.length : step === "bids" ? unchecked.length
         : step === "newer cards" ? staleCardBatches.length : step === "newer bids" ? oldBids.length
@@ -274,7 +277,7 @@
         const failed = (amount: number, unit: string) => amount > 0 ? `The sales of ${countOf(amount, unit)} failed to load. Reload this page to try again.` : "";
         const isUnreadable = (hash: string) => unreadable.has(hash);
         switch (step) {
-            case "prices": return !sack || isSackOld ? "One request is for the gem price." : "";
+            case "prices": return needsSack ? "One request is for the gem price." : "";
             case "sales": return [
                 needs(missingSales.filter(({bidAt}) => isOld(bidAt, now)).length, "a newer bid"),
                 failed(missingSales.filter(({bidAt, hash}) => !isOld(bidAt, now) && isUnreadable(hash)).length, "pack")
@@ -371,12 +374,13 @@
 
     async function loadSaved(): Promise<void> {
         // Prices, bids and cards of up to a day ago, the list shows the age of the older ones. An order only uses current ones, see bidToOpen.
-        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedMissing, savedStatus, savedGames, savedResults, savedOrders, page, savedOwnOrders, savedListings] = await Promise.all([
+        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedSack, savedMissing, savedStatus, savedGames, savedResults, savedOrders, page, savedOwnOrders, savedListings] = await Promise.all([
             ItemPrices.getKeptPacks(),
             MarketBids.getAllKept(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid),
             SoldCounts.getAllRecent(CommunityAppid),
             CardValues.getKept(),
+            MarketBids.getKeptSack(),
             MarketBids.getAllMissing(CommunityAppid),
             MarketStatus.getAllSaved(CommunityAppid),
             GameMarkets.getSaved(),
@@ -409,7 +413,6 @@
         isOpen = savedStatus;
         games = savedGames;
         results = savedResults;
-        const savedSack = savedBids[SackHash];
         sack = savedSack?.currency === currency ? savedSack : null;
     }
 
@@ -451,7 +454,7 @@
         let request = 0;
 
         // First, the prices are no use without it
-        if (!sack || isSackOld) {
+        if (needsSack || step === "gem price") {
             report(`Loading prices, request ${++request} of ${total}`);
             const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, SackHash, undefined, {currency, delay: RequestDelay, signal});
             if (loaded.currency !== currency) {
@@ -987,7 +990,7 @@
                 {@const price = getSackPrice(sack, key)}
                 <label>
                     <input type="radio" name="as-gem-price" value={key} checked={basis === key} disabled={price === null} onchange={() => gemBasis = key}>
-                    {label}{price !== null ? `, ${formatAmount(price)} per 1,000` : ", no bids"}
+                    {label}{price !== null ? `, ${formatAmount(price)} per 1,000` : sack.isBidGone ? ", bid not known" : ", no bids"}
                 </label>
             {/each}
         </fieldset>

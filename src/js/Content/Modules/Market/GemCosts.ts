@@ -1,5 +1,6 @@
 import CardSets from "@Content/Modules/Market/CardSets";
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import {SackHash} from "@Content/Modules/Market/sackHash";
 import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Price from "@Content/Modules/Currency/Price";
@@ -7,7 +8,7 @@ import Price from "@Content/Modules/Currency/Price";
 export const GemsPerSet = 6000;
 const GemsPerSack = 1000;
 const RetryDelay = 30 * 60 * 1000;
-export const SackHash = "753-Sack of Gems";
+export {SackHash};
 
 export const CardsPerBooster = 3;
 
@@ -36,7 +37,7 @@ export default class GemCosts {
     }
 
     static async getSack(): Promise<TMarketBid> {
-        const saved = await MarketBids.getSaved(753, SackHash);
+        const saved = await MarketBids.getSavedSack();
         if (saved) {
             return saved;
         }

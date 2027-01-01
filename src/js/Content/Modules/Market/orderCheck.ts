@@ -1,6 +1,5 @@
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
-import {SackHash} from "@Content/Modules/Market/GemCosts";
 import GemItems from "@Content/Modules/Market/GemItems";
 import GemTypeValues, {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import MarketBids, {type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -93,7 +92,7 @@ export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise
     ]);
     const current = new Map(await Promise.all(appids.map(async appid => [appid, await getCurrentItems(appid)] as const)));
     const statuses = new Map(await Promise.all(appids.map(async appid => [appid, await MarketStatus.getAllSaved(appid)] as const)));
-    const sack = await MarketBids.getSaved(CommunityAppid, SackHash);
+    const sack = await MarketBids.getSavedSack();
 
     const items = inventory?.steamId === steamId ? inventory : null;
     const cards = new Map(items?.items
