@@ -112,7 +112,7 @@ export default class SoldCounts {
                 Object.entries(await LocalStorage.get("sales_history") ?? {}).filter(([, entry]) => this.isCurrent(entry, now))
             );
             const key = this.getKey(appid, marketHash);
-            if ((saved[key]?.loadedAt ?? 0) <= history.loadedAt || saved[key]?.currency !== history.currency) {
+            if ((saved[key]?.loadedAt ?? 0) < history.loadedAt || saved[key]?.currency !== history.currency) {
                 saved[key] = history;
                 await LocalStorage.set("sales_history", saved);
             }

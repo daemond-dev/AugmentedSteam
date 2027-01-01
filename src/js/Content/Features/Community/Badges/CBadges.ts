@@ -25,7 +25,7 @@ export default class CBadges extends Context {
     hasUnloadedPages: boolean;
     readonly pageUpdateEvent: ASEventHandler<void>
     readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
-    readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids
+    readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids, or more badges
     readonly #pages: Map<number, {text: string, loadedAt: number}> = new Map(); // for as long as this page is open
     readonly #rowTimes: WeakMap<Element, number> = new WeakMap();
 

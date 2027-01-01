@@ -102,11 +102,21 @@ export default class CardBids {
         await this.idle();
     }
 
-    /** The page can be open for longer than a bid is current. Sends nothing. */
+    /** Takes the bids other tabs saved. The page can also be open for longer than a bid is current. Sends nothing. */
     async refreshAge(): Promise<void> {
         const saved = await MarketBids.getAllSaved(CommunityAppid);
         for (const card of this.#cards.values()) {
-            card.isOld = card.bid !== null && !(card.marketHash in saved);
+            if (card.loading) {
+                continue;
+            }
+            const bid = saved[card.marketHash];
+            if (bid && bid.lowestListing !== undefined) { // missing in what an older version saved
+                card.bid = bid;
+                card.isOld = false;
+                card.error = null;
+            } else {
+                card.isOld = card.bid !== null;
+            }
         }
     }
 

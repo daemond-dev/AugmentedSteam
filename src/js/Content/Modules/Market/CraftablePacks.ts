@@ -62,14 +62,17 @@ export default class CraftablePacks {
         });
     }
 
-    /** A past time stays for a pack that wasn't crafted again since. One that can't be read is a day after the pack was first seen without it. */
+    /**
+     * A past time stays for a pack that wasn't crafted again since. One that can't be read is a day after the pack was first seen without it.
+     * A page that stays open keeps its text when the time has passed, which can't be read anymore either.
+     */
     private static getReadyTime({availableAt}: Pack, before: Pick<Pack, "availableAt"|"readyAt">|undefined, now: number): number|null {
         const older = before?.readyAt ?? null;
         if (availableAt === null) {
             return older !== null && older <= now ? older : null;
         }
         return parseReadyTime(availableAt, now)
-            ?? (older !== null && older > now && (availableAt === "" || before?.availableAt === availableAt) ? older : now + Day);
+            ?? (older !== null && (before?.availableAt === availableAt || (availableAt === "" && older > now)) ? older : now + Day);
     }
 
     /** Of the accounts that were used in this browser before. Whether a pack can be crafted by now is up to mergePacks. */

@@ -56,13 +56,21 @@ function isPack(hash: string): boolean {
  */
 export default class ItemPrices {
 
+    /** From a search, or from the item's own order book when that's newer */
     static async getSaved(): Promise<ItemPriceMap> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const result: ItemPriceMap = {};
+        const times: Record<string, number> = {};
         for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
             if (saved.expiry > now && saved.currency === currency) {
                 result[hash] = saved.value;
+                times[hash] = saved.expiry - MaxAge;
+            }
+        }
+        for (const [hash, bid] of Object.entries(await MarketBids.getAllKept(753))) {
+            if (bid.currency === currency && bid.loadedAt + MaxAge > now && bid.loadedAt > (times[hash] ?? 0)) {
+                result[hash] = bid.lowestListing > 0 ? bid.lowestListing / 100 : null;
             }
         }
         return result;

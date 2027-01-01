@@ -17,6 +17,12 @@ export default class MarketPageData {
     static #queries: Promise<TReactQueryData["queries"]>|null = null;
     static readonly #orderBooks: Map<string, PageEntry<any>> = new Map();
 
+    static readonly #forgotten: Map<string, number> = new Map(); // what's from then or before doesn't count
+
+    static forgetOrderBook(appid: number, marketHash: string, until: number): void {
+        this.#forgotten.set(`${appid}/${marketHash}`, until);
+    }
+
     static setOrderBook(appid: number, marketHash: string, data: unknown, loadedAt: number): void {
         this.#orderBooks.set(`${appid}/${marketHash}`, {data, loadedAt, isLive: true});
     }
@@ -111,9 +117,9 @@ export default class MarketPageData {
             && queryKey[3] === marketHash
         )?.state;
         const live = type === "orderbook" ? this.#orderBooks.get(`${appid}/${marketHash}`) : undefined;
-        if (live && !(state?.data && state.dataUpdatedAt > live.loadedAt)) {
-            return live;
-        }
-        return state?.data ? {data: state.data, loadedAt: state.dataUpdatedAt} : null;
+        const entry = live && !(state?.data && state.dataUpdatedAt > live.loadedAt) ? live
+            : state?.data ? {data: state.data, loadedAt: state.dataUpdatedAt} : null;
+        const forgotten = type === "orderbook" ? this.#forgotten.get(`${appid}/${marketHash}`) ?? 0 : 0;
+        return entry && entry.loadedAt > forgotten ? entry : null;
     }
 }

@@ -1155,6 +1155,7 @@
                                     {@const isMissing = row.openBid === null && notFound.has(row.hash)}
                                     {@render packPrice(row.openBidLimit)}
                                     {@const ownOrder = orders.get(row.hash)}
+                                    {@const olderOrder = ownOrder ? undefined : ownOrders.get(row.hash)?.find(own => own.steamId === steamId && own.currency === currency)}
                                     <div class="note">
                                         {isMissing ? "No market page with this name" : row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatPackPrice(row.openBid / 100, currency)}` : "No bids"}
                                     </div>
@@ -1169,6 +1170,9 @@
                                     {@render otherOrders(row)}
                                     {#if ownOrder}
                                         <div class="note order">Your buy order: {ownOrder.quantity.toLocaleString("en-US")} at {formatPackPrice(ownOrder.price / 100, currency)}</div>
+                                    {:else if olderOrder}
+                                        <!-- It can be filled since, but the highest bid can also be this one. Its market page renews it. -->
+                                        <div class="note order">{@render order(olderOrder)}</div>
                                     {:else if row.canBidToOpen}
                                         <div class="bid-buttons">
                                             {#each ["lowest", "above"] as const as type (type)}
@@ -1186,7 +1190,7 @@
                                             </div>
                                         {/if}
                                     {/if}
-                                    {#if !ownOrder && row.canBidToOpen && hasOldCards}
+                                    {#if !ownOrder && !olderOrder && row.canBidToOpen && hasOldCards}
                                         <div class="note bid-note">Load newer card prices before you bid.</div>
                                     {/if}
                                     {#if !isMissing && !row.canBidToOpen && (row.openBid === null || isOld(row.bidAt, now))}

@@ -29,6 +29,14 @@ export default abstract class FBuyColumnLine<Props extends Record<string, any>> 
      */
     protected abstract load(marketHash: string, isCurrent: () => boolean): Promise<Props|null>;
 
+    /**
+     * What can change while the page is open. Has to send nothing.
+     * @param _props What's shown now, null when there was nothing to show
+     */
+    protected reload(marketHash: string, _props: Props|null, isCurrent: () => boolean): Promise<Props|null> {
+        return this.load(marketHash, isCurrent);
+    }
+
     override async isEnabled(): Promise<boolean> {
         return Settings.misc_community;
     }
@@ -99,7 +107,7 @@ export default abstract class FBuyColumnLine<Props extends Record<string, any>> 
         this.#mount();
     }
 
-    /** Shows what changed since the line was loaded. Only for a load() that sends nothing. */
+    /** Shows what changed since the line was loaded. Sends nothing, so a load() that does needs a reload() of its own. */
     protected refresh(): void {
         const load = this.#load;
         const {marketHash} = this.context;
@@ -108,7 +116,7 @@ export default abstract class FBuyColumnLine<Props extends Record<string, any>> 
             if (!isCurrent() || this.#item !== marketHash) {
                 return;
             }
-            const props = await this.load(decodeURIComponent(marketHash), isCurrent);
+            const props = await this.reload(decodeURIComponent(marketHash), this.#props, isCurrent);
             if (isCurrent() && props) {
                 this.#props = props;
                 this.#mounted?.update?.(props);

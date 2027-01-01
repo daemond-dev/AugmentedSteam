@@ -139,8 +139,33 @@ export default class MarketBids {
         });
     }
 
+    /** When the user cancels an order that could be the highest bid. What was loaded since then stays. */
+    static async forgetOwn({appid, marketHash, price, currency}: {appid: number, marketHash: string, price: number, currency: string}, cancelledAt: number): Promise<void> {
+        const isOwn = (bid: TMarketBid) => bid.amount === price && bid.currency === currency;
+        const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
+        if (page && this.isBook(page.data) && page.loadedAt <= cancelledAt && isOwn(this.parse(page.data))) {
+            MarketPageData.forgetOrderBook(appid, marketHash, cancelledAt);
+        }
+        await navigator.locks.request(BidsLock, async () => {
+            const {[this.getKey(appid, marketHash)]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
+            if (saved && saved.expiry - MaxAge <= cancelledAt && isOwn(saved.data)) {
+                await LocalStorage.set("market_bids", others);
+            }
+        });
+    }
+
     private static isBook(data: OrderBook): boolean {
         return Number.isFinite(data.amtMaxBuyOrder) && Boolean(data.eCurrency);
+    }
+
+    /** The page loads its order book every few seconds. The same prices are only saved again once a minute, each time writes the whole list. */
+    private static async saveFromPage(appid: number, marketHash: string, bid: TMarketBid, loadedAt: number): Promise<void> {
+        const saved = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)];
+        const savedAt = (saved?.expiry ?? 0) - MaxAge;
+        const isSame = saved?.data.amount === bid.amount && saved.data.lowestListing === bid.lowestListing && saved.data.currency === bid.currency;
+        if (savedAt < loadedAt && (!isSame || savedAt < loadedAt - SaveInterval)) {
+            await this.save(appid, marketHash, bid, loadedAt);
+        }
     }
 
     /**
@@ -159,12 +184,7 @@ export default class MarketBids {
         }
         MarketPageData.setOrderBook(appid, marketHash, data, loadedAt);
 
-        const saved = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)];
-        const savedAt = (saved?.expiry ?? 0) - MaxAge;
-        const isSame = saved?.data.amount === bid.amount && saved.data.lowestListing === bid.lowestListing && saved.data.currency === bid.currency;
-        if (savedAt < loadedAt && (!isSame || savedAt < loadedAt - SaveInterval)) {
-            await this.save(appid, marketHash, bid, loadedAt);
-        }
+        await this.saveFromPage(appid, marketHash, bid, loadedAt);
         return !before || JSON.stringify(this.parse(before.data)) !== JSON.stringify(bid);
     }
 
@@ -189,7 +209,7 @@ export default class MarketBids {
         }
 
         const bid = this.parse(page.data);
-        await this.save(appid, marketHash, bid, page.loadedAt);
+        await this.saveFromPage(appid, marketHash, bid, page.loadedAt);
         return bid;
     }
 

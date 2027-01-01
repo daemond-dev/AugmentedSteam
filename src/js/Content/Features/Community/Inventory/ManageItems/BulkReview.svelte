@@ -12,6 +12,7 @@
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import SignedOutError from "@Content/Modules/Market/SignedOutError";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {isBidOutdated} from "@Content/Modules/Market/bidPrice";
     import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {
@@ -59,6 +60,7 @@
 
     let priceBy: "listing"|"bid" = $state("listing");
     let bids: Record<string, TMarketBid> = $state.raw({});
+    let outdatedBids: Record<string, number> = $state.raw({}); // when a bid was loaded that can't be there anymore
     let ownOrders: ReadonlyMap<string, OwnOrder[]> = $state.raw(new Map());
     let gemValues: Record<string, number> = $state.raw({}); // asked for these items themselves
     let listGems: Record<string, number> = $state.raw({});
@@ -263,14 +265,17 @@
 
     async function readSaved(): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
-        const [saved, missing, orders] = await Promise.all([
-            MarketBids.getAllSaved(753), MarketBids.getAllMissing(753), OwnAccounts.getOrders(user.steamId)
+        const [saved, kept, keptPrices, missing, orders] = await Promise.all([
+            MarketBids.getAllSaved(753), MarketBids.getAllKept(753), ItemPrices.getKept(), MarketBids.getAllMissing(753), OwnAccounts.getOrders(user.steamId)
         ]);
         ownOrders = orders;
+        outdatedBids = Object.fromEntries(Object.entries(kept)
+            .filter(([hash, bid]) => keptPrices[hash] && isBidOutdated(bid, keptPrices[hash]))
+            .map(([hash, {loadedAt}]) => [hash, loadedAt]));
         bids = {
             // Steam has no market page with these names, so nobody bids on them
             ...Object.fromEntries(Array.from(missing, hash => [hash, {amount: 0, lowestListing: 0, currency}])),
-            ...Object.fromEntries(Object.entries(saved).filter(([, bid]) => bid.currency === currency))
+            ...Object.fromEntries(Object.entries(saved).filter(([hash, bid]) => bid.currency === currency && !(hash in outdatedBids)))
         };
         ({saved: gemValues, listGems, cardGems} = await GemValues.getSaved());
     }
@@ -334,6 +339,7 @@
                     });
                 } finally {
                     onprices(await ItemPrices.getSaved());
+                    await readSaved(); // a lower listing says that a bid is gone
                 }
                 return;
             }
@@ -368,7 +374,9 @@
                     const currency = CurrencyManager.storeCurrency;
                     let bid: TMarketBid;
                     try {
-                        bid = await MarketBids.getSavedOrFetch(753, item.hash, undefined, {currency, rememberMissing: true, delay: BulkDelay, signal});
+                        bid = await MarketBids.getSavedOrFetch(753, item.hash, undefined, {
+                            currency, newerThan: outdatedBids[item.hash], rememberMissing: true, delay: BulkDelay, signal
+                        });
                     } catch (e) {
                         if (!(e instanceof ItemNotFoundError)) {
                             throw e;

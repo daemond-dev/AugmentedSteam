@@ -4,7 +4,14 @@
         money: Promise<{value: string, gain: string|null}|null>
     }
 
-    let { gems, money }: Props = $props();
+    const props: Props = $props();
+
+    let newer: Props|null = $state.raw(null); // what came after it was mounted
+    const { gems, money } = $derived(newer ?? props);
+
+    export function update(next: Props): void {
+        newer = next;
+    }
 
     let node = $state() as HTMLElement;
 

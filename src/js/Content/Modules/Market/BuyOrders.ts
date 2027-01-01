@@ -1,6 +1,8 @@
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
+import MarketBids from "@Content/Modules/Market/MarketBids";
+import {requireSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import Purchases, {type OrderProgress} from "@Content/Modules/Market/Purchases";
 import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -142,7 +144,10 @@ export default class BuyOrders {
 
             // Most lists fit in one page, which shouldn't wait longer than any single request. The pages after it are a row of requests.
             const {data} = await SteamQueue.run(
-                () => RequestData.getJson<{data: OrderList|null}>(url),
+                async () => {
+                    await requireSameAccount(steamId);
+                    return RequestData.getJson<{data: OrderList|null}>(url);
+                },
                 page === 0 ? {signal} : {delay: BulkDelay, signal}
             );
             if (data?.eResult !== 1 || !Array.isArray(data.rgItems)) {
@@ -157,6 +162,7 @@ export default class BuyOrders {
         }
 
         const list = Array.from(orders.values());
+        await requireSameAccount(steamId);
         await this.save(steamId, list, startedAt);
         return list;
     }
@@ -234,9 +240,15 @@ export default class BuyOrders {
             : [];
     }
 
+    /** A bid of the user that's gone shouldn't be what the next one is based on */
     static async remove(steamId: string, id: string): Promise<void> {
-        await Purchases.cancelOrder(steamId, id, await this.find(steamId, id)).catch(e => console.error(e));
+        const cancelledAt = Date.now();
+        const order = await this.find(steamId, id);
+        await Purchases.cancelOrder(steamId, id, order).catch(e => console.error(e));
         await this.applyAction(steamId, saved => saved.filter(order => order.id !== id));
+        if (order) {
+            await MarketBids.forgetOwn(order, cancelledAt);
+        }
     }
 
     static async setProgress(steamId: string, id: string, progress: OrderProgress): Promise<void> {

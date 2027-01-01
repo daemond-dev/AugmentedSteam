@@ -23,7 +23,7 @@ import CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
 import {mount} from "svelte";
 import CardValues from "@Content/Modules/Market/CardValues";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
-import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+import MarketSearch, {MaxResultsPerPage, type TMarketSearch, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
 import CraftablePacks from "@Content/Modules/Market/CraftablePacks";
@@ -363,13 +363,23 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         };
 
         const cacheKey = [this.context.appid, CurrencyManager.storeCurrency, language].join("/");
+        // The normal and the foil badge can be opened in two tabs at once. The second one waits until the first one saved the prices.
+        return await this.getSavedPrices(cacheKey)
+            ?? await navigator.locks.request(`as_set_prices/${cacheKey}`, async () =>
+                await this.getSavedPrices(cacheKey) ?? await this.loadPrices(search, cacheKey));
+    }
+
+    private async getSavedPrices(cacheKey: string): Promise<TMarketSearchAsset[]|null> {
         const cached = (await LocalStorage.get("set_prices"))?.[cacheKey];
         if (cached && (cached.expiry > Date.now()
             || (this.isKeptEmpty(cached) && (await GameMarkets.getSaved()).get(this.context.appid) === false))) {
             this.message("Prices fetched from cache");
             return cached.data;
         }
+        return null;
+    }
 
+    private async loadPrices(search: TMarketSearch, cacheKey: string): Promise<TMarketSearchAsset[]|null> {
         try {
             const {total, results} = await MarketSearch.loadPage(search, 0);
 

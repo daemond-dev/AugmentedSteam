@@ -14,7 +14,7 @@
         refresh: (useLatest: boolean) => Promise<BidsSummary>,
         loadItems: () => Promise<void>, // throws with a message for the user
         onchange: (handler: () => void) => void, // more badges on the page, or other ones that are closed
-        onloaded: () => void // after a click, not after every refresh
+        onloaded: () => void // after a click, or once the rows that were added have their costs and outlines
     }
 
     let {steamId, refresh, loadItems, onchange, onloaded}: Props = $props();
@@ -196,7 +196,7 @@
             }
         };
         update();
-        onchange(() => update());
+        onchange(() => update().then(onloaded));
         document.addEventListener("visibilitychange", onvisible); // other tabs save orders and bids too
         return () => {
             clearTimeout(timer);

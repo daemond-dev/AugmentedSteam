@@ -80,6 +80,8 @@
     let limit: number = $state(PageSize);
 
     const items = $derived(summary?.items ?? []);
+    // What was used while the items loaded can still be in them
+    const readAt = $derived(summary?.startedAt ?? summary?.loadedAt ?? 0);
     // A card counts with the gems of another card of its game, which Steam gives the same
     const gemValues = $derived(resolveGemValues(items, savedGems.saved, savedGems.listGems, savedGems.cardGems).values);
     const types = $derived(
@@ -91,7 +93,7 @@
     const listed = $derived(filterItems(items, filter, comparison.worthMore));
     const groups = $derived(groupItems(listed, sortBy));
 
-    const duplicates = $derived(findDuplicates(items, summary?.loadedAt ?? 0, levels));
+    const duplicates = $derived(findDuplicates(items, readAt, levels));
     const duplicateValues = $derived(getDuplicateValues(canCompare ? duplicates : [], prices, market));
     const duplicateGroups = $derived.by(() => {
         const groups = groupItems(duplicates, "game");
@@ -208,8 +210,7 @@
     }
 
     async function checkItems(): Promise<void> {
-        const loadedAt = summary?.loadedAt ?? 0;
-        if (loadedAt < returnedAt || loadedAt < Date.now() - MaxAge) {
+        if (readAt < returnedAt || readAt < Date.now() - MaxAge) {
             try {
                 await loadItems(true);
             } catch (e) {

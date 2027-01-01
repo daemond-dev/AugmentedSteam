@@ -12,7 +12,14 @@
         usual: Promise<UsualPrice|null> // for booster packs
     }
 
-    let { booster, isBooster, price, profit, usual }: Props = $props();
+    const props: Props = $props();
+
+    let newer: Props|null = $state.raw(null); // what came after it was mounted
+    const { booster, isBooster, price, profit, usual } = $derived(newer ?? props);
+
+    export function update(next: Props): void {
+        newer = next;
+    }
 
     let node = $state() as HTMLElement;
 

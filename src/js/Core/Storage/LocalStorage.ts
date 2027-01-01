@@ -190,7 +190,8 @@ export interface LocalStorageSchema extends StorageSchema {
     kept_items: Record<string, { // by Steam ID, of the accounts that aren't signed in now. They go back to where they were, see keepItems.
         keptAt: number,
         inventory?: InventorySummary,
-        placed?: Record<string, number> // the times in buy_orders_placed
+        placed?: Record<string, number>, // the times in buy_orders_placed
+        currency?: CacheEntry<string> // of the wallet
     }>,
     badge_levels: {
         steamId: string,

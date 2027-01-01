@@ -344,6 +344,9 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     if (bid && !isUnsure) {
         row.openBid = bid.amount;
         row.canBidToOpen = row.openBidLimit !== null && getBidPrice(bid, "above") <= row.openBidLimit;
+        if (row.canBidToOpen && row.cards) {
+            row.cardsToCheck = row.cards.unchecked; // the limit rests on their listings, also when crafting and buying can't pay
+        }
     }
 
     if (isUnlisted && notFound.has(hash)) {
@@ -457,13 +460,17 @@ export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"receive
 /** What isn't known goes last in both directions, equal ones keep their order */
 export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {
     const direction = isDescending ? -1 : 1;
+    if (column === "sold") {
+        // Most packs don't sell every day, and the count of 24 hours is gone sooner than the one of 30 days
+        const isUnknown = ({sold, soldRecently}: PackRow) => sold === null && soldRecently === null;
+        return [...rows].sort((a, b) => isUnknown(a) || isUnknown(b)
+            ? Number(isUnknown(a)) - Number(isUnknown(b))
+            : direction * ((a.sold ?? 0) - (b.sold ?? 0) || (a.soldRecently ?? 0) - (b.soldRecently ?? 0)));
+    }
     return [...rows].sort((a, b) => {
         const [x, y] = [a[column], b[column]];
         if (x === null || y === null) {
             return Number(x === null) - Number(y === null);
-        }
-        if (column === "sold" && x === y) {
-            return direction * ((a.soldRecently ?? 0) - (b.soldRecently ?? 0)); // most packs don't sell every day
         }
         return direction * (typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y));
     });
