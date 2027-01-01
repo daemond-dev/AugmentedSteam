@@ -15,6 +15,7 @@ import FFoilGemValue from "@Content/Features/Community/Market/FFoilGemValue";
 import FFlipLine from "@Content/Features/Community/Market/FFlipLine";
 import FOrderCheck from "@Content/Features/Community/Market/FOrderCheck";
 import FListingCheck from "@Content/Features/Community/Market/FListingCheck";
+import FSellItem from "@Content/Features/Community/Market/FSellItem";
 import FReceivedPrices from "@Content/Features/Community/Market/FReceivedPrices";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
@@ -197,7 +198,8 @@ export async function run(): Promise<void> {
         FFlipLine,
         FOrderCheck,
         FListingCheck,
-        FReceivedPrices
+        FReceivedPrices,
+        FSellItem
     ]);
     context.setReady();
 }

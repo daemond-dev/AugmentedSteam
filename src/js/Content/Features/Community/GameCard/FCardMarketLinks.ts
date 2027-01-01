@@ -46,6 +46,7 @@ import Settings from "@Core/Storage/Settings.svelte";
 export interface PackCraft {
     gems: number,
     isListed: boolean, // false when Steam didn't offer it to the user the last time
+    others: Array<{label: string, readyAt: number|null}>, // the user's other accounts that can craft it
     sack: Promise<TMarketBid|null>
 }
 
@@ -389,9 +390,11 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         if (!user.isSignedIn || setSize < MinSize || setSize > MaxSize || await CardSets.isSaleEvent(appid)) {
             return null;
         }
+        const isListed = await CraftablePacks.includes(user.steamId, appid) !== false;
         return {
             gems: Math.round(GemsPerSet / setSize),
-            isListed: await CraftablePacks.includes(user.steamId, appid) !== false,
+            isListed,
+            others: isListed ? [] : await CraftablePacks.getOtherCrafters(user.steamId, appid),
             sack: this.fetchSack(assets)
         };
     }
