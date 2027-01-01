@@ -129,28 +129,41 @@ export default class MarketBids {
         return result;
     }
 
-    private static async save(appid: number, marketHash: string, data: TMarketBid, loadedAt: number = Date.now()): Promise<void> {
+    /** Only while holding the lock */
+    private static async save(appid: number, marketHash: string, data: TMarketBid, loadedAt: number): Promise<void> {
         const now = Date.now();
-        await navigator.locks.request(BidsLock, async () => {
-            const bids = Object.fromEntries(
-                Object.entries(await LocalStorage.get("market_bids") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
-            );
-            bids[this.getKey(appid, marketHash)] = {data, expiry: loadedAt + MaxAge};
-            await LocalStorage.set("market_bids", bids);
-        });
+        const bids = Object.fromEntries(
+            Object.entries(await LocalStorage.get("market_bids") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
+        );
+        bids[this.getKey(appid, marketHash)] = {data, expiry: loadedAt + MaxAge};
+        await LocalStorage.set("market_bids", bids);
+    }
+
+    /** Only while holding the lock. What an open page has from before then doesn't count anymore, in any tab. */
+    private static async forget(key: string, time: number): Promise<void> {
+        const forgotten = Object.entries(await LocalStorage.get("market_bids_forgotten") ?? {})
+            .filter(([, forgottenAt]) => forgottenAt > Date.now() - MaxAge); // no page's bids are used for longer
+        await LocalStorage.set("market_bids_forgotten", {...Object.fromEntries(forgotten), [key]: time});
+    }
+
+    private static async isForgotten(appid: number, marketHash: string, loadedAt: number): Promise<boolean> {
+        return loadedAt <= ((await LocalStorage.get("market_bids_forgotten"))?.[this.getKey(appid, marketHash)] ?? 0);
     }
 
     /** When the user cancels an order that could be the highest bid. What was loaded since then stays. */
     static async forgetOwn({appid, marketHash, price, currency}: {appid: number, marketHash: string, price: number, currency: string}, cancelledAt: number): Promise<void> {
         const isOwn = (bid: TMarketBid) => bid.amount === price && bid.currency === currency;
-        const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
-        if (page && this.isBook(page.data) && page.loadedAt <= cancelledAt && isOwn(this.parse(page.data))) {
-            MarketPageData.forgetOrderBook(appid, marketHash, cancelledAt);
-        }
+        const page = await this.getBook(appid, marketHash);
+        const isOnPage = page !== null && page.loadedAt <= cancelledAt && isOwn(this.parse(page.data));
         await navigator.locks.request(BidsLock, async () => {
-            const {[this.getKey(appid, marketHash)]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
-            if (saved && saved.expiry - MaxAge <= cancelledAt && isOwn(saved.data)) {
+            const key = this.getKey(appid, marketHash);
+            const {[key]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
+            const isSaved = saved !== undefined && saved.expiry - MaxAge <= cancelledAt && isOwn(saved.data);
+            if (isSaved) {
                 await LocalStorage.set("market_bids", others);
+            }
+            if (isSaved || isOnPage) {
+                await this.forget(key, cancelledAt);
             }
         });
     }
@@ -169,6 +182,7 @@ export default class MarketBids {
             }
             const data = this.withoutCopy(saved.data);
             await LocalStorage.set("market_bids", data ? {...others, [key]: {...saved, data}} : others);
+            await this.forget(key, Date.now());
         });
     }
 
@@ -191,14 +205,25 @@ export default class MarketBids {
         return Number.isFinite(data.amtMaxBuyOrder) && Boolean(data.eCurrency);
     }
 
+    /** Null when what the page has was forgotten since */
+    private static async getBook(appid: number, marketHash: string) {
+        const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
+        return page && this.isBook(page.data) && !await this.isForgotten(appid, marketHash, page.loadedAt) ? page : null;
+    }
+
     /** The page loads its order book every few seconds. The same prices are only saved again once a minute, each time writes the whole list. */
     private static async saveFromPage(appid: number, marketHash: string, bid: TMarketBid, loadedAt: number): Promise<void> {
-        const saved = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)];
-        const savedAt = (saved?.expiry ?? 0) - MaxAge;
-        const isSame = !saved?.data.isFilled && saved?.data.amount === bid.amount && saved.data.lowestListing === bid.lowestListing && saved.data.currency === bid.currency;
-        if (savedAt < loadedAt && (!isSame || savedAt < loadedAt - SaveInterval)) {
-            await this.save(appid, marketHash, bid, loadedAt);
-        }
+        await navigator.locks.request(BidsLock, async () => {
+            if (await this.isForgotten(appid, marketHash, loadedAt)) {
+                return;
+            }
+            const saved = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)];
+            const savedAt = (saved?.expiry ?? 0) - MaxAge;
+            const isSame = !saved?.data.isFilled && saved?.data.amount === bid.amount && saved.data.lowestListing === bid.lowestListing && saved.data.currency === bid.currency;
+            if (savedAt < loadedAt && (!isSame || savedAt < loadedAt - SaveInterval)) {
+                await this.save(appid, marketHash, bid, loadedAt);
+            }
+        });
     }
 
     /**
@@ -207,11 +232,11 @@ export default class MarketBids {
      */
     static async saveFromReply(appid: number, marketHash: string, reply: IOrderBookResponse, loadedAt: number): Promise<boolean> {
         const data = parseOrderBookResponse(reply)?.data as OrderBook|undefined;
-        if (!data || !this.isBook(data)) {
+        if (!data || !this.isBook(data) || await this.isForgotten(appid, marketHash, loadedAt)) {
             return false;
         }
         const bid = this.parse(data);
-        const before = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
+        const before = await this.getBook(appid, marketHash);
         if (before && before.loadedAt > loadedAt) {
             return false;
         }
@@ -226,8 +251,8 @@ export default class MarketBids {
      * Moving between items doesn't reload the page, so it can be older than what's saved, or too old to use.
      */
     static async getFromPage(appid: number, marketHash: string, maxAge: number = MaxAge): Promise<TMarketBid|null> {
-        const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
-        if (!page || !this.isBook(page.data)
+        const page = await this.getBook(appid, marketHash);
+        if (!page
             // A phone's clock for performance.now() stops while it sleeps
             || (!page.isLive && performance.now() > maxAge) || page.loadedAt + maxAge <= Date.now()) {
             return null;
@@ -244,6 +269,15 @@ export default class MarketBids {
         const bid = this.parse(page.data);
         await this.saveFromPage(appid, marketHash, bid, page.loadedAt);
         return bid;
+    }
+
+    /**
+     * From the page or what's saved, up to an hour old. Sends nothing.
+     * @param currency Null for any
+     */
+    static async getLatest(appid: number, marketHash: string, currency: string|null): Promise<TMarketBid|null> {
+        const bid = await this.getFromPage(appid, marketHash) ?? await this.getSaved(appid, marketHash);
+        return bid && (currency === null || bid.currency === currency) ? bid : null;
     }
 
     /** Market hashes that Steam didn't know */
@@ -361,7 +395,7 @@ export default class MarketBids {
         }
 
         const bid = this.parse(orderbook.data);
-        await this.save(appid, marketHash, bid);
+        await navigator.locks.request(BidsLock, () => this.save(appid, marketHash, bid, Date.now()));
         return bid;
     }
 }

@@ -69,6 +69,7 @@ export interface LocalStorageSchema extends StorageSchema {
         listingSteps?: Array<[number, number]>,
         isFilled?: boolean // changed by a sale after it was loaded
     }>>,
+    market_bids_forgotten: Record<string, number>, // by the same names, when an own bid was cancelled or a copy sold. An open page can still have the bids from before.
     buy_orders: { // the active ones
         steamId: string,
         orders: TBuyOrder[],

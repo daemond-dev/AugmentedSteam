@@ -42,9 +42,9 @@ export default class FFlipLine extends FBuyColumnLine<Props> {
     }
 
     protected override async load(marketHash: string): Promise<Props|null> {
-        const bid = await MarketBids.getFromPage(753, marketHash) ?? await MarketBids.getSaved(753, marketHash);
+        const bid = await MarketBids.getLatest(753, marketHash, CurrencyManager.storeCurrency);
         const sales = await SoldCounts.getFromPage(753, marketHash);
-        if (!bid || !sales || bid.currency !== CurrencyManager.storeCurrency || !hasKnownFees(bid.currency)) {
+        if (!bid || !sales || !hasKnownFees(bid.currency)) {
             return null;
         }
 
