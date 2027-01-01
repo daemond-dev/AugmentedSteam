@@ -1,7 +1,7 @@
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import RequestData from "@Content/Modules/Data/RequestData";
 import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const CommunityAppid = 753;
@@ -48,7 +48,7 @@ export default class MarketStatus {
     static async getSavedOrFetch(
         appid: number,
         marketHash: string,
-        options: {delay?: number, signal?: AbortSignal} = {}
+        options: QueueOptions = {}
     ): Promise<boolean> {
         const {isOpen} = await SteamQueue.run(
             async () => ({isOpen: await this.request(appid, marketHash)}),

@@ -9,7 +9,7 @@ import CardValues from "@Content/Modules/Market/CardValues";
 import {SackHash} from "@Content/Modules/Market/GemCosts";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
-import {BulkDelay} from "@Content/Modules/Market/SteamQueue";
+import {BulkDelay, type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_item_prices";
@@ -256,12 +256,11 @@ export default class ItemPrices {
     }
 
     /** Lowest listings of the booster packs of up to PacksPerSearch games, in one request */
-    static async loadPacks(packs: Array<{appid: number, hash: string}>, delay: number|undefined, signal: AbortSignal): Promise<void> {
+    static async loadPacks(packs: Array<{appid: number, hash: string}>, options: QueueOptions): Promise<void> {
         let isSaved = false;
         const search = {appids: packs.map(({appid}) => appid), types: [ItemType.BoosterPack], count: MaxResultsPerPage};
         const {total, results} = await MarketSearch.loadPage(search, 0, {
-            delay,
-            signal,
+            ...options,
             getSaved: async () => {
                 const saved = await this.getSavedPacks();
                 isSaved = packs.every(({appid}) => saved.has(appid));

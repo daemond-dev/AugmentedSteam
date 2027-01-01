@@ -4,7 +4,7 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import CardPrices from "@Content/Modules/Market/CardPrices";
 import {SackHash} from "@Content/Modules/Market/sackHash";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import {parseOrderBookResponse, type IOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
@@ -398,7 +398,7 @@ export default class MarketBids {
     }
 
     /** Always current */
-    static fetch(appid: number, marketHash: string, options?: {delay?: number, signal?: AbortSignal}): Promise<TMarketBid> {
+    static fetch(appid: number, marketHash: string, options?: QueueOptions): Promise<TMarketBid> {
         return SteamQueue.run(() => this.request(appid, marketHash), options);
     }
 
@@ -413,7 +413,7 @@ export default class MarketBids {
         appid: number,
         marketHash: string,
         beforeRequest: (() => Promise<void>)|undefined,
-        {currency, newerThan, rememberMissing = false, ...options}: {currency: string|null, newerThan?: number, rememberMissing?: boolean, delay?: number, signal?: AbortSignal}
+        {currency, newerThan, rememberMissing = false, ...options}: {currency: string|null, newerThan?: number, rememberMissing?: boolean} & QueueOptions
     ): Promise<TMarketBid> {
         return SteamQueue.run(
             async () => {

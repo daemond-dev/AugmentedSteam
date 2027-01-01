@@ -1,0 +1,293 @@
+import {
+    connect, disconnect, endAll, getEnd, getOwner, mutate, readRow, refresh, removeJobsOfOthers, setOwner, takeOver, watchJobs
+} from "@Content/Modules/LoadJobs/LoadJobs.svelte";
+import runTask from "@Content/Modules/LoadJobs/tasks";
+import {getDelay, type LoadJob, type LoadTask} from "@Content/Modules/LoadJobs/types";
+import {recordPackResults} from "@Content/Features/Community/BoosterCreator/packResults";
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import SteamQueue, {NotYetError, RateLimitError, StoppedError} from "@Content/Modules/Market/SteamQueue";
+import LocalStorage from "@Core/Storage/LocalStorage";
+
+const LockName = "as_load_job"; // held by the one page that runs the loads
+const LeftKey = "as_load_left"; // in sessionStorage, the job whose request was cut off when this tab went to another page
+const RenewAfter = 30 * 1000;
+const StuckAfter = 150 * 1000; // timers in a hidden tab run once a minute
+const MaxFailures = 3; // in a row
+const MaxLost = 3;
+const RecordEvery = 50; // bids, another page can replace the gem price they belong to
+
+type Verdict = "run"|"wait"|"other-account"|"other-currency";
+
+let isStarted = false;
+let isLeaving = false;
+let timesLeft = 0; // the back button brings a page back with everything it was doing
+let isRunning = false;
+let waiting: AbortController|null = null; // for the lock
+let sending: string|null = null; // the job with a request on its way
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/** Whether this page can go on with a job, which another one may have started */
+async function getVerdict(job: LoadJob): Promise<Verdict> {
+    const owner = getOwner();
+    const cachedUser = await LocalStorage.get("cachedUser"); // the account of the newest page
+    if (job.steamId !== owner) {
+        return cachedUser === owner ? "other-account" : "wait"; // or this tab is from before the account was changed
+    }
+    if (cachedUser && cachedUser !== "0" && cachedUser !== owner) {
+        return "wait";
+    }
+    const wallet = await LocalStorage.get("wallet_currency");
+    if (wallet && wallet !== job.currency) {
+        return "other-currency";
+    }
+    return CurrencyManager.storeCurrency === job.currency ? "run" : "wait";
+}
+
+/** The first job this page can run. Cleans up the ones that nobody should. */
+async function getNext(holder: string|null): Promise<{job: LoadJob, at: number}|null> {
+    for (;;) {
+        const row = await readRow();
+        const job = row.jobs.find(({end}) => !end);
+        if (!job || isLeaving || (holder && row.holder !== holder)) {
+            return null;
+        }
+        switch (await getVerdict(job)) {
+            case "run": return {job, at: row.at};
+            case "wait": return null;
+            case "other-account":
+                await removeJobsOfOthers(getOwner()!);
+                break;
+            case "other-currency":
+                await endAll("failed", `Prices aren't in ${job.currency}`);
+        }
+    }
+}
+
+/** The page before this one was closed or left during a request, so the answer is lost and it's sent again */
+async function repeatLost(job: LoadJob, holder: string): Promise<void> {
+    const isOwnTab = sessionStorage.getItem(LeftKey) === job.id;
+    sessionStorage.removeItem(LeftKey);
+    await mutate(job.id, holder, job => {
+        job.isSending = false;
+        job.sentInTask--;
+        job.extra -= job.sentInTask > 0 ? 1 : 0;
+        job.lost += isOwnTab ? 0 : 1; // going to another page is fine any number of times
+        if (job.lost >= MaxLost) {
+            job.end = getEnd("failed", "The answers never came");
+        }
+    });
+}
+
+async function runAll(): Promise<void> {
+    const holder = crypto.randomUUID();
+    if (!await takeOver(holder)) {
+        return;
+    }
+    let tasks: {id: string, list: LoadTask[]} = {id: "", list: []}; // of the current job
+
+    for (;;) {
+        const next = await getNext(holder);
+        if (!next) {
+            return;
+        }
+        const {job, at} = next;
+        if (job.isSending) {
+            await repeatLost(job, holder);
+            continue;
+        }
+        if (tasks.id !== job.id) {
+            tasks = {id: job.id, list: (await LocalStorage.get("load_tasks"))?.[job.id] ?? []};
+        }
+        const task = tasks.list[job.next];
+        if (!task) {
+            await mutate(job.id, holder, job => {
+                job.end = getEnd("failed", "The rest of the load is gone");
+            });
+            continue;
+        }
+
+        let wait = 0;
+        try {
+            wait = await SteamQueue.getWait(getDelay(task));
+            if (wait === 0) {
+                await runOne(job, task, holder);
+                continue;
+            }
+        } catch (e) {
+            if (e instanceof RateLimitError) {
+                await endAll("limited", e.message);
+                return;
+            }
+            if (!(e instanceof NotYetError)) {
+                throw e;
+            }
+            wait = 250;
+        }
+        if (Date.now() - at > RenewAfter) {
+            await mutate(job.id, holder, () => {});
+        }
+        await sleep(Math.min(wait, RenewAfter));
+    }
+}
+
+async function runOne(job: LoadJob, task: LoadTask, holder: string): Promise<void> {
+    const canSend = async () => {
+        if (isLeaving || await getVerdict(job) !== "run") {
+            return false;
+        }
+        sending = job.id; // before it's marked, the page can be left in between
+        const isMarked = await mutate(job.id, holder, job => {
+            job.isSending = true;
+            job.sentInTask++;
+            job.extra += job.sentInTask > 1 ? 1 : 0;
+        }) !== null;
+        if (!isMarked) {
+            sending = null;
+        }
+        return isMarked;
+    };
+
+    const before = timesLeft;
+    let failure: unknown = null;
+    let result: Awaited<ReturnType<typeof runTask>> = {isDone: true};
+    try {
+        result = await runTask(task, job, {delay: getDelay(task), canSend});
+    } catch (e) {
+        if (e instanceof StoppedError) {
+            return;
+        }
+        if (e instanceof NotYetError || e instanceof RateLimitError) {
+            throw e;
+        }
+        await sleep(1000); // leaving the page cuts off its requests just before it says so
+        if (isLeaving || before !== timesLeft) {
+            return; // still marked, the next page sends it again
+        }
+        console.error(e);
+        failure = e;
+    } finally {
+        if (!isLeaving) {
+            sending = null;
+        }
+    }
+
+    const done = job.next + 1;
+    if (job.keepSack && result.isDone && !failure && (done === job.count || done % RecordEvery === 0)) {
+        await recordPackResults(job.steamId).catch(e => console.error(e));
+    }
+    await mutate(job.id, holder, job => {
+        job.isSending = false;
+        job.lost = 0;
+        const cause = failure instanceof Error ? failure.message : String(failure);
+        if (failure && task.type !== "sales") {
+            job.end = getEnd("failed", cause);
+            return;
+        }
+        // Sales that fail are left out, or they would stop the others every time. Several in a row mean that something else is wrong.
+        if (failure && task.type === "sales") {
+            job.failed = [...job.failed, task.hash];
+            if (job.failed.length === MaxFailures) {
+                job.end = getEnd("failed", cause);
+                return;
+            }
+        } else if (job.failed.length > 0) {
+            job.skipped = [...job.skipped, ...job.failed];
+            job.failed = [];
+        }
+        job.misses = result.misses ?? job.misses;
+        job.pages = result.isDone ? null : result.pages ?? null;
+        if (!result.isDone) {
+            return;
+        }
+        job.next++;
+        job.sentInTask = 0;
+        if (job.next >= job.count) {
+            job.end = job.failed.length > 0 ? getEnd("failed", cause) : getEnd("done");
+            job.skipped = [...job.skipped, ...job.failed];
+        }
+    });
+}
+
+async function tryRun(): Promise<void> {
+    while (!waiting && !isRunning && !isLeaving) {
+        const next = await getNext(null);
+        if (!next || waiting || isRunning) {
+            return;
+        }
+        const controller = new AbortController();
+        waiting = controller;
+        try {
+            await navigator.locks.request(LockName, {signal: controller.signal}, hold);
+        } catch (e) {
+            if (!controller.signal.aborted) {
+                throw e;
+            }
+            return;
+        } finally {
+            if (waiting === controller) {
+                waiting = null;
+            }
+        }
+    }
+}
+
+async function hold(): Promise<void> {
+    waiting = null;
+    isRunning = true;
+    try {
+        await runAll();
+    } finally {
+        isRunning = false;
+    }
+}
+
+/** A page that hangs keeps its lock. It sends nothing after this, its jobs have another holder. */
+async function replaceStuck(): Promise<void> {
+    if (isRunning || document.visibilityState !== "visible") {
+        return;
+    }
+    const next = await getNext(null);
+    if (next && !isRunning && Date.now() - next.at > StuckAfter) {
+        waiting?.abort();
+        await navigator.locks.request(LockName, {steal: true}, hold);
+    }
+}
+
+function look(): void {
+    tryRun().catch(e => console.error(e));
+}
+
+/** Once on every page of someone who is signed in. Goes on with what another page started, and tells the lists on this one. */
+export function startLoadJobs(steamId: string): void {
+    setOwner(steamId);
+    if (isStarted) {
+        return;
+    }
+    isStarted = true;
+    watchJobs(look);
+    window.addEventListener("pagehide", () => {
+        isLeaving = true;
+        timesLeft++;
+        if (sending) {
+            sessionStorage.setItem(LeftKey, sending);
+        }
+        waiting?.abort();
+        disconnect();
+    });
+    window.addEventListener("pageshow", ({persisted}) => {
+        if (persisted) { // with the back button
+            isLeaving = false;
+            sending = null;
+            connect();
+        }
+    });
+    document.addEventListener("visibilitychange", look);
+    setInterval(() => {
+        refresh()
+            .then(replaceStuck)
+            .then(look)
+            .catch(e => console.error(e));
+    }, 30 * 1000);
+    connect();
+}

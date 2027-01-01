@@ -88,7 +88,7 @@
                     signal.throwIfAborted();
                     progress = `Checking, request ${i + 1} of ${total}`;
                     const batch = list.slice(i * PacksPerSearch, (i + 1) * PacksPerSearch);
-                    await ItemPrices.loadPacks(batch.map(game => ({appid: game.appid, hash: getHash(game)})), RequestDelay, signal);
+                    await ItemPrices.loadPacks(batch.map(game => ({appid: game.appid, hash: getHash(game)})), {delay: RequestDelay, signal});
                     await refresh();
                 }
             } else {

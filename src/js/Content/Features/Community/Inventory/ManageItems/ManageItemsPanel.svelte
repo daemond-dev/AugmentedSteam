@@ -1,4 +1,5 @@
 <script lang="ts">
+    import LoadJobBar from "@Content/Modules/LoadJobs/LoadJobBar.svelte";
     import {type InventorySummary, ItemType} from "@Background/Modules/Inventory/_types";
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
     import BadgeLevels, {type BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
@@ -307,6 +308,7 @@
 
 <Modal title="Manage items" showClose oncancel={close}>
     <div class="panel" tabindex="-1" bind:this={panel}>
+        <LoadJobBar />
         <div class="bar">
             <div class="tabs" class:covered={action !== null} role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "items"} onclick={() => tab = "items"}>Items</button>

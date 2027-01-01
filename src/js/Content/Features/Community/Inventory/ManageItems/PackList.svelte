@@ -122,7 +122,7 @@
         for (let i = 0; i < missing.length; i += PacksPerSearch) {
             signal.throwIfAborted();
             report(`Loading ${label}, request ${++request} of ${total}`);
-            await ItemPrices.loadPacks(missing.slice(i, i + PacksPerSearch), RequestDelay, signal);
+            await ItemPrices.loadPacks(missing.slice(i, i + PacksPerSearch), {delay: RequestDelay, signal});
             await onload();
         }
         await loadCards(batches, signal, report, label, request, total);
