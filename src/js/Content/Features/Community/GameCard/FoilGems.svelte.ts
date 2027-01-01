@@ -1,3 +1,5 @@
+import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
+import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import {SackHash} from "@Content/Modules/Market/GemCosts";
@@ -12,7 +14,8 @@ import {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 export interface FoilListing {
     marketHash: string,
     price: number, // in hundredths
-    forSale: number|null
+    forSale: number|null,
+    card: CardBid // has newer ones when something was loaded since
 }
 
 /** The foil cards of one game against the gems they turn into. All of them give the same number of gems. */
@@ -28,19 +31,20 @@ export default class FoilGems {
     readonly #appid: number;
 
     /** @param sack Loaded for the cost of a booster pack */
-    constructor(appid: number, assets: Promise<TMarketSearchAsset[]|null>, sack: Promise<TMarketBid|null>) {
+    constructor(appid: number, assets: Promise<TMarketSearchAsset[]|null>, bids: CardBids, sack: Promise<TMarketBid|null>) {
         this.#appid = appid;
-        this.#start(assets, sack).catch(e => console.error(e));
+        this.#start(assets, bids, sack).catch(e => console.error(e));
     }
 
-    async #start(assets: Promise<TMarketSearchAsset[]|null>, sack: Promise<TMarketBid|null>): Promise<void> {
+    async #start(assets: Promise<TMarketSearchAsset[]|null>, bids: CardBids, sack: Promise<TMarketBid|null>): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
         const listings = (await assets ?? [])
             .filter(({strHash, eCurrency}) => isFoilHash(strHash) && CurrencyManager.currencyIdToCode(eCurrency) === currency)
             .map(({strHash, strMinSellSubtotal, cSellOrders}): FoilListing => ({
                 marketHash: strHash,
                 price: Math.round((Price.parseFromString(strMinSellSubtotal, currency)?.value ?? 0) * 100),
-                forSale: cSellOrders ?? null
+                forSale: cSellOrders ?? null,
+                card: bids.add(strHash, null)
             }))
             .filter(({price}) => price > 0);
         await sack; // it's saved then
@@ -106,8 +110,11 @@ export default class FoilGems {
     }
 
     /** The ones that cost less than their gems, the most saved first */
-    get cheap(): Array<FoilListing & {saved: number}> {
+    get cheap(): Array<Omit<FoilListing, "card"> & {saved: number}> {
         return this.listings
+            .map(({card, ...listing}) => card.listing
+                ? {...listing, price: card.listing.price ?? Infinity, forSale: card.listing.forSale}
+                : listing)
             .map(listing => ({...listing, saved: this.value - listing.price}))
             .filter(({saved}) => saved > 0)
             .sort((a, b) => b.saved - a.saved);

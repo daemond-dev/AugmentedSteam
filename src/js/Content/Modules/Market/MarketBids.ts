@@ -341,15 +341,15 @@ export default class MarketBids {
     /**
      * Up to an hour old
      * @param beforeRequest Can throw to prevent the request
-     * @param options.currency Ignores what was saved in a different one
-     * @param options.newerThan Ignores what was loaded then or before
+     * @param options.currency Ignores what was saved in a different one, null for any
+     * @param options.newerThan Ignores what was loaded then or before. For a bid that a later listing rules out, see getCurrent.
      * @param options.rememberMissing For names that can be wrong, doesn't ask for the same one again within a day
      */
     static getSavedOrFetch(
         appid: number,
         marketHash: string,
-        beforeRequest?: () => Promise<void>,
-        {currency, newerThan, rememberMissing = false, ...options}: {currency?: string, newerThan?: number, rememberMissing?: boolean, delay?: number, signal?: AbortSignal} = {}
+        beforeRequest: (() => Promise<void>)|undefined,
+        {currency, newerThan, rememberMissing = false, ...options}: {currency: string|null, newerThan?: number, rememberMissing?: boolean, delay?: number, signal?: AbortSignal}
     ): Promise<TMarketBid> {
         return SteamQueue.run(
             async () => {

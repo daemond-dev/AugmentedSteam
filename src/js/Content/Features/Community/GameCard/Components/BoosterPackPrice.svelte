@@ -1,34 +1,28 @@
 <script lang="ts">
     import {onMount} from "svelte";
-    import Price from "@Content/Modules/Currency/Price";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
-    import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+    import type {PackListing} from "@Content/Features/Community/GameCard/FCardMarketLinks";
 
     interface Props {
-        assets: Promise<TMarketSearchAsset[]|null>
+        pack: Promise<PackListing|null>
     }
 
-    let { assets }: Props = $props();
+    let { pack: packPromise }: Props = $props();
 
-    let price: Price|null = $state(null);
-    let uriPath: string|null = $state(null);
+    let pack: PackListing|null = $state.raw(null);
+    const price = $derived.by(() => pack?.bid.listing ? (pack.bid.listing.price ?? 0) / 100 : pack?.price ?? 0);
 
     onMount(async () => {
-        // Asset names and types are localized, the market hash is always in English
-        const booster = (await assets)?.find(asset => asset.strHash.endsWith(" Booster Pack"));
-        if (booster) {
-            price = Price.parseFromString(booster.strMinSellSubtotal);
-            uriPath = encodeURIComponent(booster.strHash);
-        }
+        pack = await packPromise;
     });
 </script>
 
 
-{#if uriPath && price && price.value > 0}
+{#if pack && price > 0}
     <a class="btn_green_white_innerfade btn_medium"
-       href="https://steamcommunity.com/market/listings/753/{uriPath}"
+       href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(pack.bid.marketHash)}"
        target="_blank">
-        <span>Buy Booster Pack ({formatPackPrice(price.value)})</span>
+        <span>Buy Booster Pack ({formatPackPrice(price)})</span>
     </a>
 {/if}
 

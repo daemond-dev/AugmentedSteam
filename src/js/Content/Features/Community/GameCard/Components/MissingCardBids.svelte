@@ -42,7 +42,7 @@
     onMount(() => {
         const onvisible = () => {
             if (document.visibilityState === "visible") {
-                bids.refreshAge().catch(e => console.error(e));
+                bids.refresh().catch(e => console.error(e));
             }
         };
         document.addEventListener("visibilitychange", onvisible);

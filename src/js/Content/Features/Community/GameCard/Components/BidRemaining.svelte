@@ -68,7 +68,7 @@
     }
 
     $effect(() => {
-        const found = cards.map(({marketHash}) => prices.get(marketHash) ?? 0).filter(price => price > 0);
+        const found = cards.map(({marketHash, listing}) => listing ? (listing.price ?? 0) / 100 : prices.get(marketHash) ?? 0).filter(price => price > 0);
         // The plus is for cards nobody sells right now
         total.data = found.length > 0
             ? ` (${formatCardsPrice(found.reduce((sum, price) => sum + price, 0), found.length, undefined, found.length < cards.length)})`
