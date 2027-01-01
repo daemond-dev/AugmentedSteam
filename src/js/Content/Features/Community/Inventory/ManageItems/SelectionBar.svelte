@@ -35,4 +35,21 @@
         background: #1b1d22;
         color: #ffffff;
     }
+
+    /* The count and the way to clear it above the two actions */
+    @media (max-width: 600px) {
+        .selection {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+        }
+
+        .selection button:last-child {
+            order: -1;
+            justify-self: end;
+        }
+
+        .selection [role="status"] {
+            order: -2;
+        }
+    }
 </style>

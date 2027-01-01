@@ -32,6 +32,7 @@
     import GroupHeader from "@Content/Features/Community/Inventory/ManageItems/GroupHeader.svelte";
     import ValueTab from "@Content/Features/Community/Inventory/ManageItems/ValueTab.svelte";
     import ItemTile from "@Content/Features/Community/Inventory/ManageItems/ItemTile.svelte";
+    import ShowFilter from "@Content/Features/Community/Inventory/ManageItems/ShowFilter.svelte";
     import TypeFilter from "@Content/Features/Community/Inventory/ManageItems/TypeFilter.svelte";
     import {
         countForTotal, filterItems, filterTypes, findDuplicates, getOwnedCards, getTypes, groupItems, limitGroups, type ItemFilter, type SortBy
@@ -351,6 +352,8 @@
             {:else if tab === "items"}
                 <div class="filters">
                     <input type="search" placeholder="Search by item or game" aria-label="Search by item or game" bind:value={filter.search}>
+                    <TypeFilter {types} bind:selected={filter.types} />
+                    <ShowFilter bind:filter {canCompare} />
                     <label>Sort by
                         <select bind:value={sortBy}>
                             <option value="game">Game</option>
@@ -358,15 +361,6 @@
                             <option value="copies">Copies</option>
                         </select>
                     </label>
-                    <TypeFilter {types} bind:selected={filter.types} />
-                    <label><input type="checkbox" bind:checked={filter.foilOnly}> Foil only</label>
-                    <label><input type="checkbox" bind:checked={filter.tradableOnly}> Tradable only</label>
-                    <label><input type="checkbox" bind:checked={filter.marketableOnly}> Marketable only</label>
-                    {#if canCompare}
-                        <label title="Selling the gems in sacks would bring in more than selling the item, after fees.">
-                            <input type="checkbox" bind:checked={filter.moreAsGemsOnly}> Worth more as gems
-                        </label>
-                    {/if}
                 </div>
 
                 {#if filter.moreAsGemsOnly && comparison.notCompared > 0}
