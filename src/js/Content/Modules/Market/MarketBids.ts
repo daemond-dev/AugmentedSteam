@@ -150,20 +150,20 @@ export default class MarketBids {
         return loadedAt <= ((await LocalStorage.get("market_bids_forgotten"))?.[this.getKey(appid, marketHash)] ?? 0);
     }
 
-    /** When the user cancels an order that could be the highest bid. What was loaded since then stays. */
-    static async forgetOwn({appid, marketHash, price, currency}: {appid: number, marketHash: string, price: number, currency: string}, cancelledAt: number): Promise<void> {
+    /** When an order of the user is gone that could be the highest bid. What was loaded since then stays. */
+    static async forgetOwn({appid, marketHash, price, currency}: {appid: number, marketHash: string, price: number, currency: string}, goneAt: number): Promise<void> {
         const isOwn = (bid: TMarketBid) => bid.amount === price && bid.currency === currency;
         const page = await this.getBook(appid, marketHash);
-        const isOnPage = page !== null && page.loadedAt <= cancelledAt && isOwn(this.parse(page.data));
+        const isOnPage = page !== null && page.loadedAt <= goneAt && isOwn(this.parse(page.data));
         await navigator.locks.request(BidsLock, async () => {
             const key = this.getKey(appid, marketHash);
             const {[key]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
-            const isSaved = saved !== undefined && saved.expiry - MaxAge <= cancelledAt && isOwn(saved.data);
+            const isSaved = saved !== undefined && saved.expiry - MaxAge <= goneAt && isOwn(saved.data);
             if (isSaved) {
                 await LocalStorage.set("market_bids", others);
             }
             if (isSaved || isOnPage) {
-                await this.forget(key, cancelledAt);
+                await this.forget(key, goneAt);
             }
         });
     }

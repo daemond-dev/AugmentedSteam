@@ -116,6 +116,18 @@ export class SavedPages {
         return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt} : null;
     }
 
+    /** The ones get() doesn't use anymore. The others can still be needed to go back to a list, also in another tab. */
+    static async clearOld(): Promise<void> {
+        const cache = await caches.open(CacheName);
+        for (const request of await cache.keys()) {
+            const loadedAt = Number((await cache.match(request))?.headers.get(TimeHeader));
+            if (Date.now() - loadedAt >= MaxAge) {
+                await cache.delete(request);
+            }
+        }
+    }
+
+    /** Of every account */
     static async clear(): Promise<void> {
         await caches.delete(CacheName);
     }

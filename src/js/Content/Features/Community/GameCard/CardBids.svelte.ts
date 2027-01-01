@@ -138,6 +138,9 @@ export default class CardBids {
             card.bid = null; // a later listing rules it out, so it has to be loaded again
             card.isOld = false;
         } else {
+            if (!bid) {
+                card.bid = null; // removed since, it was the user's own. Or it's more than a day old.
+            }
             card.isOld = card.bid !== null;
         }
     }

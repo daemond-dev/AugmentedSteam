@@ -33,10 +33,9 @@
         onfailed?: (e: unknown) => Promise<void>,
         getError?: (e: unknown) => string|null, // a message for what only the page around this knows, null for the usual one
         onshow?: (item: InventoryItem) => void, // opens a window about it, the name leads to the market without this
-        isLoading?: boolean
     }
 
-    let { packs, market, setSizes, levels, profileUrl, onload, onstart, onfailed, getError, onshow, isLoading = $bindable(false) }: Props = $props();
+    let { packs, market, setSizes, levels, profileUrl, onload, onstart, onfailed, getError, onshow }: Props = $props();
 
     let now: number = $state(Date.now());
     let limit: number = $state(PageSize);
@@ -201,7 +200,7 @@
     <p>Can't compare packs in {currency}, because Steam's fees aren't known.</p>
 {:else}
     <p class="intro">After fees. Opening counts 3 average cards at their lowest listings.</p>
-    <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} bind:isLoading />
+    <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} />
 
     {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}
         <section aria-label={item.name}>
