@@ -204,7 +204,7 @@
         {#if kind === "foils"}
             Foil cards that cost up to a third of the gems in their booster pack, and the ones with a saved gem value.
         {:else}
-            Backgrounds and emoticons{sack && sack.lowestListing > 0 ? ` up to ${format(getMaxPrice(UsualMaxGems, sack))}` : ""}, the price of {UsualMaxGems} gems.
+            Backgrounds and emoticons {sack && sack.lowestListing > 0 ? `up to ${format(getMaxPrice(UsualMaxGems, sack))},` : "that cost up to"} the price of {UsualMaxGems} gems.
         {/if}
         You can turn a bought item into gems right away. Selling or trading it has to wait.
     </p>

@@ -172,8 +172,9 @@
         if (sellable === copies) {
             return "";
         }
-        const which = sellable > 0 ? `${copies - sellable} of them can't be sold right now.` : copies === 1 ? "It can't be sold right now." : "None of them can be sold right now.";
-        return `${which} Cards from it may be locked too.`;
+        const locked = copies - sellable;
+        const which = sellable > 0 ? `${locked} of them can't be sold right now.` : copies === 1 ? "It can't be sold right now." : "None of them can be sold right now.";
+        return `${which} ${locked === 1 ? "Its" : "Their"} cards may be locked too.`;
     }
 </script>
 

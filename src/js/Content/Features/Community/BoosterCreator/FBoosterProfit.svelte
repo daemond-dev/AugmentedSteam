@@ -291,20 +291,29 @@
     const sackable = $derived(held ? Math.floor(held.tradable / 1000) * 1000 : 0);
     // Down the list as it's sorted, the packs this account can craft today.
     // A pack made with gems that can't be traded gets their restriction, it can't be sold either.
+    const craftable = $derived(shown.filter(({isMine, availableAt}) => isMine && availableAt === null));
     const covered = $derived.by(() => {
         let left = held?.tradable ?? 0;
         let count = 0;
-        for (const {isMine, availableAt, gems} of shown) {
-            if (isMine && availableAt === null) {
-                if (gems > left) {
-                    break;
-                }
-                left -= gems;
-                count++;
+        for (const {gems} of craftable) {
+            if (gems > left) {
+                break;
             }
+            left -= gems;
+            count++;
         }
         return count;
     });
+
+    function getHeldNote(): string {
+        const amount = sackable > 0 ? sackable.toLocaleString("en-US") : "none";
+        if (craftable.length === 0) {
+            return `${sackable > 0 ? amount : "None"} of your tradable gems could be sold.`;
+        }
+        // The rows at the top can be another account's, or crafted today already
+        const packs = covered > 0 ? `cover ${countOf(covered, "pack")}` : "don't cover the first pack";
+        return `Your tradable gems ${packs} you can craft today, and ${amount} could be sold.`;
+    }
 
     /** On how many of the last days it was checked it had a profit, for what's compared */
     function getPastProfits({pastProfits, pastFlips}: PackRow): number {
@@ -967,8 +976,7 @@
             <p class="note gem-note">The sack bid has to fill first.</p>
         {:else if basis === "held" && held}
             <p class="note gem-note">
-                Your tradable gems {covered > 0 ? `cover the first ${covered === 1 ? "pack" : `${covered.toLocaleString("en-US")} packs`}` : "don't cover the first pack"},
-                and {sackable > 0 ? sackable.toLocaleString("en-US") : "none"} could be sold.
+                {getHeldNote()}
                 {held.untradable > 0 ? "Packs made with the others can't be sold yet." : ""}
             </p>
         {/if}
@@ -991,7 +999,7 @@
                    switchTo={(id, appid) => appAccounts?.switchTo(id, appid)} {pick} />
     {/if}
 
-    {#if view === "open" && shown.some(({canBidToOpen}) => canBidToOpen)}
+    {#if view === "open" && shown.some(({canBidToOpen, isBought}) => canBidToOpen || isBought)}
         <p class="note risk">Cards can be worth less. A bought pack can't be resold for 7 days, and its cards may be locked too.</p>
     {/if}
 

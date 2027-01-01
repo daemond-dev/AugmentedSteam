@@ -69,7 +69,7 @@
             return `${badges} ${unmatched + outdated === 1 ? "needs" : "need"} newer items than yours from ${formatAge(itemsAt, Date.now())}.`;
         }
         return areItemsTooMany
-            ? `Your items were too many to save. Loading them shows ${badges} until you leave this page.`
+            ? `Your items were too many to save. Load them to see the bids and costs of ${badges} until you leave this page.`
             : `Load your items to see the bids and costs of ${badges}.`;
     }
 

@@ -21,7 +21,7 @@
     {:else if card.loading}
         {L(__loading)}
     {:else}
-        <button type="button" class="btn_grey_grey btn_small_thin" title="Sends Steam one request" onclick={() => bids.load(card)}><span>{card.error ? "Try again" : "Show"}</span></button>
+        <button type="button" class="btn_grey_grey btn_small_thin" onclick={() => bids.load(card)}><span>{card.error ? "Try again" : "Show"} (1 request)</span></button>
     {/if}
 </div>
 {#if card.error}
@@ -32,6 +32,7 @@
 <style>
     div {
         display: flex;
+        flex-wrap: wrap;
         align-items: baseline;
         justify-content: space-between;
         font-size: 12px;
@@ -40,6 +41,16 @@
     span {
         padding: 0 2px;
         margin-top: 2px;
+    }
+
+    button {
+        margin-left: auto; /* on the right too when it doesn't fit next to the label */
+        white-space: nowrap;
+    }
+
+    /* So that it fits next to the label on a phone, with two cards in a row */
+    button > span {
+        padding: 0 3px;
     }
 
     p {
