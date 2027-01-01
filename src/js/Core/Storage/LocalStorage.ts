@@ -3,6 +3,9 @@ import Storage, {type StorageSchema} from "./Storage";
 import type {TLogin} from "@Background/Modules/Community/_types";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import type {SeenListing} from "@Content/Modules/Market/SellListings";
+import type {OrderPurchases} from "@Content/Modules/Market/Purchases";
+import type {BadgeVisit} from "@Content/Modules/Community/BadgeVisits";
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 
 // FIXME exports are confusing, figure out better export scheme
@@ -76,10 +79,20 @@ export interface LocalStorageSchema extends StorageSchema {
         loadedAt: number,
         items: Record<string, number> // copies by market hash
     }>,
+    sell_listings: Record<string, { // by Steam ID, seen on that account's own list of sell listings, see SellListings
+        savedAt: number,
+        listings: SeenListing[]
+    }>,
     buy_orders_placed: { // also the ones that were filled or cancelled since
         steamId: string,
         times: Record<string, number> // by market hash, of Steam items
     },
+    bought_items: Record<string, Record<string, OrderPurchases>>, // by Steam ID and order, of the last 9 days, see Purchases
+    trade_lock_checks: Array<{ // of items bought here and loaded later, the last 20. Shows how long a lock takes, and Steam's time zone.
+        boughtAt: number,
+        steamTime: number // the end of the lock as Steam wrote it, read as if it was UTC
+    }>,
+    badge_visits: Record<string, Record<string, BadgeVisit>>, // by Steam ID and app id, the cards that were missing on the user's own badge page
     buy_orders_changed: number, // when the user last placed or cancelled one, or one was filled
     card_sets: Record<number, {
         size: number|null,
@@ -161,6 +174,7 @@ export interface LocalStorageSchema extends StorageSchema {
         currency: string,
         expiry: number // an hour after it was loaded. It stays saved for a day, see CardValues.getKept.
     }>,
+    card_names: Record<string, string[]>, // by app id, market hashes of the normal cards seen for sale, see CardNames. Kept for good.
     gem_items: Record<number, { // by game, its cheapest background or emoticon
         hash: string|null, // null when none are cheap enough
         price: number, // in hundredths

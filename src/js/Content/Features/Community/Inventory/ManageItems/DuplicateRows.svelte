@@ -28,8 +28,8 @@
         <tr>
             <th>Item</th>
             <th class="number">Copies</th>
-            <th class="number">Extra after 1</th>
-            <th class="number">Extra after badge</th>
+            <th class="number">Extra, keep 1</th>
+            <th class="number">Extra, keep for badge</th>
             <th class="number">Selected</th>
         </tr>
     </thead>

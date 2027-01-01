@@ -80,7 +80,10 @@
         } else if (path === "/market/cancelbuyorder" && data?.success === 1) {
             send({type: "cancelled", id});
         } else if (path === "/market/getbuyorderstatus" && data?.success === 1 && (data.purchased || !data.active)) {
-            send({type: "bought", id, remaining: data.active ? Number(data.quantity_remaining) || 0 : 0, bought: 0});
+            // Also for an order Steam's page cancelled itself, which bought nothing or a part
+            const left = Number(data.quantity_remaining) || 0;
+            const bought = data.purchased || left > 0 ? Math.max(0, Number(data.quantity) - left) || 0 : 0;
+            send({type: "bought", id, remaining: left, bought, isClosed: !data.active && (left > 0 || !data.purchased)});
         }
     });
 }());

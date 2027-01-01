@@ -15,13 +15,13 @@
 
 
 <div>
-    <span>Current Highest Bid:</span>
+    <span>Highest bid:</span>
     {#if card.bid}
         {card.bid.amount > 0 ? new Price(card.bid.amount / 100, card.bid.currency).toString() : "No bids"}
     {:else if card.loading}
         {L(__loading)}
     {:else}
-        <button type="button" onclick={() => bids.load(card)}>{card.error ? "Try again" : "Show"}</button>
+        <button type="button" class="btn_grey_grey btn_small_thin" onclick={() => bids.load(card)}><span>{card.error ? "Try again" : "Show"} (1 request)</span></button>
     {/if}
 </div>
 {#if card.error}
@@ -32,6 +32,7 @@
 <style>
     div {
         display: flex;
+        flex-wrap: wrap;
         align-items: baseline;
         justify-content: space-between;
         font-size: 12px;
@@ -43,17 +44,13 @@
     }
 
     button {
-        padding: 0;
-        border: 0;
-        background: none;
-        font: inherit;
-        color: #ebebeb;
-        text-decoration: underline;
-        cursor: pointer;
+        margin-left: auto; /* on the right too when it doesn't fit next to the label */
+        white-space: nowrap;
+    }
 
-        &:hover {
-            color: #fff;
-        }
+    /* So that it fits next to the label on a phone, with two cards in a row */
+    button > span {
+        padding: 0 3px;
     }
 
     p {

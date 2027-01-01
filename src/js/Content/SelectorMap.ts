@@ -74,6 +74,8 @@ const map = {
             container: "div._2GVSg8ucdBQ-:has(a.SxMdVrGe9aY-.mMHE23-XFxU-)"
         },
         ordersTabs: "._3AyDIdKa0sE-", // the tabs above the list of buy orders, from Steam's own script for that page
+        // Covers a row in the lists of the user's own listings and orders. By its attributes, class names change with every version.
+        ownRowLink: "a[aria-hidden='true'][tabindex='-1'][href*='/market/listings/']",
         header: "._6ogph74EeuE-.mMHE23-XFxU-.FNhAUA3fabk-",
         sell: {
             listingTable: ".TTvtyy-O6d4-",

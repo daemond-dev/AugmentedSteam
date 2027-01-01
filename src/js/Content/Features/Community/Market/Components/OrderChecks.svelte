@@ -6,13 +6,18 @@
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import {checkOrders, isPackHash, type CheckedOrder, type CheckedOrders} from "@Content/Modules/Market/orderCheck";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
+    import type {BookItem} from "@Content/Modules/Market/loadBooks";
+    import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
     import {onMount} from "svelte";
 
+    const AgeInterval = 60 * 1000;
+
     interface Props {
-        steamId: string
+        steamId: string,
+        onchecked: (orders: CheckedOrder[]|null) => void
     }
 
-    let { steamId }: Props = $props();
+    let { steamId, onchecked }: Props = $props();
 
     let node = $state() as HTMLElement;
     let checked: CheckedOrders|null = $state.raw(null);
@@ -35,6 +40,9 @@
     });
     const highest = $derived(orders.filter(({check, bid}) => check.isHighest && !isOld(bid?.loadedAt, now)).length);
     const wasHighest = $derived(orders.filter(({check, bid}) => check.isHighest && isOld(bid?.loadedAt, now)).length);
+    const outdated = $derived.by((): BookItem[] => orders
+        .filter(({check, bid}) => !check.isClosed && (check.isHighest === null || isOld(bid?.loadedAt, now)))
+        .map(({order}) => order));
     const unknown = $derived(orders.filter(({check}) => check.isHighest === null && !check.isClosed).length);
 
     export function isConnected(): boolean {
@@ -64,6 +72,7 @@
             loadedAt = list ? await BuyOrders.getLoadedAt(steamId) : null;
             checked = list ? await checkOrders(steamId, list) : null;
             now = Date.now();
+            onchecked(checked?.orders ?? null);
         } catch (e) {
             console.error(e);
             error = getLoadError(e, "Couldn't check the buy orders. Reload this page to try again.");
@@ -95,10 +104,12 @@
         };
         refresh();
         const timer = setTimeout(() => isReady = true, 2000); // without word from the page, there's nothing to wait for
+        const ages = setInterval(onvisible, AgeInterval);
         window.addEventListener(OrdersChanged, update);
         document.addEventListener("visibilitychange", onvisible);
         return () => {
             clearTimeout(timer);
+            clearInterval(ages);
             window.removeEventListener(OrdersChanged, update);
             document.removeEventListener("visibilitychange", onvisible);
         };
@@ -112,8 +123,8 @@
         <p>You have no active buy orders.</p>
     {:else if checked}
         <p>
-            {orders.length.toLocaleString("en-US")} {orders.length === 1 ? "buy order adds" : "buy orders add"} up to {totals}.
-            Steam allows buy orders for up to 10 times your wallet balance.
+            {orders.length.toLocaleString("en-US")} {orders.length === 1 ? "buy order" : "buy orders"} for up to {totals}.
+            Steam's limit is 10 times your wallet balance.
         </p>
         {#if found.length > 0}
             <ul>
@@ -131,7 +142,7 @@
                             {#if check.loss}
                                 <div class="bad">
                                     People usually pay {format(check.loss.usual, order)}.
-                                    {check.loss.amount > 0 ? `After fees that's ${format(check.loss.amount, order)} less than this order pays.` : "After fees that's what this order pays."}
+                                    {check.loss.amount > 0 ? `Selling at that loses ${format(check.loss.amount, order)} after fees.` : "Selling at that earns nothing after fees."}
                                 </div>
                             {/if}
                             {#if owned > 0}
@@ -141,37 +152,38 @@
                                 <div>Outbid by {format(check.outbid, order)}. The highest bid is {format(item.bid!.amount, order)}.{item.isOtherAccount ? " It may be from your other account." : ""}{getBidAge(item)}</div>
                             {/if}
                             {#if check.gems}
-                                <div class="good">Turns into {check.gems.count.toLocaleString("en-US")} gems. They cost {format(check.gems.saved, order)} more in a Sack of Gems.</div>
+                                <div class="good">Turns into {check.gems.count.toLocaleString("en-US")} gems, {format(check.gems.saved, order)} cheaper than in a sack.</div>
                             {/if}
                         </div>
                     </li>
                 {/each}
             </ul>
         {:else}
-            <p>The saved prices show no problem with any of them.</p>
+            <p>{unknown > 0 ? "No problems found yet." : "The saved prices show no problems."}</p>
         {/if}
         <p class="note">
             {#if highest > 0}
-                {highest.toLocaleString("en-US")} {highest === 1 ? "order is" : "orders are"} at the highest bid.
+                {highest.toLocaleString("en-US")} at the highest bid.
             {/if}
             {#if wasHighest > 0}
-                {wasHighest.toLocaleString("en-US")} {wasHighest === 1 ? "order was" : "orders were"} at the highest bid when {wasHighest === 1 ? "that bid was" : "those bids were"} loaded, over an hour ago.
+                {wasHighest.toLocaleString("en-US")} {wasHighest === 1 ? "was" : "were"} at the highest bid over an hour ago.
             {/if}
             {#if unknown > 0}
-                The highest bid isn't known for {unknown.toLocaleString("en-US")} {unknown === 1 ? "order" : "orders"}. It's saved when you open the item's market page.
+                Highest bid not known for {unknown.toLocaleString("en-US")} {unknown === 1 ? "order" : "orders"}.
             {/if}
             {#if checked.itemsLoadedAt === null}
-                Cards you already have aren't marked. Load your items with "Manage items" in your inventory first.
+                Load your items in your inventory to see cards you already have.
             {:else if isOld(checked.itemsLoadedAt, now)}
-                Your items were loaded {formatAge(checked.itemsLoadedAt, now)}.
+                Your items are from {formatAge(checked.itemsLoadedAt, now)}.
             {/if}
         </p>
+        <CheckButton what="bids" items={outdated} onupdate={refresh}/>
     {/if}
     {#if isReady && (!checked || (loadedAt !== null && isOld(loadedAt, now)))}
         <p>
             {checked ? `This list is from ${formatAge(loadedAt!, now)}.` : "Your buy orders aren't loaded."}
-            <button type="button" onclick={load} disabled={isLoading} title="Sends Steam one request for every 50 buy orders.">
-                {isLoading ? "Loading…" : "Load buy orders"}
+            <button type="button" onclick={load} disabled={isLoading}>
+                {isLoading ? "Loading…" : "Load buy orders (1 request for every 50)"}
             </button>
         </p>
     {/if}

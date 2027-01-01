@@ -85,8 +85,12 @@ export default class CardSets {
     }
 
     /** The list only has events that are over, newer ones are saved from the user's inventory */
+    static async getSaleEvents(): Promise<Set<number>> {
+        return new Set([...SaleAppids, WinterSale2026, ...await LocalStorage.get("sale_events") ?? []]);
+    }
+
     static async isSaleEvent(appid: number): Promise<boolean> {
-        return SaleAppids.includes(appid) || appid === WinterSale2026 || ((await LocalStorage.get("sale_events"))?.includes(appid) ?? false);
+        return (await this.getSaleEvents()).has(appid);
     }
 
     /** @param marketHash An item of that game, counted even if it isn't for sale */

@@ -23,7 +23,7 @@
         {#if foils.gems === 0}
             <div>Foil cards of this game can't be turned into gems.</div>
         {:else if foils.isKnown}
-            <div>Each foil card turns into {foils.gems!.toLocaleString("en-US")} gems. In a Sack of Gems they cost {format(foils.value)}.</div>
+            <div>Each foil card gives {foils.gems!.toLocaleString("en-US")} gems, {format(foils.value)} at the price of a sack.</div>
             {#if foils.cheap.length > 0}
                 <div>{foils.cheap.length === 1 ? "1 foil card is" : `${foils.cheap.length} foil cards are`} listed for less:</div>
                 <ul>
@@ -38,9 +38,8 @@
                 <div>No foil card is listed for less.</div>
             {/if}
         {:else if foils.requests > 0}
-            <button type="button" disabled={foils.isLoading} onclick={() => foils.load()}
-                    title="Shows which foil cards are listed for less than the gems they turn into. The gem value is saved for good.">
-                {foils.isLoading ? "Loading…" : `Compare foil cards with gems (${foils.requests} ${foils.requests === 1 ? "request" : "requests"})`}
+            <button type="button" class="btn_grey_grey btn_small_thin" disabled={foils.isLoading} onclick={() => foils.load()}>
+                <span>{foils.isLoading ? "Loading…" : `Compare foil cards with gems (${foils.requests} ${foils.requests === 1 ? "request" : "requests"})`}</span>
             </button>
         {/if}
         {#if foils.error}
@@ -72,21 +71,7 @@
         color: #a4d007;
     }
 
-    button {
-        padding: 0;
-        border: 0;
-        background: none;
-        font: inherit;
-        color: #ebebeb;
-        text-decoration: underline;
-        cursor: pointer;
-
-        &:hover {
-            color: #fff;
-        }
-
-        &:disabled {
-            cursor: wait;
-        }
+    button:disabled {
+        cursor: wait;
     }
 </style>

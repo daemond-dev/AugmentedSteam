@@ -1,4 +1,5 @@
 <script lang="ts">
+    import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import {formatAge} from "@Content/Modules/Market/age";
     import type CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
 
@@ -11,48 +12,48 @@
     const totals = $derived(locks.totals);
     // Items loaded later can have copies this page doesn't count yet, or miss ones it still counts. Loading them again changes nothing.
     const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > performance.timeOrigin);
-    const canLoad = $derived(!locks.summary || ((totals.unchecked > 0 || totals.hasGone) && !isPageOlder) || totals.hasUnread);
+    const canLoad = $derived((!locks.summary && totals.unchecked > 0) || ((totals.unchecked > 0 || totals.hasGone) && !isPageOlder) || totals.hasUnread);
 </script>
 
 
 {#if locks.isRead}
     <div class="as-card-locks">
-        {#if !locks.summary}
-            <div>
-                Trade locks aren't known, because your items {locks.isTooLarge ? "were too many to save" : "aren't loaded"}.
-            </div>
-        {:else if !totals.isPending}
+        {#if !totals.isPending}
             <div>
                 {#if totals.locked > 0}
-                    {totals.isMinimum ? "At least " : ""}{totals.locked.toLocaleString("en-US")} of your cards on this page {totals.locked === 1 ? "is" : "are"} trade locked.
-                {:else if totals.unchecked === 0 && !totals.hasGone}
-                    None of your saved copies of these cards are trade locked now.
+                    {totals.isMinimum ? "At least " : ""}{totals.locked.toLocaleString("en-US")} {totals.locked === 1 ? "card" : "cards"} trade locked.
+                {:else if locks.summary && totals.unchecked === 0 && !totals.hasGone}
+                    None of your saved copies are trade locked.
                 {/if}
-                {#if totals.hasDates}
-                    Steam gives no time zone for the unlock time, so a card can unlock up to about a day before the date shown.
+                {#if totals.hasBoughtDates}
+                    Dates can be a day off.
+                {:else if totals.hasDates}
+                    Dates can be a day late.
                 {/if}
-                {#if totals.unchecked > 0}
-                    {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card isn't" : "cards aren't"} in your saved items. {totals.unchecked === 1 ? "It hasn't" : "They haven't"} been checked for trade locks.
+                {#if !locks.summary && totals.unchecked > 0}
+                    {totals.locked > 0 ? "The others aren't checked." : "Trade locks aren't checked."}{locks.isTooLarge ? " Your items were too many to save." : ""}
+                {:else if totals.unchecked > 0}
+                    {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card" : "cards"} not checked{totals.locked > 0 ? "" : " for trade locks"}.
                 {/if}
                 {#if totals.hasGone}
-                    Some cards have fewer copies on this page than in your saved items.
+                    Some {totals.hasBoughtGone ? "saved or bought" : "saved"} copies aren't on this page.
                 {/if}
+            </div>
+            <div class="about">
                 {#if isPageOlder && (totals.unchecked > 0 || totals.hasGone)}
-                    Reload this page to update it.
+                    Reload this page to update.
                 {/if}
                 {#if totals.hasUnread}
-                    Load your items again to see the missing dates.
+                    Load your items again for the missing dates.
                 {/if}
-                Items loaded {formatAge(locks.summary.loadedAt, Date.now())}.
+                {#if locks.summary}
+                    Items loaded {formatAge(locks.summary.loadedAt, Date.now())}.
+                {/if}
             </div>
         {/if}
-        {#if canLoad && !(locks.summary && totals.isPending)}
-            <button type="button" disabled={locks.loading} onclick={() => locks.load()}>
-                {#if locks.loading}
-                    Loading your items…
-                {:else}
-                    Load items ({locks.requests === null ? "1 request for every 2,000 items" : `about ${locks.requests} ${locks.requests === 1 ? "request" : "requests"}`})
-                {/if}
+        {#if canLoad && !totals.isPending}
+            <button type="button" class="btn_grey_grey btn_small_thin" disabled={locks.loading} onclick={() => locks.load()}>
+                <span>{locks.loading ? "Loading your items…" : getLoadItemsText(locks.requests)}</span>
             </button>
         {/if}
         {#if locks.error}
@@ -71,18 +72,12 @@
         text-align: left;
     }
 
-    button {
-        padding: 0;
-        border: 0;
-        background: none;
-        font: inherit;
-        color: #ebebeb;
-        text-decoration: underline;
-        cursor: pointer;
+    .about {
+        color: #8f98a0;
+    }
 
-        &:hover {
-            color: #fff;
-        }
+    button {
+        margin-top: 4px;
 
         &:disabled {
             cursor: wait;

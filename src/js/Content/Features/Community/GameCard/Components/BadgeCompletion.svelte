@@ -1,30 +1,17 @@
 <script lang="ts">
-    import {L} from "@Core/Localization/Localization";
-    import {__badgeCompletionCost} from "@Strings/_strings";
-    import Price from "@Content/Modules/Currency/Price";
+    import {addPrices, formatCost} from "@Content/Features/Community/Badges/badgeCost";
+    import type Price from "@Content/Modules/Currency/Price";
 
-    let cost: number = $state(0);
-    let full: boolean = $state(false);
+    let cost = $state.raw({amount: 0, unpriced: 0});
 
     export function update(costMap: Map<string, Price|null>) {
-        full = true;
-        cost = 0;
-        for (const price of costMap.values()) {
-            if (price === null) {
-                full = false;
-            } else {
-                cost += price.value;
-            }
-        }
+        cost = addPrices(Array.from(costMap.values(), price => price?.value ?? null));
     }
 </script>
 
 
-{#if cost > 0}
-    <div class="badge_info_unlocked">
-        {L(__badgeCompletionCost, {"cost": (new Price(cost)).toString()})}<!--
-        -->{#if !full}+{/if}
-    </div>
+{#if cost.amount > 0}
+    <div class="badge_info_unlocked">{formatCost(cost)}</div>
 {/if}
 
 

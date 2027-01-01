@@ -33,7 +33,7 @@
     </div>
     {#await profit then value}
         {#if value}
-            <div title="What you receive after fees, minus what the gems cost.">Craft and sell to the highest bid: {value}</div>
+            <div>Craft and sell to the highest bid: {value} after fees</div>
         {/if}
     {/await}
     {#await usual then value}
@@ -47,8 +47,8 @@
                 {#if value.next}
                     <div>Next listing: {value.next}</div>
                 {/if}
-                <div title="What you receive at that price after fees, minus the lowest listing.">
-                    Buy at the lowest listing and sell at the {value.next ? "next one" : "usual price"}: {value.profit}
+                <div>
+                    Buy the lowest listing, sell at the {value.next ? "next one" : "usual price"}: {value.profit} after fees
                 </div>
             {:else if value.listing}
                 <div title="Other copies can be for sale at the same price, and those sell first.">Lowest listing: {value.listing}</div>

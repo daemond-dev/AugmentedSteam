@@ -311,7 +311,7 @@
             </div>
             <div class="status">
                 {#if isLoading}
-                    <span role="status">Loading your items. This takes about 5 seconds for every 2,000.</span>
+                    <span role="status">Loading your items, about 5 seconds for every 2,000.</span>
                 {:else}
                     {#if summary}<span>Loaded {formatTime(summary.loadedAt)}</span>{/if}
                     <button type="button" class="btn_grey_grey btn_small" class:btn_disabled={isBusy} disabled={isBusy}
@@ -364,11 +364,11 @@
 
                 {#if filter.moreAsGemsOnly && comparison.notCompared > 0}
                     <div class="summary">
-                        {comparison.notCompared.toLocaleString("en-US")} {comparison.notCompared === 1 ? "item isn't" : "items aren't"} compared yet.
+                        {comparison.notCompared.toLocaleString("en-US")} {comparison.notCompared === 1 ? "item" : "items"} not compared yet.
                         {#if sackPrice === null}
-                            Open the <a href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(SackHash)}" target="_blank">Sack of Gems page</a> to save its price for an hour.
+                            Open <a href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(SackHash)}" target="_blank">Sack of Gems</a> for its price.
                         {/if}
-                        Load prices on the Value tab. To load gem values, select items and press Review gems.
+                        Load prices on the Value tab and gem values in Review gems.
                     </div>
                 {/if}
 
@@ -392,16 +392,20 @@
                         </div>
                     </section>
                 {:else}
-                    <p>{items.length === 0 ? "You don't have any Steam items." : "No items match. Clear a filter to see more."}</p>
+                    {#if items.length === 0}
+                        <p>You don't have any Steam items.</p>
+                    {:else if !filter.moreAsGemsOnly || comparison.notCompared === 0}
+                        <p>No items match. Clear a filter to see more.</p>
+                    {/if}
                 {/each}
             {:else if tab === "duplicates"}
                 <div class="summary">
-                    Extra after badge counts the copies left once the badge is at level 5, or level 1 for foils.
+                    Badges need copies for level 5, foils for level 1.
                 </div>
                 {#if gamesWithoutLevel > 0}
                     <div class="summary">
                         Badge level unknown for {gamesWithoutLevel} {gamesWithoutLevel === 1 ? "game" : "games"}.
-                        Levels are saved from each page of <a href="{user.profileUrl.replace(/\/$/, "")}/badges/" target="_blank">your badges</a> that you open.
+                        Open each page of <a href="{user.profileUrl.replace(/\/$/, "")}/badges/" target="_blank">your badges</a>.
                     </div>
                 {/if}
 
@@ -418,10 +422,10 @@
                             </label>
                         {/if}
                         <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterOne)}>
-                            <span>Select extra after 1 ({sumCopies(extraAfterOne)})</span>
+                            <span>Select extra, keep 1 ({sumCopies(extraAfterOne)})</span>
                         </button>
                         <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterBadge)}>
-                            <span>Select extra after badge ({sumCopies(extraAfterBadge)})</span>
+                            <span>Select extra, keep for badge ({sumCopies(extraAfterBadge)})</span>
                         </button>
                     </div>
                 {/if}
@@ -548,7 +552,8 @@
     .error {
         margin-bottom: 12px;
         padding: 10px;
-        border-left: 3px solid #ff7b7b;
+        border: 1px solid #ff7b7b;
+        border-radius: 3px;
         background: #1b1d22;
         color: #ffb3b3;
     }

@@ -14,6 +14,7 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 import Errors from "@Core/Errors/Errors";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import summarizeInventory, {getListedItems} from "@Background/Modules/Inventory/summarizeInventory";
+import checkLockTimes from "@Background/Modules/Inventory/checkLockTimes";
 import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
 import {Unrecognized} from "@Background/background";
 
@@ -80,16 +81,18 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
 
     private async load(steamId: string): Promise<InventorySummary> {
         this.removedAssets.clear();
+        const startedAt = Date.now();
         const data = await this.loadInventory(steamId, ContextId.CommunityItems);
         const assetCount = data.assets.length;
 
         return await navigator.locks.request(LockName, async () => {
             data.assets = data.assets.filter(({assetid}) => !this.removedAssets.has(assetid));
-            const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now(), assetCount};
+            const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now(), startedAt, assetCount};
 
             await this.saveCounts(summary);
             await this.saveSaleEvents(summary);
             await this.saveListed(steamId, data).catch(e => console.error(e)); // the items work without it
+            await checkLockTimes(steamId, summary.items, startedAt).catch(e => console.error(e));
             try {
                 await this.saveItems(summary);
             } catch (e) {

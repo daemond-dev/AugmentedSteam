@@ -1,3 +1,18 @@
+.as-badge-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    clear: both;
+    margin: 8px 0;
+    font-size: 13px;
+    color: #c6d4df;
+
+    &:empty {
+        display: none;
+    }
+}
+
 .as-hide-closed .badge_row.as-closed-badge {
     display: none !important;
 }
@@ -7,7 +22,7 @@
     width: fit-content;
     margin: 0 0 6px 14px;
     padding: 2px 8px;
-    border-left: 3px solid #e5a03c;
+    border: 1px solid #aa9149;
     background: rgba(0, 0, 0, 0.3);
     color: #fff;
     font-size: 12px;

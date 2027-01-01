@@ -18,11 +18,10 @@
     const SearchesPerBatch = 4; // about, games leave the search once they're found
 
     interface Props {
-        packs: Pack[],
-        hasShared: boolean // several accounts can craft some of them
+        packs: Pack[]
     }
 
-    let { packs, hasShared }: Props = $props();
+    let { packs }: Props = $props();
 
     const currency = CurrencyManager.storeCurrency;
 
@@ -64,7 +63,6 @@
     const unpriced = $derived(rows.filter(({appid, status}) => status === "unpriced" && !items.has(appid)));
     const unchecked = $derived(rows.filter(({status, hash}) => status === "unchecked" && !failed.has(hash!)));
     const unknown = $derived(rows.filter(({status, hash}) => status === "unchecked" && failed.has(hash!)).length);
-    const tooFew = $derived(rows.filter(({status}) => status === "too-few").length);
 
     // How many prices are needed depends on the price of gems, unless none of the games were checked yet
     const isSackFirst = $derived(!isSackCurrent && (unpriced.length === 0 || Object.keys(gems).length > 0));
@@ -77,18 +75,7 @@
     const countOf = (amount: number, unit: string) => `${amount.toLocaleString("en-US")} ${unit}${amount === 1 ? "" : "s"}`;
     const what = $derived(step === "prices" ? `prices for ${countOf(unpriced.length, "game")}`
         : step === "gem values" ? `gem values for ${countOf(unchecked.length, "item")}` : "gem price");
-    const leftOut = $derived.by(() => {
-        if (step !== "prices" && step !== "gem values") {
-            return "";
-        }
-        const saved = rows.filter(({appid}) => items.has(appid)).length;
-        return [
-            step === "gem values" ? "Items with a saved gem value are left out."
-                : saved > 0 ? `${countOf(saved, "game")} with a saved price ${saved === 1 ? "is" : "are"} left out.` : "",
-            step === "prices" && !isSackCurrent ? "One of the requests is for the gem price." : "",
-            hasShared ? "A game that several accounts can craft counts once." : ""
-        ].filter(Boolean).join(" ");
-    });
+    const leftOut = $derived(step === "prices" && !isSackCurrent ? "One request is for the gem price." : "");
 
     async function loadSaved(): Promise<void> {
         const [savedItems, savedFoils, savedFoilGems, savedGems, savedTypes, savedUnknown, savedSack] = await Promise.all([
@@ -207,23 +194,26 @@
     <label><input type="radio" name="as-gem-kind" value="foils" bind:group={kind} disabled={isLoading}> Foil cards</label>
 </div>
 
-<p>
-    The cheapest {kind === "foils" ? "foil card" : "background or emoticon"} of each game in your list, by what 1,000 gems cost when you get them from it.
-    {#if sack && sack.lowestListing > 0}
-        A Sack of Gems costs {format(sack.lowestListing)}.
-        {#if kind === "foils"}
-            Foil cards that cost more than a third of the gems in their booster pack aren't checked, unless their gem value is known.
-        {:else}
-            Items over {format(getMaxPrice(UsualMaxGems, sack))}, the price of {UsualMaxGems} gems, aren't checked.
-        {/if}
-    {/if}
-    You can turn an item into gems right after buying it, only selling and trading it has to wait.
-    Gems from an item you can't trade yet may have to wait as well, and so may a booster pack made from them.
-    Prices are saved for an hour. Gem values are saved for good, so the first time takes the longest.
+<p class="intro">
+    What 1,000 gems cost from each game's cheapest {kind === "foils" ? "foil card" : "item"}.
+    {sack && sack.lowestListing > 0 ? `A sack costs ${format(sack.lowestListing)}.` : ""}
 </p>
+<details>
+    <summary>Which items are checked</summary>
+    <p>
+        {#if kind === "foils"}
+            Foil cards that cost up to a third of the gems in their booster pack, and the ones with a saved gem value.
+        {:else}
+            Backgrounds and emoticons {sack && sack.lowestListing > 0 ? `up to ${format(getMaxPrice(UsualMaxGems, sack))},` : "that cost up to"} the price of {UsualMaxGems} gems.
+        {/if}
+        You can turn a bought item into gems right away. Selling or trading it has to wait.
+    </p>
+</details>
 
 <LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} {load} {onloaded}
-         note={unknown > 0 ? `Steam gave no gem value for ${unknown} ${unknown === 1 ? "item" : "items"}. You can try again in about half an hour.` : ""} bind:isLoading />
+         note={unknown > 0 ? `No gem value for ${countOf(unknown, "item")}. Try again in half an hour.` : ""} bind:isLoading />
+
+<p class="note risk">Gems from a bought item may be trade locked, and so may packs made from them.</p>
 
 <div class="bar">
     <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
@@ -291,13 +281,13 @@
                 <tr>
                     <td colspan="7">
                         {#if search.trim()}
-                            No games match. Clear the search{cheaperOnly ? " or untick Cheaper than a sack only" : ""} to see more.
+                            No games match. Clear the search{cheaperOnly ? " or untick Cheaper than a sack only" : ""}.
                         {:else if step}
-                            Nothing found yet. Load {step} to check more games.
+                            Nothing found yet. Load {step} next.
                         {:else if unknown > 0}
                             Nothing found yet. Some gem values are missing.
                         {:else}
-                            No item is cheaper than a Sack of Gems at the moment.
+                            No item is cheaper than a sack now.
                         {/if}
                     </td>
                 </tr>
@@ -312,14 +302,24 @@
     </button>
 {/if}
 
-{#if cheaperOnly && tooFew > 0}
-    <p class="note">{tooFew.toLocaleString("en-US")} {tooFew === 1 ? "game is" : "games are"} left out. Their {kind === "foils" ? "foil cards" : "items"} give too few gems at any price.</p>
-{/if}
-
 
 <style>
     p {
         margin: 4px 0 12px;
+    }
+
+    details {
+        margin-bottom: 12px;
+        color: #acb2b8;
+    }
+
+    summary {
+        width: fit-content;
+        cursor: pointer;
+    }
+
+    details p {
+        max-width: 640px;
     }
 
     .bar {

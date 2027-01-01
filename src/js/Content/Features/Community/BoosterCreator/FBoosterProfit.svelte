@@ -34,6 +34,7 @@
     const MaxFailures = 3; // in a row, when loading sales
     const MaxMisses = 5; // in a row, by then something else could be wrong
     const TrendStep = 15; // percent, a smaller difference between 30 and 90 days isn't worth a line
+    const OrderAge = 5 * 60 * 1000; // an order needs a newer bid than this, like MarketBids.getForOrder
     const SaveEvery = 10; // bids, a long load saves its results on the way
 
     type View = "craft"|"flip"|"open"|"gems";
@@ -82,9 +83,9 @@
     }
 
     const GemChoices: Array<{key: GemBasis, label: string}> = [
-        {key: "listing", label: "Lowest sack listing"},
-        {key: "bid", label: "Sack bid one step above the highest"},
-        {key: "held", label: "Gems you have, at what a sack sells for"}
+        {key: "listing", label: "Buy a sack now"},
+        {key: "bid", label: "Bid on a sack"},
+        {key: "held", label: "Gems you have"}
     ];
 
     const FlipColumns: Column[] = [
@@ -198,7 +199,7 @@
     // What's saved as a result is always counted at the lowest sack listing, so results of different days compare
     const listingRows = $derived(basis === "listing" ? rows : getPackRows(packs, packData));
     const isBeforeOnly = $derived(profitableBefore && view !== "open");
-    const ticked = $derived([profitableOnly ? "Profitable only" : "", isBeforeOnly ? "Profitable before" : ""].filter(Boolean).join(" or "));
+    const ticked = $derived([profitableOnly ? "Profitable only" : "", isBeforeOnly ? "Had a profit before" : ""].filter(Boolean).join(" or "));
     // Only for the list, bids are loaded in the order of the rows
     const shown = $derived(sortRows(rows.filter(row =>
         row.name.toLowerCase().includes(search.trim().toLowerCase()) && (!profitableOnly || isProfitable(row))
@@ -267,62 +268,52 @@
         }
     });
 
-    // With two accounts the user knows how many packs there are, and the button has fewer
-    const hasShared = $derived(!account && rows.some(({isMine, others}) => Number(isMine) + others.length > 1));
+    // What the user has to do before the rest can be loaded. Packs that are left out for another reason aren't worth a line.
     const leftOut = $derived.by(() => {
-        const saved = rows.filter(({appid, status}) => status !== "closed" && prices.has(appid)).length;
-        const closed = rows.filter(({status}) => status === "closed").length;
-        const oldBid = missingSales.filter(({bidAt}) => isOld(bidAt, now)).length;
-        const failed = missingSales.filter(({bidAt, hash}) => !isOld(bidAt, now) && unreadable.has(hash)).length;
-        const oldCards = withDearCards.filter(({cardsAt}) => isOld(cardsAt, now)).length;
-        const failedCards = withDearCards.filter(({cardsAt}) => !isOld(cardsAt, now))
-            .flatMap(({cardsToCheck}) => cardsToCheck).filter(hash => unreadable.has(hash)).length;
-        const verb = (amount: number) => amount === 1 ? "is" : "are";
-        const closedNote = closed > 0 ? `${countOf(closed, "pack")} that can no longer be sold ${verb(closed)} left out.` : "";
-        const reasons: Record<string, string[]> = {
-            "prices": [
-                saved > 0 ? `${countOf(saved, "pack")} with a saved price ${verb(saved)} left out.` : "",
-                closedNote,
-                !sack || isSackOld ? "One of the requests is for the gem price." : ""
-            ],
-            "bids": ["Packs with a saved bid are left out, and so are packs that can't make a profit at their lowest listing.", closedNote],
-            "sales": [
-                "Packs with saved sales are left out, and so are packs that can't make a profit.",
-                oldBid > 0 ? `${countOf(oldBid, "pack")} with a bid older than an hour ${oldBid === 1 ? "needs" : "need"} a newer bid first.` : "",
-                failed > 0 ? `${countOf(failed, "pack")} whose sales failed to load ${verb(failed)} left out until you reload this page.` : ""
-            ],
-            "cards": ["Packs with saved card prices are left out.", closedNote],
-            "card sales": [
-                "Only cards listed far above the rest of their set are checked.",
-                oldCards > 0 ? `${countOf(oldCards, "pack")} with card prices older than an hour ${oldCards === 1 ? "needs" : "need"} newer ones first.` : "",
-                failedCards > 0 ? `${countOf(failedCards, "card")} whose sales failed to load ${verb(failedCards)} left out until you reload this page.` : ""
-            ],
-            "newer bids": ["Only bids older than an hour are loaded again."],
-            "newer prices": ["Only prices older than an hour are loaded again."],
-            "newer cards": ["Only card prices older than an hour are loaded again."]
-        };
-        const isShared = hasShared && step !== "card sales" && step !== "gem price";
-        return [...reasons[step ?? ""] ?? [], isShared ? "A game that several accounts can craft counts once." : ""].filter(Boolean).join(" ");
+        const needs = (amount: number, what: string) => amount > 0 ? `${countOf(amount, "pack")} ${amount === 1 ? "needs" : "need"} ${what} first.` : "";
+        const failed = (amount: number, unit: string) => amount > 0 ? `The sales of ${countOf(amount, unit)} failed to load. Reload this page to try again.` : "";
+        const isUnreadable = (hash: string) => unreadable.has(hash);
+        switch (step) {
+            case "prices": return !sack || isSackOld ? "One request is for the gem price." : "";
+            case "sales": return [
+                needs(missingSales.filter(({bidAt}) => isOld(bidAt, now)).length, "a newer bid"),
+                failed(missingSales.filter(({bidAt, hash}) => !isOld(bidAt, now) && isUnreadable(hash)).length, "pack")
+            ].filter(Boolean).join(" ");
+            case "card sales": return [
+                needs(withDearCards.filter(({cardsAt}) => isOld(cardsAt, now)).length, "newer card prices"),
+                failed(withDearCards.filter(({cardsAt}) => !isOld(cardsAt, now)).flatMap(({cardsToCheck}) => cardsToCheck).filter(isUnreadable).length, "card")
+            ].filter(Boolean).join(" ");
+            default: return "";
+        }
     });
 
     // Loose gems under a sack can't be sold, and only the ones that can be traded can go into a sack
     const sackable = $derived(held ? Math.floor(held.tradable / 1000) * 1000 : 0);
     // Down the list as it's sorted, the packs this account can craft today.
     // A pack made with gems that can't be traded gets their restriction, it can't be sold either.
+    const craftable = $derived(shown.filter(({isMine, availableAt}) => isMine && availableAt === null));
     const covered = $derived.by(() => {
         let left = held?.tradable ?? 0;
         let count = 0;
-        for (const {isMine, availableAt, gems} of shown) {
-            if (isMine && availableAt === null) {
-                if (gems > left) {
-                    break;
-                }
-                left -= gems;
-                count++;
+        for (const {gems} of craftable) {
+            if (gems > left) {
+                break;
             }
+            left -= gems;
+            count++;
         }
         return count;
     });
+
+    function getHeldNote(): string {
+        const amount = sackable > 0 ? sackable.toLocaleString("en-US") : "none";
+        if (craftable.length === 0) {
+            return `${sackable > 0 ? amount : "None"} of your tradable gems could be sold.`;
+        }
+        // The rows at the top can be another account's, or crafted today already
+        const packs = covered > 0 ? `cover ${countOf(covered, "pack")}` : "don't cover the first pack";
+        return `Your tradable gems ${packs} you can craft today, and ${amount} could be sold.`;
+    }
 
     /** On how many of the last days it was checked it had a profit, for what's compared */
     function getPastProfits({pastProfits, pastFlips}: PackRow): number {
@@ -336,12 +327,12 @@
         return getPastProfits(row) - (isShown ? 1 : 0);
     }
 
-    /** A profit if listed is worked out from past sales, nobody paid it. So it says "showed", and which kind it was. */
+    /** A profit if listed is worked out from past sales, so a line below it says which kind it was */
     function getPastNote(row: PackRow): string {
         const what = view === "flip" ? "a profit if listed" : "a profit";
         return row.pastChecks === 1
-            ? `Showed ${what} on the last day it was checked`
-            : `Showed ${what} on ${getPastProfits(row)} of the last ${row.pastChecks} days it was checked`;
+            ? `Had ${what} on the last checked day`
+            : `Had ${what} on ${getPastProfits(row)} of ${row.pastChecks} checked days`;
     }
 
     function getPastKinds({pastProfits, pastBidProfits}: PackRow): string {
@@ -775,7 +766,7 @@
         </div>
         <div class="note own" class:profit={(row.otherProfit ?? 0) > 0}>
             {#if row.otherBid === null}
-                The bids of other people aren't known.
+                Other bids aren't known.
             {:else if row.otherBid === 0}
                 Nobody else wants it.
             {:else if row.otherProfit !== null}
@@ -798,8 +789,8 @@
 {#snippet forSale(row: PackRow)}
     {row.forSale?.toLocaleString("en-US") ?? ""}
     {#if row.stockDays !== null && row.forSale}
-        <div class="note stock" title="The copies for sale divided by the sales per day of the last 30 days. Copies listed at any price count.">
-            {row.stockDays < 1 ? "Enough for under a day" : `Enough for about ${row.stockDays.toLocaleString("en-US")} ${row.stockDays === 1 ? "day" : "days"}`}
+        <div class="note stock" title="The copies for sale, at any price, divided by the sales per day of the last 30 days.">
+            {row.stockDays < 1 ? "Under a day of sales listed" : `About ${countOf(row.stockDays, "day")} of sales listed`}
         </div>
     {/if}
     {#if row.fewListed}
@@ -911,7 +902,7 @@
 <section aria-labelledby="as-pack-profit">
     <h3 id="as-pack-profit">Profit by booster pack</h3>
     <fieldset>
-        <legend>What to compare</legend>
+        <legend>Ways to profit</legend>
         {#each Views as {key, label} (key)}
             <label><input type="radio" name="as-profit-view" value={key} checked={view === key} onchange={() => pickView(key)}> {label}</label>
         {/each}
@@ -928,52 +919,47 @@
             </select>
         </label>
         {#each others as other (other.steamId)}
-            <p class="note seen">The packs of {getAccountLabel(other)} are from {formatAge(other.savedAt, now)}, when it last had this page open.</p>
+            <p class="note seen">{getAccountLabel(other)}'s packs are from {formatAge(other.savedAt, now)}.</p>
         {/each}
     {/if}
 
     {#if wasGemsOpened}
         <div hidden={view !== "gems"}>
-            <GemItemList packs={packs.filter(({appid}) => games.get(appid) !== false)} {hasShared} />
+            <GemItemList packs={packs.filter(({appid}) => games.get(appid) !== false)} />
         </div>
     {/if}
 
     <div hidden={view === "gems"}>
-    <p>
+    <p class="intro">
         {#if view === "flip"}
-            The profit is from buying a pack at the highest bid and selling it at its usual price, after fees.
-            The usual price is what people recently paid, or the lowest listing if that's lower.
-            It stays empty with fewer than {MinSales} sales in 90 days.
-            Your order waits until somebody sells to you.
-            Steam doesn't let you sell a pack from the market again for 7 days.
-            Bids are only loaded for packs that could also make a profit when crafted.
-            For the others, open the pack's market page. That saves its bid and sales for this list.
-            Under the profit it says when buying the lowest listing leaves a profit too.
-            That one counts at what people recently paid, or at the next listing if that's lower.
+            Buy at the highest bid, sell at the usual price. You can't resell a pack for 7 days.
         {:else if view === "open"}
-            The profit is from selling three average cards of the game at their lowest listings, after fees.
-            A card listed far above the rest of its set counts at the set's middle price until its sales are loaded.
-            Then it counts at what people usually paid in the last 90 days.
-            You can get cards that are worth less. Foil cards aren't counted.
-            The pack cost is the lower of its gems and its lowest listing.
-            "Bid up to" is the most a buy order for the pack can pay and still leave something after the three cards are sold.
-            A buy order waits until somebody sells to you, and card prices can change by then.
-            A pack bought on the market can't be sold again for 7 days, and its cards may have to wait too.
+            Three average cards at their lowest listings, minus fees and the cheapest way to get the pack.
+        {:else if basis === "held"}
+            Profit over selling the gems, after fees.
         {:else}
-            Both profits are after fees and the price of the gems. "{GemLabels[basis].profit}" is from selling to the highest bid.
-            "Profit if listed" is from putting the pack up for sale, once somebody buys it.
-            It uses what people recently paid, or the lowest listing if that's lower.
-            A pack with fewer than {MinSales} sales in 90 days gets no price, whatever it's listed for.
+            Profit after fees and the cost of the gems.
         {/if}
-        Prices and bids older than an hour say when they were loaded. They're kept for a day, and so are the sales.
     </p>
-    {#if view !== "open"}
+    <details>
+        <summary>How profit is worked out</summary>
         <p>
-            "Enough for about 120 days" under the copies for sale is those copies divided by the sales per day of the last 30 days.
-            Copies listed at any price count.
-            "Profitable before" lists packs that showed a profit on an earlier day they were checked. That isn't a profit you can make now.
+            {#if view === "flip"}
+                The usual price is what people recently paid, or the lowest listing if that's lower.
+                Packs with fewer than {MinSales} sales in 90 days get no price.
+                A bid waits until somebody sells to you.
+                Bids are only loaded for packs that could also profit when crafted. Open the market page for others.
+            {:else if view === "open"}
+                A card listed far above its set counts at the set's middle price until its sales are loaded, then at its usual price.
+                Foil cards aren't counted. "Bid up to" is the most a bid can pay and still leave a profit.
+                A bid waits until somebody sells to you. Card prices can change by then.
+            {:else}
+                "{GemLabels[basis].profit}" sells to the highest bid.
+                "Profit if listed" uses recent sale prices, or the lowest listing if that's lower.
+                Packs with fewer than {MinSales} sales in 90 days get no price.
+            {/if}
         </p>
-    {/if}
+    </details>
 
     {#if sack && view !== "flip"}
         <fieldset class="gem-price">
@@ -987,35 +973,24 @@
             {/each}
         </fieldset>
         {#if basis === "bid"}
+            <p class="note gem-note">The sack bid has to fill first.</p>
+        {:else if basis === "held" && held}
             <p class="note gem-note">
-                A buy order for a sack has to be filled before you have the gems.
-                The pack's bid can be gone by then, so this isn't a profit you can make now.
-            </p>
-        {:else if basis === "held"}
-            <p class="note gem-note">
-                Gems you already have are counted at what a sack of them sells for to the highest bid, after fees.
-                {#if held}
-                    You have {held.tradable.toLocaleString("en-US")} {held.tradable === 1 ? "gem" : "gems"} that can be traded{held.untradable > 0 ? ` and ${held.untradable.toLocaleString("en-US")} that can't` : ""}.
-                    Gems only sell in sacks of 1,000, so {sackable > 0 ? `${sackable.toLocaleString("en-US")} of them could be sold` : "none of them could be sold"}.
-                    {covered > 0
-                        ? `The gems that can be traded are enough for the first ${covered.toLocaleString("en-US")} ${covered === 1 ? "pack" : "packs"} of this list that this account can craft today.`
-                        : "The gems that can be traded aren't enough for the first pack of this list that this account can craft today."}
-                    {held.untradable > 0 ? "A pack made with the other gems gets their trade restriction. You can't trade or sell it while that lasts." : ""}
-                {/if}
+                {getHeldNote()}
+                {held.untradable > 0 ? "Packs made with the others can't be sold yet." : ""}
             </p>
         {/if}
     {/if}
 
     <LoadBar {step} {what} {requests} {leftOut} delay={step === "sales" || step === "card sales" ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
-             note={view === "open" || unchecked.length === 0 ? "" : step === "prices" ? "Bids can be loaded once all prices are." : step === "gem price" ? "Bids can be loaded once the gem price is." : ""} />
+             note={view !== "open" && unchecked.length > 0 && (step === "prices" || step === "gem price") ? "Bids come next." : ""} />
 
     {#if sack && isSackOld}
-        <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}. The costs use it until you load it again.</p>
+        <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}.</p>
     {/if}
     {#if repeated > 0}
         <p class="repeated">
-            {repeated.toLocaleString("en-US")} {repeated === 1 ? "pack" : "packs"} showed a profit on at least {RepeatChecks} of the last {MaxChecks} days {repeated === 1 ? "it was" : "they were"} checked.
-            {view === "flip" ? "It's the profit if listed, worked out from past sales." : "A profit if listed counts too. It's worked out from past sales, nobody paid it."}
+            {countOf(repeated, "pack")} had a profit{view === "flip" ? " if listed" : ""} on {RepeatChecks} or more of {MaxChecks} checked days.
         </p>
     {/if}
 
@@ -1024,12 +999,16 @@
                    switchTo={(id, appid) => appAccounts?.switchTo(id, appid)} {pick} />
     {/if}
 
+    {#if view === "open" && shown.some(({canBidToOpen, isBought}) => canBidToOpen || isBought)}
+        <p class="note risk">Cards can be worth less. A bought pack can't be resold for 7 days, and its cards may be locked too.</p>
+    {/if}
+
     <div class="bar">
         <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
         {#if view !== "open"}
-            <label title="Packs that showed a profit on an earlier one of the last {MaxChecks} days they were checked. A past profit isn't one you can make now.">
-                <input type="checkbox" class="before" bind:checked={profitableBefore}> Profitable before
+            <label>
+                <input type="checkbox" class="before" bind:checked={profitableBefore}> Had a profit before
             </label>
         {/if}
         <!-- In place of the column names on a phone -->
@@ -1040,7 +1019,7 @@
                 {/each}
             </select>
             <button type="button" class="btn_grey_grey btn_medium" onclick={() => sortBy(sortColumn)}>
-                <span>{sortColumn === "name" ? (isDescending ? "Z to A" : "A to Z") : isDescending ? "Highest first" : "Lowest first"}</span>
+                <span>Show {sortColumn === "name" ? (isDescending ? "A to Z" : "Z to A") : isDescending ? "lowest first" : "highest first"}</span>
             </button>
         </div>
     </div>
@@ -1071,7 +1050,7 @@
                                 <div>
                                     <button type="button" class="game" title={row.isMine ? "Select this game in the form above" : undefined} onclick={() => pick(row)}>{row.name}</button>
                                     {#if row.availableAt !== null}
-                                        <span class="note">Crafted already{accounts.length > 0 ? ` on ${getAccountLabel(accounts[0]!)}` : ""}.{getReadyNote(row)}{row.readyAt && row.readyAt <= now ? " That time has passed. Reload this page to craft it." : ""}</span>
+                                        <span class="note">Crafted already{accounts.length > 0 ? ` on ${getAccountLabel(accounts[0]!)}` : ""}.{getReadyNote(row)}{row.readyAt && row.readyAt <= now ? " Reload this page to craft it." : ""}</span>
                                     {/if}
                                     {#if accounts.length > 0}
                                         <div class="note">Craft with {getCrafters(row)}</div>
@@ -1177,7 +1156,7 @@
                                     {@render packPrice(row.openBidLimit)}
                                     {@const ownOrder = orders.get(row.hash)}
                                     <div class="note">
-                                        {isMissing ? "No market page with this name. The game may have been renamed." : row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatPackPrice(row.openBid / 100, currency)}` : "No bids"}
+                                        {isMissing ? "No market page with this name" : row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatPackPrice(row.openBid / 100, currency)}` : "No bids"}
                                     </div>
                                     {#if row.openBid !== null}
                                         {@render age("Bid", row.bidAt)}
@@ -1194,22 +1173,27 @@
                                         <div class="bid-buttons">
                                             {#each ["lowest", "above"] as const as type (type)}
                                                 <button type="button" class="btn_grey_grey btn_small_thin" disabled={bidding !== null || hasOldCards}
-                                                        title="Opens Steam's order page with a bid {type === "lowest" ? "the same as" : "just above"} the highest one. Sends Steam one request if the saved bid is older than 5 minutes."
+                                                        title="Opens Steam's order page with this bid"
                                                         onclick={() => bidToOpen(row, type)}>
-                                                    <span>Bid lowest{type === "above" ? ` ${formatStep(currency)}` : ""}</span>
+                                                    <span>{type === "above" ? "Bid Lowest+" : "Bid Lowest"}</span>
                                                 </button>
                                             {/each}
                                         </div>
+                                        {#if !hasOldCards}
+                                            <div class="note bid-note">
+                                                Same as the highest bid. Older bids fill first. Bid Lowest+ adds {formatStep(currency).slice(1)}.
+                                                {row.bidAt !== null && row.bidAt <= now - OrderAge ? "Sends 1 request." : ""}
+                                            </div>
+                                        {/if}
                                     {/if}
                                     {#if !ownOrder && row.canBidToOpen && hasOldCards}
-                                        <div class="note bid-note">The card prices are over an hour old. Load them again before you bid.</div>
+                                        <div class="note bid-note">Load newer card prices before you bid.</div>
                                     {/if}
                                     {#if !isMissing && !row.canBidToOpen && (row.openBid === null || isOld(row.bidAt, now))}
                                         <div class="bid-buttons">
                                             <button type="button" class="btn_grey_grey btn_small_thin" disabled={bidding !== null}
-                                                    title="Sends Steam one request, or two when nobody has the pack for sale."
                                                     onclick={() => loadBid(row)}>
-                                                <span>Load bid</span>
+                                                <span>Load bid ({row.needsStatus ? "2 requests" : "1 or 2 requests"})</span>
                                             </button>
                                         </div>
                                     {/if}
@@ -1279,17 +1263,17 @@
                     <tr>
                         <td colspan={columns.length}>
                             {#if packs.length === 0}
-                                {getAccountLabel(accounts.find(({steamId}) => steamId === account) ?? accounts[0]!)} has no booster packs to craft. Pick another account to see more.
+                                {getAccountLabel(accounts.find(({steamId}) => steamId === account) ?? accounts[0]!)} has no packs to craft. Pick another account.
                             {:else if search.trim()}
-                                No games match. Clear the search{ticked ? ` or untick ${ticked}` : ""} to see more.
+                                No games match. Clear the search{ticked ? ` or untick ${ticked}` : ""}.
                             {:else if isBeforeOnly && profitableOnly}
-                                No pack shows a profit now that also showed one on an earlier day. Untick Profitable only or Profitable before to see more.
+                                No pack has a profit now and had one before. Untick one of the two.
                             {:else if isBeforeOnly}
-                                No pack showed a profit on an earlier day it was checked. Untick Profitable before to see all packs.
+                                No pack had a profit before. Untick Had a profit before.
                             {:else if step}
-                                No profit found yet. Load {step} to check more packs.
+                                No profit found yet. Load {step} next.
                             {:else}
-                                No pack makes a profit at the moment.
+                                No pack makes a profit now.
                             {/if}
                         </td>
                     </tr>
@@ -1325,6 +1309,24 @@
 
     p {
         margin: 4px 0 12px;
+    }
+
+    .intro {
+        margin-bottom: 4px;
+    }
+
+    details {
+        margin-bottom: 12px;
+        color: #acb2b8;
+    }
+
+    summary {
+        width: fit-content;
+        cursor: pointer;
+    }
+
+    details p {
+        max-width: 640px;
     }
 
     fieldset {

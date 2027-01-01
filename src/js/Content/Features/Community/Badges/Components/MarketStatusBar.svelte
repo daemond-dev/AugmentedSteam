@@ -8,7 +8,6 @@
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import LocalStorage from "@Core/Storage/LocalStorage";
-    import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
 
     interface Props {
         getGames: () => Promise<BadgeGame[]>,
@@ -29,6 +28,7 @@
     let missing: Set<string> = $state.raw(new Set());
     let marked: number = $state(0); // badges, a game can have a normal and a foil one
     let isHidden: boolean = $state(true);
+    let hasChecked: boolean = $state(false); // on this page
     let isLoaded: boolean = $state(false);
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
@@ -46,12 +46,10 @@
         return `${appid}-${name} Booster Pack`;
     }
 
-    function getMarkedText(): string {
+    function getToggleText(): string {
         const isOne = marked === 1;
         const badges = `${marked} ${isOne ? "badge" : "badges"}`;
-        return isHidden
-            ? `${badges} ${isOne ? "is" : "are"} hidden. ${isOne ? "Its" : "Their"} cards can't be bought or sold on the market.`
-            : `${badges} on this page ${isOne ? "has" : "have"} cards that can't be bought or sold on the market.`;
+        return `${isHidden ? "Show" : "Hide"} ${badges} with ${isOne ? "a closed market" : "closed markets"}`;
     }
 
     async function refresh(): Promise<void> {
@@ -110,6 +108,7 @@
         }
         await refresh().catch(e => console.error(e));
         progress = null;
+        hasChecked = true;
         abort = null;
     }
 
@@ -144,24 +143,23 @@
 
 
 {#if isLoaded && (games.length > 0 || marked > 0)}
-    <div class="bar">
+    <div class="bar as-market-status">
         {#if progress}
             <span role="status">{progress}</span>
-            <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
+            <button type="button" class="btn_grey_black btn_small_thin" onclick={stop}><span>Stop</span></button>
         {:else}
             {#if marked > 0}
-                <span>{getMarkedText()}</span>
-                <SmallSteamButton onclick={toggle}>{isHidden ? "Show" : "Hide"} {marked === 1 ? "it" : "them"}</SmallSteamButton>
-            {:else if unknown.length === 0}
-                <span>The cards of all games here can be bought and sold on the market.</span>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={toggle}><span>{getToggleText()}</span></button>
+            {:else if unknown.length === 0 && hasChecked}
+                <span>No closed markets on this page.</span>
             {/if}
             {#if requests > 0}
-                <SmallSteamButton onclick={load}>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={load}><span>
                     {unsearched.length > 0 ? "Find closed markets" : `Check ${unchecked.length} more ${unchecked.length === 1 ? "game" : "games"}`}
                     ({requests} {requests === 1 ? "request" : "requests"})
-                </SmallSteamButton>
-            {:else if unnamed.length > 0}
-                <span>{unnamed.length} {unnamed.length === 1 ? "game" : "games"} couldn't be checked by name. Open {unnamed.length === 1 ? "its badge page" : "their badge pages"} to check: {unnamed.map(({name}) => name).join(", ")}.</span>
+                </span></button>
+            {:else if unnamed.length > 0 && hasChecked}
+                <span>Open {unnamed.length === 1 ? "this badge page to check its market" : "these badge pages to check their markets"}: {unnamed.map(({name}) => name).join(", ")}.</span>
             {/if}
         {/if}
         {#if error}
@@ -173,14 +171,7 @@
 
 <style>
     .bar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px 12px;
-        clear: both;
-        margin: 8px 0;
-        font-size: 13px;
-        color: #c6d4df;
+        display: contents; /* .as-badge-bar has the layout */
     }
 
     [role="alert"] {

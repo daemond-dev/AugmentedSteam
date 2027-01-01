@@ -1,19 +1,19 @@
-import {mount, unmount} from "svelte";
+import {mount} from "svelte";
 import Feature from "@Content/Modules/Context/Feature";
-import SelectorMap from "@Content/SelectorMap";
 import type CMarket from "@Content/Features/Community/Market/CMarket";
 import {MarketPage} from "@Content/Features/Community/Market/CMarket";
 import OrderChecks from "@Content/Features/Community/Market/Components/OrderChecks.svelte";
+import getOrderStatus from "@Content/Features/Community/Market/orderStatus";
+import OwnListPanel, {type Panel} from "@Content/Features/Community/Market/OwnListPanel";
+import {getOwnRows, setStatus} from "@Content/Features/Community/Market/ownRows";
+import {getBookKey} from "@Content/Modules/Market/loadBooks";
+import type {CheckedOrder} from "@Content/Modules/Market/orderCheck";
 import Settings from "@Core/Storage/Settings.svelte";
 
-const TabsTimeout = 3000;
-
-/** What's worth knowing about the user's buy orders, above Steam's own list of them */
+/** What's worth knowing about the user's buy orders, above Steam's own list of them and in each of its rows */
 export default class FOrderCheck extends Feature<CMarket> {
 
-    #mounted: OrderChecks|null = null;
-    #isBelowTabs: boolean = false;
-    #waitUntil: number|null = null; // for the tabs, React can draw them after the header
+    #checked: Map<string, CheckedOrder>|null = null; // Steam allows one order for each item
 
     override async isEnabled(): Promise<boolean> {
         return Settings.misc_community;
@@ -24,44 +24,31 @@ export default class FOrderCheck extends Feature<CMarket> {
             this.message("Not signed in");
             return;
         }
-        this.context.onPageUpdate.subscribe(() => this.#update(), true);
+        const panel = new OwnListPanel(this.context, MarketPage.BuyOrders, place => mount(OrderChecks, {
+            ...place,
+            props: {
+                steamId: this.context.user.steamId,
+                onchecked: (orders: CheckedOrder[]|null) => {
+                    this.#checked = orders && new Map(orders.map(checked => [getBookKey(checked.order), checked]));
+                    this.#mark();
+                }
+            }
+        }) as unknown as Panel);
+        this.context.onPageUpdate.subscribe(() => {
+            panel.update();
+            this.#mark();
+        }, true);
     }
 
-    #update(): void {
-        const isListed = this.context.currentPage === MarketPage.BuyOrders;
-        const tabs = isListed ? document.querySelector(SelectorMap.market.ordersTabs) : null;
-        if (isListed && this.#mounted?.isConnected() && (this.#isBelowTabs || !tabs)) {
+    /** React draws the rows again when it likes, so this runs after every change on the page */
+    #mark(): void {
+        if (this.context.currentPage !== MarketPage.BuyOrders || !this.#checked) {
             return;
         }
-        if (this.#mounted) {
-            unmount(this.#mounted);
-            this.#mounted = null;
+        const now = Date.now();
+        for (const row of getOwnRows("buyorders")) {
+            const checked = this.#checked.get(getBookKey(row)); // none for an order that was just cancelled
+            setStatus(row, checked ? getOrderStatus(checked, now) : []);
         }
-        if (!isListed) {
-            this.#waitUntil = null;
-            return;
-        }
-
-        if (!tabs) {
-            if (this.#waitUntil === null) {
-                this.#waitUntil = Date.now() + TabsTimeout;
-                setTimeout(() => this.#update(), TabsTimeout + 50);
-            }
-            if (Date.now() < this.#waitUntil) {
-                return;
-            }
-        }
-        const above = tabs ?? document.querySelector(SelectorMap.market.header);
-        if (!above) {
-            this.message("No place for it yet");
-            return;
-        }
-        this.#isBelowTabs = tabs !== null;
-        this.#mounted = mount(OrderChecks, {
-            target: above.parentElement!,
-            anchor: above.nextSibling ?? undefined,
-            props: {steamId: this.context.user.steamId}
-        }) as OrderChecks;
-        this.message("Mounted");
     }
 }

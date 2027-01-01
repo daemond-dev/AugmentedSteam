@@ -42,7 +42,7 @@
 {#if check.loss}
     <div class="order-status">
         People usually pay {format(check.loss.usual)}.
-        {check.loss.amount > 0 ? `After fees that's ${format(check.loss.amount)} less than your order pays.` : "After fees that's what your order pays."}
+        {check.loss.amount > 0 ? `Selling at that loses ${format(check.loss.amount)} after fees.` : "Selling at that earns nothing after fees."}
     </div>
 {/if}
 

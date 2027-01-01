@@ -13,7 +13,7 @@
 
 
 {#if each}
-    <span class="note">{each.isSure ? "" : "Up to "}{format(each.received)} each if you put it up for sale{forSale ? `, ${count(forSale)} for sale` : ""}</span>
+    <span class="note">{each.isSure ? "" : "Up to "}{format(each.received)} each if you sell it{forSale ? `, ${count(forSale)} for sale` : ""}</span>
 {/if}
 {#if bid}
     <span class="note">
@@ -22,7 +22,7 @@
 {/if}
 {#if highRatio !== null}
     <span class="high">
-        {isPaid ? "People pay" : "Listed at"} {highRatio.toFixed(1)} times the middle price of its set{isPaid ? "" : ". Its past sales aren't loaded."}
+        {isPaid ? "People pay" : "Listed at"} {highRatio.toFixed(1)} times the middle price of its set{isPaid ? "" : ", past sales not loaded"}
     </span>
 {/if}
 

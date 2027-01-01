@@ -26,6 +26,7 @@ export default class CacheApi implements MessageHandlerInterface{
                 "item_prices",
                 "set_prices",
                 "card_values",
+                "card_names",
                 "gem_items",
                 "gem_foils",
                 "sold_counts",
@@ -36,10 +37,13 @@ export default class CacheApi implements MessageHandlerInterface{
                 "buy_orders",
                 "buy_orders_others",
                 "listed_items",
+                "sell_listings",
                 "badge_levels_others",
                 "kept_items",
                 "inventory",
-                "buy_orders_placed"
+                "buy_orders_placed",
+                "bought_items",
+                "badge_visits"
             );
         }
         await keepOrdersOfOthers(); // before they're removed, what this account ordered matters to the next one

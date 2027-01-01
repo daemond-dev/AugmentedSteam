@@ -39,7 +39,7 @@
             {:else if pack.loading}
                 <span>{L(__loading)}</span>
             {:else}
-                <button type="button" title="Sends Steam one request." onclick={() => bids.load(pack)}>{pack.error ? "Try again" : "Show bid"}</button>
+                <button type="button" class="btn_grey_grey btn_small_thin" onclick={() => bids.load(pack)}><span>{pack.error ? "Try again" : "Show bid"} (1 request)</span></button>
             {/if}
             {#if pack.error}
                 <span role="alert">{pack.error}</span>
@@ -78,19 +78,5 @@
 
     .order {
         color: #a4d007;
-    }
-
-    button {
-        padding: 0;
-        border: 0;
-        background: none;
-        font: inherit;
-        color: #ebebeb;
-        text-decoration: underline;
-        cursor: pointer;
-
-        &:hover {
-            color: #fff;
-        }
     }
 </style>

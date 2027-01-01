@@ -11,9 +11,9 @@
 
 {#await statusPromise then status}
     {#if status === "closed"}
-        <div class="closed" role="note">This game's cards and booster packs can no longer be bought or sold on the market.</div>
+        <div class="closed" role="note">This game's cards and packs can no longer be bought or sold on the market.</div>
     {:else if status === "unlisted"}
-        <div role="note">None of this game's cards or booster packs are for sale right now.</div>
+        <div role="note">None of this game's cards or packs are for sale right now.</div>
     {/if}
 {/await}
 
@@ -25,14 +25,16 @@
         max-width: 100%;
         margin: 0 0 12px;
         padding: 8px 12px;
-        border-left: 3px solid #8f98a0;
+        border: 1px solid #3d4450;
+        border-radius: 3px;
         background: rgba(0, 0, 0, 0.3);
         color: #c6d4df;
         font-size: 14px;
     }
 
     .closed {
-        border-color: #e5a03c;
-        color: #fff;
+        border-color: #aa9149;
+        background: #1f1d11;
+        color: #ffd55f;
     }
 </style>

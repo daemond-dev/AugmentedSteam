@@ -107,12 +107,12 @@
 {#if total > 0 || unlisted > 0}
     <p>
         <strong>{new Price(total).toString()}</strong>
-        for {priced.length} {priced.length === 1 ? "game" : "games"}, at the lowest prices on the market and before Steam's fees.
+        for {priced.length} {priced.length === 1 ? "game" : "games"}, at the lowest prices, before fees.
         {#if partial > 0}
-            {partial} of them {partial === 1 ? "has" : "have"} items without a price yet.
+            {partial} {partial === 1 ? "game has" : "games have"} items without a price.
         {/if}
         {#if unlisted > 0}
-            {unlisted} {unlisted === 1 ? "item has" : "items have"} no price because nobody is selling one.
+            {unlisted} {unlisted === 1 ? "item has" : "items have"} no listings.
         {/if}
     </p>
 {/if}
@@ -179,7 +179,8 @@
     .error {
         margin-top: 12px;
         padding: 10px;
-        border-left: 3px solid #ff7b7b;
+        border: 1px solid #ff7b7b;
+        border-radius: 3px;
         background: #1b1d22;
         color: #ffb3b3;
     }

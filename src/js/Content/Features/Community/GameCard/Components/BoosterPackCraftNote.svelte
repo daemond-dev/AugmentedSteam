@@ -11,7 +11,7 @@
 
 {#await craftPromise then craft}
     {#if craft && !craft.isListed}
-        <div>Steam's Booster Pack Creator didn't list this game when you last opened it, so you may not be able to craft this pack.</div>
+        <div>You may not be able to craft this pack. It wasn't in the Booster Pack Creator last time.</div>
     {/if}
 {/await}
 
