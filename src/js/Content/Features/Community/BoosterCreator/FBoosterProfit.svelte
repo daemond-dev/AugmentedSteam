@@ -59,12 +59,12 @@
         bid: {
             cost: "Cost by sack bid", costTitle: "The gems at a buy order for a sack, one step above the highest bid",
             profit: "Profit after a sack bid", profitTitle: "Sold to the highest bid, once a buy order for a sack was filled",
-            craft: "to craft, gems by sack bid"
+            craft: "to craft, by sack bid"
         },
         held: {
             cost: "Sale value of the gems", costTitle: "What the gems would bring if you sold them as a sack, after fees",
             profit: "Profit over the gems", profitTitle: "Sold to the highest bid, compared with selling the gems as a sack",
-            craft: "to craft, gems at their sale value"
+            craft: "to craft, at their sale value"
         }
     };
 
@@ -1219,7 +1219,7 @@
                             <td class="number" data-label="Pack cost">
                                 {@render packPrice(row.openCost)}
                                 {#if row.openCost !== null}
-                                    <div class="note">{row.isBought ? "to buy" : GemLabels[basis].craft}</div>
+                                    <div class="note">{row.isBought ? "to buy" : `${row.gems.toLocaleString("en-US")} gems ${GemLabels[basis].craft}`}</div>
                                     {#if row.isBought}
                                         {@render age(row.isListingFromBid ? "Bid" : "Price", row.listingAt)}
                                     {/if}

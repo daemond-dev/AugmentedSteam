@@ -19,7 +19,7 @@ export async function run(): Promise<void> {
 
     const isErrorPage = document.querySelector(".error_page_links") !== null;
     if (isErrorPage) {
-        await GemTransfers.forgetLink(new URL(location.href)).catch(e => console.error(e));
+        await GemTransfers.checkLinkAgain(new URL(location.href)).catch(e => console.error(e));
     }
 
     await features(context, [

@@ -507,7 +507,8 @@
             this.wanted = 0;
         }
 
-        async reload() {
+        /** @param parts How many more to load after what can be shown */
+        async reload(parts = Infinity) {
             if (this.isLoading) {
                 return;
             }
@@ -534,8 +535,8 @@
 
             this.isLoading = false;
             replaceInventory(this);
-            if (!this.isStopped) {
-                this.loadMore();
+            if (!this.isStopped && parts > 0) {
+                this.loadMore(parts);
             }
         }
     }
@@ -1028,10 +1029,10 @@
         const loader = getLoader();
         // A saved copy can have items that are used up by now, or miss new ones
         if (loader?.isSaved && !loader.isLoading && (loader.isChanged || (loader.next === null && !isEnough(find())))) {
-            await loader.reload();
+            await loader.reload(0); // the rest only as far as it's needed
         }
         while (loader && !isEnough(find()) && (loader.isLoading || loader.next !== null)) {
-            if (loader.hasFailed || loader.isStopped) {
+            if (loader.hasFailed || loader.isStopped || (!loader.isLoading && getLimitedUntil() !== null)) {
                 return {found: find(), isPart: true};
             }
             if (!loader.isLoading) {

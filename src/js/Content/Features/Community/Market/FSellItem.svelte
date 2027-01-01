@@ -5,7 +5,7 @@
     import Price from "@Content/Modules/Currency/Price";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
     import ItemActions from "@Content/Modules/Market/ItemActions";
-    import {getReloadMessage} from "@Content/Modules/Market/loadError";
+    import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import {getReceived} from "@Content/Modules/Market/profit";
@@ -15,6 +15,8 @@
     import WalletFees from "@Content/Modules/Market/WalletFees";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {onDestroy, untrack} from "svelte";
+
+    const PriceAge = 5 * 60 * 1000;
 
     interface Props {
         user: UserInterface,
@@ -30,6 +32,9 @@
     let isOpen = $state(false);
     let isSelling = $state(false);
     let isLoading = $state(false);
+    let isReading = $state(false); // the bid and the lowest listing
+    let readAt = 0;
+    let filledFrom: "lowestListing"|"amount"|null = null; // null when the user typed the price
     let bid: TMarketBid|null = $state.raw(null);
     let text = $state("");
     let count = $state(1);
@@ -39,6 +44,7 @@
 
     const assets = $derived(own.item?.assets.filter(({isMarketable}) => isMarketable) ?? []);
     const locked = $derived((own.item?.assets.length ?? 0) - assets.length);
+    const isOutdated = $derived(isOld(own.loadedAt, Date.now()));
     const isPack = $derived(hash.endsWith(" Booster Pack"));
     const currency = CurrencyManager.storeCurrency;
     const format = (amount: number) => isPack ? formatPackPrice(amount / 100, currency) : new Price(amount / 100, currency).toString();
@@ -58,26 +64,64 @@
         return amount >= WalletFees.lowestPrice ? amount : null;
     }
 
-    function fill(amount: number): void {
-        text = new Price(amount / 100, currency).toString();
+    /** Only the number. Some currencies have a dot in their symbol, and larger prices would have a separator. */
+    function fill(from: "lowestListing"|"amount"): void {
+        text = (bid![from] / 100).toFixed(2).replace(".", CurrencyManager.getCurrencyInfo(currency).format.decimal);
+        filledFrom = from;
+    }
+
+    /** A price to sell at has to be a current one. Steam's page mostly has it, so this rarely sends anything. */
+    async function readBid(): Promise<void> {
+        isReading = true;
+        try {
+            const current = await MarketBids.getForOrder(753, hash, {currency, signal: abort.signal});
+            bid = current.currency === currency ? current : null;
+        } catch (e) {
+            console.error(e);
+            bid = null;
+            error = getLoadError(e, "Couldn't load the current prices. Enter a price, or try again in a minute.");
+        }
+        readAt = Date.now();
+        isReading = false;
+    }
+
+    /** The form can stay open while the phone is locked */
+    async function onvisibilitychange(): Promise<void> {
+        if (document.visibilityState !== "visible" || !isOpen || isSelling || isReading || Date.now() - readAt < PriceAge) {
+            return;
+        }
+        error = null;
+        await readBid();
+        if (filledFrom) {
+            if (bid && bid[filledFrom] > 0) {
+                fill(filledFrom);
+            } else {
+                text = "";
+            }
+        }
     }
 
     async function open(): Promise<void> {
+        if (isReading) {
+            return;
+        }
         done = null;
         error = null;
         count = 1;
-        bid = await MarketBids.getLatest(753, hash, currency);
+        await readBid();
         text = "";
-        const start = bid?.lowestListing || bid?.amount;
-        if (start) {
-            fill(start);
+        filledFrom = null;
+        if (bid && bid.lowestListing > 0) {
+            fill("lowestListing");
+        } else if (bid && bid.amount > 0) {
+            fill("amount");
         }
         isOpen = true;
     }
 
     async function sell(e: SubmitEvent): Promise<void> {
         e.preventDefault();
-        if (isSelling || paid === null || received <= 0) {
+        if (isSelling || isReading || paid === null || received <= 0) {
             return;
         }
         // What's on screen now is what gets sent
@@ -143,19 +187,20 @@
 
 
 <svelte:window onbeforeunload={e => isSelling && e.preventDefault()} />
+<svelte:document {onvisibilitychange} />
 
 <div class="sell">
     {#if isOpen}
         <form onsubmit={sell}>
             <label>
                 <span>Buyer pays</span>
-                <input type="text" inputmode="decimal" bind:value={text} disabled={isSelling}>
+                <input type="text" inputmode="decimal" bind:value={text} disabled={isSelling} oninput={() => filledFrom = null}>
             </label>
             {#if bid && bid.lowestListing > 0}
-                <button type="button" class="fill" disabled={isSelling} onclick={() => fill(bid!.lowestListing)}>Lowest listing {format(bid.lowestListing)}</button>
+                <button type="button" class="fill" disabled={isSelling} onclick={() => fill("lowestListing")}>Lowest listing {format(bid.lowestListing)}</button>
             {/if}
             {#if bid && bid.amount > 0}
-                <button type="button" class="fill" disabled={isSelling} onclick={() => fill(bid!.amount)}>Highest bid {format(bid.amount)}</button>
+                <button type="button" class="fill" disabled={isSelling} onclick={() => fill("amount")}>Highest bid {format(bid.amount)}</button>
             {/if}
             {#if assets.length > 1}
                 <label>
@@ -175,11 +220,11 @@
                     You receive {format(received)}{count > 1 ? ` for each, ${new Price(received * count / 100, currency).toString()} in total` : ""}
                 {/if}
             </p>
-            <button type="submit" class={buttonClass} disabled={isSelling || paid === null}>{isSelling ? "Putting up for sale" : "Put up for sale"}</button>
+            <button type="submit" class={buttonClass} disabled={isSelling || isReading || paid === null}>{isSelling ? "Putting up for sale" : "Put up for sale"}</button>
             <button type="button" class="fill" disabled={isSelling} onclick={() => isOpen = false}>Cancel</button>
         </form>
     {:else if assets.length > 0}
-        <button type="button" class={buttonClass} onclick={open}>Sell</button>
+        <button type="button" class={buttonClass} disabled={isReading} onclick={open}>Sell</button>
     {/if}
 
     {#if done}
@@ -190,9 +235,11 @@
             {/if}
         </p>
     {:else if assets.length === 0 && locked > 0}
-        <p>{locked === 1 ? "Your copy" : `Your ${locked.toLocaleString("en-US")} copies`} can't be sold right now.</p>
-    {:else if assets.length === 0 && isOld(own.loadedAt, Date.now())}
+        <p>{locked === 1 ? "Your copy" : `Your ${locked.toLocaleString("en-US")} copies`} can't be sold right now.{isOutdated ? ` Items loaded ${formatAge(own.loadedAt, Date.now())}.` : ""}</p>
+    {:else if assets.length === 0 && isOutdated}
         <p>None in your items, loaded {formatAge(own.loadedAt, Date.now())}.</p>
+    {/if}
+    {#if !done && assets.length === 0 && isOutdated}
         <button type="button" class="fill" disabled={isLoading} onclick={refresh}>{isLoading ? "Loading your items" : "Load items"}</button>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

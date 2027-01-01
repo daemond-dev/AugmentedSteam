@@ -19,6 +19,7 @@ import checkLockTimes from "@Background/Modules/Inventory/checkLockTimes";
 import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
 import {Unrecognized} from "@Background/background";
 
+const RetryDelay = 15 * 60 * 1000;
 const LockName = "as_inventory";
 const PageDelay = 4000;
 const CountsAge = 10 * 365 * 24 * 60 * 60; // in seconds
@@ -203,9 +204,15 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
                     return this.loading.summary.catch(() => saved);
                 }
                 const changedAt = (await LocalStorage.get("items_changed"))?.[steamId] ?? 0;
-                return changedAt > (saved.startedAt ?? saved.loadedAt)
-                    ? this.loadOnce(steamId).catch(() => saved)
-                    : saved;
+                const failedAt = await LocalStorage.get("items_retry_failed") ?? 0;
+                if (changedAt <= (saved.startedAt ?? saved.loadedAt) || Math.abs(Date.now() - failedAt) < RetryDelay) {
+                    return saved;
+                }
+                return this.loadOnce(steamId).catch(async e => {
+                    console.error(e);
+                    await LocalStorage.set("items_retry_failed", Date.now()); // every page that opens asks for the items
+                    return saved;
+                });
             }
         }
         return this.loadOnce(steamId);

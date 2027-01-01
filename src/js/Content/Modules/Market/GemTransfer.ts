@@ -71,7 +71,7 @@ export default class GemTransfers {
     static async loadOwnLink(steamId: string): Promise<void> {
         const getSaved = async () => {
             const saved = (await LocalStorage.get("trade_links"))?.[steamId];
-            return saved && (saved.token || saved.loadedAt > Date.now() - RetryAge) ? {} : null;
+            return saved && ((saved.token && saved.loadedAt > 0) || saved.loadedAt > Date.now() - RetryAge) ? {} : null;
         };
         if (await getSaved()) {
             return;
@@ -84,15 +84,18 @@ export default class GemTransfers {
         }, {getSaved});
     }
 
-    /** The user can make a new trade link, the old one then leads to an error */
-    static async forgetLink(url: URL): Promise<void> {
+    /**
+     * The user can make a new trade link, the old one then leads to an error. Steam has the same page for other errors,
+     * so the link is kept and only loaded again the next time, see loadOwnLink.
+     */
+    static async checkLinkAgain(url: URL): Promise<void> {
         const token = url.searchParams.get("token");
         const links = await LocalStorage.get("trade_links") ?? {};
         const [steamId] = Object.entries(links).find(([, link]) => token && link.token === token) ?? [];
         if (steamId) {
             await navigator.locks.request(LockName, async () => {
-                const {[steamId]: _, ...others} = await LocalStorage.get("trade_links") ?? {};
-                await LocalStorage.set("trade_links", others);
+                const current = await LocalStorage.get("trade_links") ?? {};
+                await LocalStorage.set("trade_links", {...current, [steamId]: {token, loadedAt: 0}});
             });
         }
     }

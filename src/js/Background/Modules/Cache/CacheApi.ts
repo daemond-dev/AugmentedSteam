@@ -41,6 +41,7 @@ export default class CacheApi implements MessageHandlerInterface{
                 "gem_transfer",
                 "main_account",
                 "items_changed",
+                "items_retry_failed",
                 "buy_orders",
                 "buy_orders_others",
                 "listed_items",

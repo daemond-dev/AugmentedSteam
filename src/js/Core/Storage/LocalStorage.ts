@@ -212,6 +212,7 @@ export interface LocalStorageSchema extends StorageSchema {
     unknown_item_gems: Record<string, number>, // by market hash, when to ask again for the ones Steam didn't say
     inventory: InventorySummary,
     items_changed: Record<string, number>, // by Steam ID, when a booster pack was made or a trade accepted, see ItemChanges
+    items_retry_failed: number, // when loading them again after that failed
     kept_items: Record<string, { // by Steam ID, of the accounts that aren't signed in now. They go back to where they were, see keepItems.
         keptAt: number,
         inventory?: InventorySummary,
