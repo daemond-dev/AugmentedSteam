@@ -1,4 +1,6 @@
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
+import {withoutCardSuffix} from "@Content/Modules/Market/cardSuffix";
+import {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import OwnAccounts, {type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
 import {getPageTime} from "@Content/Modules/Community/pageTime";
 import {getLoadError} from "@Content/Modules/Market/loadError";
@@ -8,11 +10,9 @@ const PackSuffix = " Booster Pack";
 const OwnedMaxAge = 5 * 60 * 1000;
 
 function findCard(orders: TBuyOrder[], appid: number, name: string, isFoil: boolean): TBuyOrder|null {
-    return orders.find(({marketHash}) => {
-        const suffix = marketHash.match(/ \((?:Trading Card|Foil|Foil Trading Card)\)$/)?.[0] ?? "";
-        return suffix.includes("Foil") === isFoil
-            && [marketHash, marketHash.slice(0, marketHash.length - suffix.length)].includes(`${appid}-${name}`);
-    }) ?? null;
+    return orders.find(({marketHash}) => isFoilHash(marketHash) === isFoil
+        && [marketHash, withoutCardSuffix(marketHash)].includes(`${appid}-${name}`)
+    ) ?? null;
 }
 
 export interface OwnedCard {

@@ -84,18 +84,28 @@ export default class ItemPrices {
         const oldest = Date.now() - KeepAge;
         const currency = CurrencyManager.storeCurrency;
         const result: Record<string, KeptPrice> = {};
-        for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
+        const [prices, games, sack] = await Promise.all([LocalStorage.get("item_prices"), CardValues.getKept(), MarketBids.getKeptSack()]);
+        for (const [hash, saved] of Object.entries(prices ?? {})) {
             const loadedAt = saved.expiry - MaxAge;
             if (loadedAt > oldest && saved.currency === currency) {
                 result[hash] = {value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
             }
         }
-        for (const {cards, loadedAt} of (await CardValues.getKept()).values()) {
+        for (const {cards, loadedAt} of games.values()) {
             for (const {hash, price, forSale} of cards) {
                 if (loadedAt > (result[hash]?.loadedAt ?? 0)) {
                     result[hash] = {value: price / 100, forSale: forSale ?? null, loadedAt};
                 }
             }
+        }
+        // The bid it came with is gone, so it isn't with the other bids anymore
+        if (sack?.isBidGone && sack.currency === currency && sack.loadedAt > (result[SackHash]?.loadedAt ?? 0)) {
+            const isListed = sack.lowestListing > 0;
+            result[SackHash] = {
+                value: isListed ? sack.lowestListing / 100 : null,
+                forSale: isListed ? sack.forSale ?? null : 0,
+                loadedAt: sack.loadedAt
+            };
         }
         return result;
     }
