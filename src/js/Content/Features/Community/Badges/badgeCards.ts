@@ -63,10 +63,35 @@ function tryAll<T>(purchases: Purchase[], pageTimes: number[], check: (before: S
     return null;
 }
 
+/**
+ * The page can be an older copy than what's saved, for example after going back to it. The cards bought in between explain the difference then.
+ * @param has Whether the user had this card when that was saved
+ */
+function getBoughtBetween(purchases: Purchase[], pageTimes: number[], savedAt: number, has: (hash: string) => boolean): Set<string> {
+    const [first] = pageTimes;
+    return getHashes(purchases.filter(({isCertain, at, marketHash}) => isCertain && at >= first! && at <= savedAt && has(getPlainHash(marketHash))));
+}
+
 /** The saved items with what was bought since. The pictures notice a card that was traded for another one. */
 function fromItems(row: BadgeRow, items: InventoryItem[], itemsAt: number, purchases: Purchase[], pageTimes: number[]): BadgeCards|null {
     const owned = new Set(items.map(({hash}) => getPlainHash(hash)));
     const icons = new Set(items.map(({icon}) => icon));
+    const changesAt = showsAll(row) ? Infinity : itemsAt + CardsAge;
+    const between = getBoughtBetween(purchases, pageTimes, itemsAt, hash => owned.has(hash));
+    if (between.size > 0 && owned.size - between.size === row.collected) {
+        const pictures = new Set(items.filter(({hash}) => !between.has(getPlainHash(hash))).map(({icon}) => icon));
+        if (row.ownedIcons.every(icon => pictures.has(icon)) && !row.missingIcons.some(icon => pictures.has(icon))) {
+            const all = new Set([...owned, ...getHashes(purchases.filter(({isCertain, at}) => isCertain && at > itemsAt))]);
+            return {
+                state: "certain",
+                missing: Math.max(0, row.size - all.size),
+                isBought: true,
+                isMissing: hash => !all.has(getPlainHash(hash)),
+                hashes: null,
+                changesAt
+            };
+        }
+    }
     return tryAll(purchases.filter(({at}) => at > itemsAt), pageTimes, (before, after) => {
         const added = [...before].filter(hash => !owned.has(hash));
         const newer = [...after].filter(hash => !owned.has(hash) && !before.has(hash));
@@ -81,7 +106,7 @@ function fromItems(row: BadgeRow, items: InventoryItem[], itemsAt: number, purch
             isBought: newer.length > 0,
             isMissing: hash => !all.has(getPlainHash(hash)),
             hashes: null,
-            changesAt: showsAll(row) ? Infinity : itemsAt + CardsAge
+            changesAt
         };
     });
 }
@@ -104,7 +129,8 @@ function fromVisit(row: BadgeRow, {at: visitedAt, size, missing}: BadgeVisit, pu
         };
     };
     const later = purchases.filter(({at}) => at > visitedAt);
-    if (visitedAt > pageTimes[pageTimes.length - 1]!) {
+    const between = getBoughtBetween(purchases, pageTimes, visitedAt, hash => !missing.some(card => card.hash === hash));
+    if (visitedAt > pageTimes[pageTimes.length - 1]! || (between.size > 0 && missing.length + between.size === row.size - row.collected)) {
         // Newer than this page, which can have an older number then
         const left = without(missing, getHashes(later.filter(({isCertain}) => isCertain)));
         return getResult(left, left.length < row.size - row.collected, Infinity);
