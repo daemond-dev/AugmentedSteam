@@ -1,6 +1,7 @@
 import {type InventoryItem, type InventorySummary, ItemType} from "@Background/Modules/Inventory/_types";
 import {isTradeLocked} from "@Background/Modules/Inventory/tradeLock";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+import BadgeVisits, {getPlainHash} from "@Content/Modules/Community/BadgeVisits";
 import {getItemRequests, getItemsError, OtherAccountMessage} from "@Content/Modules/Community/itemsLoad";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
@@ -26,8 +27,9 @@ export interface CardStatus {
     listed: number, // up for sale when the items were loaded, the page may count these too
     locked: number, // copies on the page that are locked for certain
     isMinimum: boolean, // there can be more of them
-    gone: { // some saved copies are locked and the page has fewer copies, nobody knows which ones are left
-        saved: number
+    gone: { // some known copies are locked and the page has fewer copies, nobody knows which ones are left
+        known: number,
+        hasBought: boolean // some of them were bought after the items were loaded
     }|null
 }
 
@@ -54,6 +56,7 @@ export default class CardLocks {
     summary: InventorySummary|null = $state.raw(null);
     #listed: Record<string, number> = $state.raw({});
     #purchases: Purchase[] = $state.raw([]);
+    #missingTimes: Record<string, number> = $state.raw({}); // see BadgeVisits
     #listings: TMarketSearchAsset[]|null|undefined = $state.raw(); // undefined until they're loaded, null when that failed
     #now: number = $state(Date.now());
 
@@ -87,6 +90,13 @@ export default class CardLocks {
             this.isTooLarge = !saved && (await LocalStorage.get("inventory_counts"))?.steamId === this.#steamId;
         }
         this.#purchases = await Purchases.get(this.#steamId);
+        if (!this.#isFoil) {
+            // A later visit says nothing about the copies on this page
+            const first = Math.min(...this.#pageTimes);
+            this.#missingTimes = Object.fromEntries(
+                Object.entries(await BadgeVisits.getMissingTimes(this.#steamId, this.#appid)).filter(([, at]) => at < first)
+            );
+        }
         this.#listed = (await LocalStorage.get("listed_items"))?.[this.#steamId]?.items ?? {};
         this.#now = Date.now();
         this.isRead = true;
@@ -135,11 +145,19 @@ export default class CardLocks {
             .reduce((sum, [, copies]) => sum + copies, 0);
     }
 
-    /** What the user bought of this card since the items were loaded, null while it isn't known which one it is */
-    #getPurchases(name: string): Purchase[]|null {
-        const itemsAt = this.summary ? this.summary.startedAt ?? this.summary.loadedAt : 0;
+    /** When this page last showed no copy of the card, 0 when it never did. Null while it isn't known which card it is. */
+    #getMissingAt(name: string): number|null {
+        if (Object.keys(this.#missingTimes).length === 0) {
+            return 0;
+        }
+        const hash = findCardListing(this.#listings ?? null, name, this.#isFoil)?.strHash ?? `${this.#appid}-${name}`;
+        return this.#missingTimes[getPlainHash(hash)] ?? (this.#listings === undefined ? null : 0);
+    }
+
+    /** What the user bought of this card since then, null while it isn't known which one it is */
+    #getPurchases(name: string, since: number): Purchase[]|null {
         const recent = this.#purchases.filter(({at, marketHash}) =>
-            at > itemsAt && marketHash.startsWith(`${this.#appid}-`) && / \((?:Foil|Foil Trading Card)\)$/.test(marketHash) === this.#isFoil
+            at > since && marketHash.startsWith(`${this.#appid}-`) && / \((?:Foil|Foil Trading Card)\)$/.test(marketHash) === this.#isFoil
         );
         if (recent.length === 0) {
             return [];
@@ -154,9 +172,9 @@ export default class CardLocks {
     /**
      * Everything from the market is trade locked at first.
      * @param saved Copies in the saved items
+     * @param loadedAt The saved items can have what was bought before this
      */
-    #getBoughtLocks(purchases: Purchase[], copies: number, saved: number): Lock[] {
-        const loadedAt = this.summary?.loadedAt ?? 0;
+    #getBoughtLocks(purchases: Purchase[], copies: number, saved: number, loadedAt: number): Lock[] {
         const locks: Lock[] = [];
         let extra = copies - saved;
         const add = (count: number, until: number|null) => {
@@ -170,8 +188,9 @@ export default class CardLocks {
         const [first, last] = [Math.min(...this.#pageTimes), Math.max(...this.#pageTimes)];
         const certain = purchases.filter(({isCertain, at}) => isCertain && at < last);
         const isSure = ({at}: Purchase) => at < first && at > loadedAt;
-        for (const {at, copies: count} of certain.filter(isSure)) {
-            add(count, at + LockAge);
+        // Copies that went into a badge can be among them. Without others, the ones bought last are left.
+        for (const {at, copies: count} of certain.filter(isSure).reverse()) {
+            add(saved > 0 ? count : Math.min(count, extra), at + LockAge);
         }
         for (const {at, copies: count} of certain.filter(purchase => !isSure(purchase))) {
             add(Math.min(count, extra), at + LockAge);
@@ -186,15 +205,22 @@ export default class CardLocks {
 
     /** Null while it isn't known which one of the saved items this card is, and when nothing is saved about it */
     getStatus({name, copies}: PageCard): CardStatus|null {
-        const items = this.summary ? this.#find(name) : [];
-        const purchases = this.#getPurchases(name);
+        const missingAt = this.#getMissingAt(name);
+        if (missingAt === null) {
+            return null;
+        }
+        const loadedAt = this.summary?.loadedAt ?? 0;
+        // Without a copy after they were loaded, none of the saved ones is left
+        const isReset = missingAt > loadedAt;
+        const items = this.summary && !isReset ? this.#find(name) : [];
+        const purchases = this.#getPurchases(name, isReset ? missingAt : this.summary?.startedAt ?? loadedAt);
         if (!items || !purchases) {
             return null;
         }
 
         const assets = items.flatMap(item => item.assets);
         const itemCopies = assets.reduce((sum, asset) => sum + asset.amount, 0);
-        const bought = this.#getBoughtLocks(purchases, copies, itemCopies);
+        const bought = this.#getBoughtLocks(purchases, copies, itemCopies, isReset ? missingAt : loadedAt);
         const saved = itemCopies + bought.reduce((sum, lock) => sum + lock.copies, 0);
         const locked: Lock[] = [
             ...assets.filter(asset => isTradeLocked(asset, this.#now)).map(({amount, tradableAt}) => ({copies: amount, until: tradableAt ?? null, isBought: false})),
@@ -217,7 +243,7 @@ export default class CardLocks {
             listed: unchecked > 0 ? this.#getListed(name) : 0,
             locked: certain,
             isMinimum: certain < Math.min(copies, lockedCopies),
-            gone: missing > 0 && lockedCopies > 0 ? {saved} : null
+            gone: missing > 0 && lockedCopies > 0 ? {known: saved, hasBought: bought.length > 0} : null
         };
     }
 
@@ -232,6 +258,7 @@ export default class CardLocks {
             // Without saved items only purchases are known
             unchecked: known.reduce((sum, {unchecked}) => sum + unchecked, 0),
             hasGone: known.some(({gone}) => gone !== null),
+            hasBoughtGone: known.some(({gone}) => gone?.hasBought),
             hasDates: locks.some(({until, isBought}) => until !== null && !isBought),
             hasBoughtDates: locks.some(({until, isBought}) => until !== null && isBought),
             // Saved by an older version, the date comes with the next load

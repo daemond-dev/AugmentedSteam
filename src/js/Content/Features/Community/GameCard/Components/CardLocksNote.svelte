@@ -36,7 +36,7 @@
                     {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card isn't" : "cards aren't"} in your saved items. {totals.unchecked === 1 ? "It hasn't" : "They haven't"} been checked for trade locks.
                 {/if}
                 {#if totals.hasGone}
-                    Some cards have fewer copies on this page than in your saved items.
+                    Some cards have fewer copies on this page than {totals.hasBoughtGone ? "you had and bought" : "in your saved items"}.
                 {/if}
                 {#if isPageOlder && (totals.unchecked > 0 || totals.hasGone)}
                     Reload this page to update it.

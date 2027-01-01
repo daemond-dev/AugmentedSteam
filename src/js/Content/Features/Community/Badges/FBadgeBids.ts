@@ -40,9 +40,9 @@ export interface BidsSummary {
     bids: number, // badges with bids
     outbid: number,
     maybeOutbid: number, // badges where that bid may not be for a missing card
-    unmatched: number, // badges with bids or prices whose cards don't agree with what's saved
+    unmatched: number, // badges whose cards don't agree with what's saved
     outdated: number, // badges that need newer items, because they don't show all their cards
-    unpriced: CardGame[], // no prices were loaded in the last day
+    unpriced: CardGame[], // no prices were loaded in the last day. Only where it's known which cards are missing, here and below.
     outdatedPrices: CardGame[], // loaded more than an hour ago
     itemsAt: number|null, // when the user's items were loaded, null when there are none
     itemRequests: number|null, // for loading them again, null when that isn't known
@@ -181,13 +181,13 @@ export default class FBadgeBids extends Feature<CBadges> {
                 if (result?.hasUnknownTypes && !names[appid]) {
                     summary.unnamed.push({appid, setSize: badge.size});
                 }
-                if (cards.missing > 0 && (!price || isOld(price.loadedAt, now))) {
+                if (cards.state === "certain" && cards.missing > 0 && (!price || isOld(price.loadedAt, now))) {
                     summary[price ? "outdatedPrices" : "unpriced"].push({appid, setSize: badge.size});
                 }
-                const need = result?.needsItems ?? (cards.state !== "certain" && (price || !inventory) ? cards.state : null);
+                const need = result?.needsItems ?? (cards.state !== "certain" ? cards.state : null);
                 summary.unmatched += Number(need === "page");
                 summary.outdated += Number(need === "age");
-                summary.changesAt = Math.min(summary.changesAt, cost?.changesAt ?? Infinity, cost || result ? cards.changesAt : Infinity);
+                summary.changesAt = Math.min(summary.changesAt, cost?.changesAt ?? Infinity, cards.changesAt);
             }
             if (result) {
                 summary.unchecked.push(...result.unchecked);
@@ -263,20 +263,23 @@ export default class FBadgeBids extends Feature<CBadges> {
         }
         link?.setAttribute("title", title);
         lines.replaceChildren(...[
-            cost && this.#createLine(CostClass, cost),
-            bids && this.#createLine(StatusClass, bids)
+            cost && this.#createLine(CostClass, cost.text, cost.shortTexts),
+            bids && this.#createLine(StatusClass, bids.text, [bids.shortText])
         ].filter(line => line !== null));
+        lines.dataset.short = String((cost?.shortTexts.length ?? 0) + Number(bids !== null)); // for the height in the binder view
     }
 
-    #createLine(className: string, {text, shortText}: {text: string, shortText: string}): HTMLElement {
+    #createLine(className: string, text: string, shortTexts: string[]): HTMLElement {
         const line = document.createElement("div");
         line.className = className;
         const full = document.createElement("span");
         full.textContent = text;
-        const short = document.createElement("span");
-        short.className = "as-badge-short";
-        short.textContent = shortText;
-        line.append(full, short);
+        line.append(full, ...shortTexts.map(shortText => {
+            const short = document.createElement("span");
+            short.className = "as-badge-short";
+            short.textContent = shortText;
+            return short;
+        }));
         return line;
     }
 }

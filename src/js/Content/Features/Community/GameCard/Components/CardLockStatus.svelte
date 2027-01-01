@@ -29,7 +29,7 @@
 {#if status}
     {#each status.locks as lock (`${lock.until}${lock.isBought}`)}
         {@const {until, copies} = lock}
-        <div class="as-lock">{copies.toLocaleString("en-US")}{status.gone ? ` of ${status.gone.saved.toLocaleString("en-US")} saved copies` : ""} trade locked{getUntil(lock)}{#if until !== null && (!lock.isBought || until > now)}<span>{format(until)}</span>{/if}</div>
+        <div class="as-lock">{copies.toLocaleString("en-US")}{status.gone ? ` of ${status.gone.known.toLocaleString("en-US")}${status.gone.hasBought ? "" : " saved"} copies` : ""} trade locked{getUntil(lock)}{#if until !== null && (!lock.isBought || until > now)}<span>{format(until)}</span>{/if}</div>
     {/each}
     {#if status.unchecked > 0 && locks.summary}
         <div class="as-unchecked">{status.unchecked.toLocaleString("en-US")} not checked{status.listed > 0 ? `. You had ${status.listed.toLocaleString("en-US")} listed for sale.` : ""}</div>

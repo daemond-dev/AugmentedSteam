@@ -8,34 +8,42 @@ export function getPlainHash(marketHash: string): string {
 }
 
 export interface BadgeVisit {
-    steamId: string,
     at: number, // when Steam made the page
     size: number,
     missing: Array<{
         hash: string, // see getPlainHash
         icon: string|null
-    }>
+    }>,
+    missingAt?: Record<string, number> // by hash, when a card was last missing, also of those the user has again. See save.
 }
 
 /** Which cards of a game the user didn't have when its badge page was last open. The page with all badges doesn't name them. */
 export default class BadgeVisits {
 
     static async getAll(steamId: string): Promise<Map<number, BadgeVisit>> {
-        return new Map(Object.entries(await LocalStorage.get("badge_visits") ?? {})
-            .filter(([, visit]) => visit.steamId === steamId)
+        return new Map(Object.entries((await LocalStorage.get("badge_visits"))?.[steamId] ?? {})
             .map(([appid, visit]) => [Number(appid), visit]));
     }
 
-    static async save(appid: number, visit: BadgeVisit): Promise<void> {
+    /** When each card was last missing. Every copy from before that was made into a badge, sold or traded. */
+    static async getMissingTimes(steamId: string, appid: number): Promise<Record<string, number>> {
+        return (await LocalStorage.get("badge_visits"))?.[steamId]?.[appid]?.missingAt ?? {};
+    }
+
+    static async save(steamId: string, appid: number, visit: BadgeVisit): Promise<void> {
         await navigator.locks.request("as_badge_visits", async () => {
             const oldest = Date.now() - KeepAge;
-            const visits = Object.fromEntries(Object.entries(await LocalStorage.get("badge_visits") ?? {}).filter(([, {at}]) => at > oldest));
+            const all = await LocalStorage.get("badge_visits") ?? {};
+            const visits = Object.fromEntries(Object.entries(all[steamId] ?? {}).filter(([, {at}]) => at > oldest));
             const saved = visits[appid];
-            if (saved?.steamId === visit.steamId && saved.at > visit.at) {
+            if (saved && saved.at > visit.at) {
                 return; // this page is an older copy
             }
-            visits[appid] = visit;
-            await LocalStorage.set("badge_visits", visits);
+            visits[appid] = {
+                ...visit,
+                missingAt: {...saved?.missingAt, ...Object.fromEntries(visit.missing.map(({hash}) => [hash, visit.at]))}
+            };
+            await LocalStorage.set("badge_visits", {...all, [steamId]: visits});
         });
     }
 }

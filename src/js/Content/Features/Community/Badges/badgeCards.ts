@@ -27,7 +27,7 @@ export interface CardSources {
 export interface BadgeCards {
     state: "certain"|"age"|"page", // the others: what's saved is too old, or doesn't agree with the page
     missing: number, // also without the ones bought since the page was made
-    isBought: boolean, // some were bought since then
+    isNewer: boolean, // fewer are missing than the page says
     isMissing: (marketHash: string) => boolean, // only for cards
     hashes: string[]|null, // all of them, when their names are known
     changesAt: number // when it isn't certain anymore
@@ -85,7 +85,7 @@ function fromItems(row: BadgeRow, items: InventoryItem[], itemsAt: number, purch
             return {
                 state: "certain",
                 missing: Math.max(0, row.size - all.size),
-                isBought: true,
+                isNewer: true,
                 isMissing: hash => !all.has(getPlainHash(hash)),
                 hashes: null,
                 changesAt
@@ -103,7 +103,7 @@ function fromItems(row: BadgeRow, items: InventoryItem[], itemsAt: number, purch
         return {
             state: "certain",
             missing: Math.max(0, row.size - all.size),
-            isBought: newer.length > 0,
+            isNewer: newer.length > 0,
             isMissing: hash => !all.has(getPlainHash(hash)),
             hashes: null,
             changesAt
@@ -117,12 +117,12 @@ function fromVisit(row: BadgeRow, {at: visitedAt, size, missing}: BadgeVisit, pu
         return null;
     }
     const without = (cards: typeof missing, hashes: Set<string>) => cards.filter(({hash}) => !hashes.has(hash));
-    const getResult = (cards: typeof missing, isBought: boolean, changesAt: number): BadgeCards => {
+    const getResult = (cards: typeof missing, isNewer: boolean, changesAt: number): BadgeCards => {
         const hashes = cards.map(({hash}) => hash);
         return {
             state: "certain",
             missing: hashes.length,
-            isBought,
+            isNewer,
             isMissing: hash => hashes.includes(getPlainHash(hash)),
             hashes,
             changesAt
@@ -156,10 +156,10 @@ export default function findCards(row: BadgeRow, {items, itemsAt, visit, purchas
     ].sort((a, b) => b.at - a.at).map(({get}) => get()).filter(result => result !== null);
     const old = results[0];
     return results.find(({changesAt}) => changesAt > now)
-        ?? (old ? {...old, state: "age"} : {
+        ?? (old ? {...old, state: "age", changesAt: Infinity} : { // only newer items or another visit change that
             state: "page",
             missing: row.size - row.collected,
-            isBought: false,
+            isNewer: false,
             isMissing: () => true,
             hashes: null,
             changesAt: Infinity

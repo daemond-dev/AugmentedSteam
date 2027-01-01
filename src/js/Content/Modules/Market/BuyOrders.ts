@@ -241,9 +241,12 @@ export default class BuyOrders {
 
     static async setProgress(steamId: string, id: string, progress: OrderProgress): Promise<void> {
         const {remaining, bought, isClosed} = progress;
-        await Purchases.addProgress(steamId, id, progress, await this.find(steamId, id)).catch(e => console.error(e));
+        const left = await Purchases.addProgress(steamId, id, progress, await this.find(steamId, id)).catch(e => {
+            console.error(e);
+            return null;
+        });
         await this.applyAction(steamId, saved => saved.map(order =>
-            order.id === id ? {...order, quantity: isClosed ? 0 : remaining ?? order.quantity - bought} : order
+            order.id === id ? {...order, quantity: isClosed ? 0 : remaining ?? left ?? order.quantity - bought} : order
         ));
     }
 }

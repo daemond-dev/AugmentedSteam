@@ -67,8 +67,12 @@ export default class Purchases {
         }
     }
 
-    /** @param saved The order as it's in the saved list, for one that was placed elsewhere */
-    static async addProgress(steamId: string, id: string, {remaining, bought, isClosed}: OrderProgress, saved: TBuyOrder|null): Promise<void> {
+    /**
+     * @param saved The order as it's in the saved list, for one that was placed elsewhere
+     * @returns The copies that are left to buy, null when nothing is recorded about the order
+     */
+    static async addProgress(steamId: string, id: string, {remaining, bought, isClosed}: OrderProgress, saved: TBuyOrder|null): Promise<number|null> {
+        let result: number|null = null;
         await this.change(steamId, (orders, now) => {
             const order = orders[id] ?? (saved?.appid === CommunityAppid
                 ? {marketHash: saved.marketHash, total: null, left: saved.quantity, changedAt: now, buys: []}
@@ -76,13 +80,14 @@ export default class Purchases {
             if (!order) {
                 return;
             }
-            const left = Math.min(order.left, saved?.quantity ?? Infinity);
+            // The saved list only says more about an order from before this was recorded
+            const left = order.total === null ? Math.min(order.left, saved?.quantity ?? Infinity) : order.left;
+            const known = order.buys.reduce((sum, buy) => sum + buy.copies, 0);
             let copies: number;
-            if (order.total !== null) {
-                const known = order.buys.reduce((sum, buy) => sum + buy.copies, 0);
-                copies = (isClosed || remaining === null ? bought : order.total - remaining) - known;
+            if (isClosed || remaining === null) {
+                copies = bought - known;
             } else {
-                copies = isClosed || remaining === null ? bought : left - remaining;
+                copies = order.total === null ? left - remaining : order.total - remaining - known;
             }
             copies = Math.min(left, copies);
             if (copies > 0) {
@@ -91,7 +96,9 @@ export default class Purchases {
             order.left = isClosed ? 0 : Math.min(left, remaining ?? left - Math.max(0, copies));
             order.changedAt = now;
             orders[id] = order;
+            result = order.left;
         });
+        return result;
     }
 
     static async cancelOrder(steamId: string, id: string, saved: TBuyOrder|null): Promise<void> {

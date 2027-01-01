@@ -34,9 +34,13 @@
     display: none;
 }
 
-/* All of them get taller when one has both lines, so the rows stay straight */
-.as_binder_view:has(.as-badge-lines > :nth-child(2)) :is(.badge_row, .badge_row_inner) {
+/* All of them get taller when one has more lines, so the rows stay straight */
+.as_binder_view:has(.as-badge-lines[data-short="2"]) :is(.badge_row, .badge_row_inner) {
     height: 226px !important;
+}
+
+.as_binder_view:has(.as-badge-lines[data-short="3"]) :is(.badge_row, .badge_row_inner) {
+    height: 240px !important;
 }
 
 .as_binder_view {
@@ -55,7 +59,7 @@
         }
 
         & .as-badge-short {
-            display: inline;
+            display: block;
         }
     }
 }

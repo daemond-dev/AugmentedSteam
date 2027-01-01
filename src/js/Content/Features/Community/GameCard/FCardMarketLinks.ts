@@ -211,7 +211,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             };
         });
         if (nodes.length > 0 && missing.every((card): card is {hash: string, icon: string|null} => card.hash !== null)) {
-            await BadgeVisits.save(appid, {steamId: user.steamId, at, size: nodes.length, missing});
+            await BadgeVisits.save(user.steamId, appid, {at, size: nodes.length, missing});
         }
     }
 

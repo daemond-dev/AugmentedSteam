@@ -22,7 +22,7 @@
 
     let ownedLoading = $state.raw<CardBid[]|null>(null);
     let ownedLeft: number = $derived(bids.ownedToLoad.length);
-    let ownedLoaded: number = $derived.by(() => ownedLoading?.filter(card => card.bid && !card.loading).length ?? 0);
+    let ownedLoaded: number = $derived.by(() => ownedLoading?.filter(card => card.bid && !card.isOld && !card.loading).length ?? 0);
 
     async function handleOwnedClick(): Promise<void> {
         ownedLoading = bids.ownedToLoad;

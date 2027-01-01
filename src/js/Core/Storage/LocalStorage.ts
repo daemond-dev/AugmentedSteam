@@ -87,7 +87,7 @@ export interface LocalStorageSchema extends StorageSchema {
         boughtAt: number,
         steamTime: number // the end of the lock as Steam wrote it, read as if it was UTC
     }>,
-    badge_visits: Record<string, BadgeVisit>, // by app id, the cards that were missing on the user's own badge page
+    badge_visits: Record<string, Record<string, BadgeVisit>>, // by Steam ID and app id, the cards that were missing on the user's own badge page
     buy_orders_changed: number, // when the user last placed or cancelled one, or one was filled
     card_sets: Record<number, {
         size: number|null,

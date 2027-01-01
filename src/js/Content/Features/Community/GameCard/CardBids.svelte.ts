@@ -46,8 +46,9 @@ export default class CardBids {
         return card;
     }
 
-    load(card: CardBid): Promise<void> {
-        if (!card.bid && !card.loading) {
+    /** @param renew Also when there's a bid, which stays until the new one is here */
+    load(card: CardBid, renew: boolean = false): Promise<void> {
+        if ((!card.bid || renew) && !card.loading) {
             card.loading = true;
             card.error = null;
 
@@ -86,7 +87,10 @@ export default class CardBids {
     }
 
     async loadOwned(): Promise<void> {
-        await this.loadFresh(this.ownedToLoad);
+        for (const card of this.ownedToLoad) {
+            this.load(card, true); // takes one that another tab saved meanwhile
+        }
+        await this.idle();
     }
 
     /** The page can be open for longer than a bid is current. Sends nothing. */
