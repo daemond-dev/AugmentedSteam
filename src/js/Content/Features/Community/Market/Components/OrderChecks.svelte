@@ -159,7 +159,7 @@
                 {/each}
             </ul>
         {:else}
-            <p>The saved prices show no problems.</p>
+            <p>{unknown > 0 ? "No problems found yet." : "The saved prices show no problems."}</p>
         {/if}
         <p class="note">
             {#if highest > 0}
