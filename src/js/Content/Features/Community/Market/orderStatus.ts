@@ -1,6 +1,6 @@
 import type {StatusLine} from "@Content/Features/Community/Market/ownRows";
 import Price from "@Content/Modules/Currency/Price";
-import {formatAge, isOld} from "@Content/Modules/Market/age";
+import {formatAge, isOld, isStale} from "@Content/Modules/Market/age";
 import {isPackHash, type CheckedOrder} from "@Content/Modules/Market/orderCheck";
 import {formatPackPrice} from "@Content/Modules/Market/packPrice";
 
@@ -42,5 +42,5 @@ export default function getOrderStatus({order, check, bid, isOtherAccount}: Chec
     // One that was placed after the bid was loaded isn't part of it, so that bid is somebody else's
     const isNewer = bid.amount === price && (order.placedAt ?? 0) > bid.loadedAt;
     const isShared = isNewer || (top?.[0] === price && top[1] > quantity);
-    return [{text: `${isShared ? "Same as the highest bid" : "Highest bid"}${age}`, type: age || isShared ? undefined : "good"}, ...notes];
+    return [{text: `${isShared ? "Same as the highest bid" : "Highest bid"}${age}`, type: isShared || isStale(bid, now) ? undefined : "good"}, ...notes];
 }

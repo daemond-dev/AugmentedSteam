@@ -1,7 +1,7 @@
 import {formatCounts, formatItemPrice} from "@Content/Features/Community/Market/orderStatus";
 import type {StatusLine} from "@Content/Features/Community/Market/ownRows";
 import Price from "@Content/Modules/Currency/Price";
-import {formatAge, getDaysSince, isOld} from "@Content/Modules/Market/age";
+import {formatAge, getDaysSince, isOld, ListAge} from "@Content/Modules/Market/age";
 import type {ListingCheck} from "@Content/Modules/Market/listingCheck";
 import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {getReceived, getSackPrice, hasKnownFees} from "@Content/Modules/Market/profit";
@@ -16,6 +16,7 @@ export interface ListingFacts {
     marketHash: string,
     currency: string,
     listedAt: number|null,
+    staleAge: number, // how long a price of this item stays good
     sales: RecentSales|null,
     gems: number|null,
     sack: TMarketBid|null
@@ -24,8 +25,9 @@ export interface ListingFacts {
 function getNotes({price, marketHash, currency, listedAt, sales, gems, sack}: ListingFacts, forSale: number|null, now: number): StatusLine[] {
     const notes: StatusLine[] = [];
     const counts = formatCounts([[forSale, "for sale"], [sales?.count, "sold in 30 days"]]);
+    const salesAge = sales && isOld(sales.loadedAt, now, ListAge) ? `sales loaded ${formatAge(sales.loadedAt!, now)}` : "";
     const days = listedAt && getDaysSince(listedAt, now);
-    const known = [days && days >= LongListed ? `Listed ${days.toLocaleString("en-US")} days ago` : "", counts].filter(Boolean);
+    const known = [days && days >= LongListed ? `Listed ${days.toLocaleString("en-US")} days ago` : "", counts, salesAge].filter(Boolean);
     if (known.length > 0) {
         notes.push({text: known.join(" · "), type: "note"});
     }
@@ -41,7 +43,7 @@ function getNotes({price, marketHash, currency, listedAt, sales, gems, sack}: Li
     return notes;
 }
 
-/** Nothing was loaded about it in the last day */
+/** Nothing is saved about it */
 export function getUnknownStatus(facts: ListingFacts, now: number): StatusLine[] {
     return [{text: "Lowest price not checked", type: "note"}, ...getNotes(facts, null, now)];
 }
@@ -63,7 +65,7 @@ export default function getListingStatus({state, others, maybeOwn, isOtherAccoun
             case "same":
                 return {text: `Same price as the ${lowest}${age}`};
             case "lowest":
-                return {text: `Lowest price${age}`, type: age ? undefined : "good"};
+                return {text: `Lowest price${age}`, type: isOld(book.loadedAt, now, facts.staleAge) ? undefined : "good"};
             case "cheaperOwn":
                 return {text: `Only your own copies ${age ? "were" : "are"} cheaper${age}`};
             case "maybeSame":

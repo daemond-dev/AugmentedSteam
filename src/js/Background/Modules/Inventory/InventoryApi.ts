@@ -19,6 +19,7 @@ import checkLockTimes from "@Background/Modules/Inventory/checkLockTimes";
 import withoutAsset from "@Background/Modules/Inventory/withoutAsset";
 import {Unrecognized} from "@Background/background";
 
+const RetryDelay = 15 * 60 * 1000;
 const LockName = "as_inventory";
 const PageDelay = 4000;
 const CountsAge = 10 * 365 * 24 * 60 * 60; // in seconds
@@ -188,7 +189,7 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
 
     /**
      * @param refresh Without it, saved items are returned no matter how old they are,
-     * unless they're being loaded right now
+     * unless they're being loaded right now or they changed since, see ItemChanges
      */
     private async getItems(refresh: boolean): Promise<InventorySummary> {
         const steamId = await getCurrentAccount();
@@ -199,9 +200,19 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         if (!refresh) {
             const saved = await LocalStorage.get("inventory");
             if (saved?.steamId === steamId) {
-                return this.loading?.steamId === steamId
-                    ? this.loading.summary.catch(() => saved)
-                    : saved;
+                if (this.loading?.steamId === steamId) {
+                    return this.loading.summary.catch(() => saved);
+                }
+                const changedAt = (await LocalStorage.get("items_changed"))?.[steamId] ?? 0;
+                const failedAt = await LocalStorage.get("items_retry_failed") ?? 0;
+                if (changedAt <= (saved.startedAt ?? saved.loadedAt) || Math.abs(Date.now() - failedAt) < RetryDelay) {
+                    return saved;
+                }
+                return this.loadOnce(steamId).catch(async e => {
+                    console.error(e);
+                    await LocalStorage.set("items_retry_failed", Date.now()); // every page that opens asks for the items
+                    return saved;
+                });
             }
         }
         return this.loadOnce(steamId);

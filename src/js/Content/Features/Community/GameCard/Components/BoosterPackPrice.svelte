@@ -1,5 +1,4 @@
 <script lang="ts">
-    import {onMount} from "svelte";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import type {PackListing} from "@Content/Features/Community/GameCard/FCardMarketLinks";
 
@@ -12,8 +11,8 @@
     let pack: PackListing|null = $state.raw(null);
     const price = $derived.by(() => pack?.bid.listing ? (pack.bid.listing.price ?? 0) / 100 : pack?.price ?? 0);
 
-    onMount(async () => {
-        pack = await packPromise;
+    $effect(() => {
+        packPromise.then(item => pack = item);
     });
 </script>
 

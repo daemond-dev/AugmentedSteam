@@ -62,7 +62,7 @@ export default class PackResults {
      * One check for each day a bid was loaded, or five loads in an afternoon would look like five days of profit.
      * A newer bid of the same day takes the place of the earlier one.
      * Reading the same bid again changes nothing, except that sales loaded later fill in the profit if listed.
-     * Sales that are no longer saved never take a number away.
+     * Sales that are missing or stale never take a number away.
      * @returns what's saved now, null when nothing changed
      */
     static async record(results: Array<{appid: number, check: PackCheck}>): Promise<PackChecks|null> {

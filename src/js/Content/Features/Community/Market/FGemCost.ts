@@ -4,6 +4,7 @@ import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import FBuyColumnLine, {type Line} from "@Content/Features/Community/Market/FBuyColumnLine";
 import {BidsChanged} from "@Content/Features/Community/Market/FBuyOrders";
 import {EItemClass, isFoil, MarketPage} from "@Content/Features/Community/Market/CMarket";
+import {isOld, ListAge} from "@Content/Modules/Market/age";
 import GemCosts, {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {formatPackPrice} from "@Content/Modules/Market/packPrice";
@@ -15,6 +16,7 @@ export interface UsualPrice {
     price: string,
     count: number, // sold in 30 days
     longCount: number, // sold in 90 days
+    oldSalesAt: number|null, // when the sales were loaded, only when that was over a day ago
     isSellingLess: boolean, // than in the two months before
     profit: string|null, // from buying the lowest listing and selling it again, null when there's none
     next: string|null, // the listing that's left after that, when it's under the usual price
@@ -114,6 +116,7 @@ export default class FGemCost extends FBuyColumnLine<Props> {
             price: formatPackPrice(shown / 100, bid.currency),
             count,
             longCount,
+            oldSalesAt: isOld(sales.loadedAt, Date.now(), ListAge) ? sales.loadedAt! : null,
             isSellingLess: isSellingLess(sales),
             profit: profit > 0 ? formatProfit(profit, bid.currency) : null,
             next: profit > 0 && next !== null && next < shown ? formatPackPrice(next / 100, bid.currency) : null,

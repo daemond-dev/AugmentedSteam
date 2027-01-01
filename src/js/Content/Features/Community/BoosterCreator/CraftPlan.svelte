@@ -1,9 +1,10 @@
 <script lang="ts">
-    import {getCraftPlan, getLeftOut, getSackMoves, type PlanAccount, type PlanLine, type PlanSkip} from "@Content/Features/Community/BoosterCreator/craftPlan";
-    import {getBadgeUrl, getBidProfit, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
-    import {formatAge, isOld} from "@Content/Modules/Market/age";
+    import {countSlow, getCraftPlan, getLeftOut, getSackMoves, isSoldWeekly, type PlanAccount, type PlanLine, type PlanSkip} from "@Content/Features/Community/BoosterCreator/craftPlan";
+    import {getBadgeUrl, getBidProfit, getMarketUrl, type PackRow} from "@Content/Features/Community/BoosterCreator/packList";
+    import {formatAge, formatAgeRange, isOld} from "@Content/Modules/Market/age";
     import {getAccountLabel, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
     import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import GemTransfers from "@Content/Modules/Market/GemTransfer";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import {formatProfit, type GemBasis} from "@Content/Modules/Market/profit";
     import Price from "@Content/Modules/Currency/Price";
@@ -22,12 +23,13 @@
         now: number,
         step: string|null, // what the button above the list loads next
         basis: GemBasis,
+        isStale: (row: PackRow, key: "profit"|"listProfit") => boolean, // it's shown less certain then
         canSwitch: (steamId: string) => boolean,
         switchTo: (steamId: string, appid: number) => void,
         pick: (row: PackRow) => void // in Steam's form
     }
 
-    let { rows, accounts, others, held, sack, currency, now, step, basis, canSwitch, switchTo, pick }: Props = $props();
+    let { rows, accounts, others, held, sack, currency, now, step, basis, isStale, canSwitch, switchTo, pick }: Props = $props();
 
     const plan = $derived(getCraftPlan(rows, accounts.map(({steamId}, i) => (
         {steamId, gems: i === 0 ? held : others.find(other => other.steamId === steamId)?.gems ?? null}
@@ -35,12 +37,13 @@
     const moves = $derived(getSackMoves(plan));
     const isEmpty = $derived(plan.every(({lines}) => lines.length === 0));
     const leftOut = $derived(getLeftOut(rows, accounts[0]!.steamId).map(({name}) => name));
+    const slow = $derived(countSlow(rows, accounts[0]!.steamId));
     let isWhole: Record<string, boolean> = $state({}); // by Steam ID, whether all of its packs are shown
 
     // Crafted before and free again, with a profit. The time is a past one for exactly those.
     // A pack of the account that's signed in can only be crafted once Steam's form says so, that takes a reload.
     const ready = $derived(rows
-        .filter(row => (getBidProfit(row) ?? 0) > 0 || (row.listProfit ?? 0) > 0)
+        .filter(row => (getBidProfit(row) ?? 0) > 0 || ((row.listProfit ?? 0) > 0 && isSoldWeekly(row)))
         .flatMap(row => [
             ...row.isMine && row.availableAt === null ? [{steamId: accounts[0]!.steamId, readyAt: row.readyAt}] : [],
             ...row.others
@@ -63,12 +66,13 @@
         return `${amount.toLocaleString("en-US")} ${amount === 1 ? unit : units}`;
     }
 
-    function getSkipNote({crafters, planned, reason, count: copies, soldLong, nextBid}: PlanSkip): string {
+    function getSkipNote({crafters, planned, reason, count: copies, nextBid}: PlanSkip): string {
         const why = {
             "wanted": `Only ${copies} wanted.`,
             "next-bid": `The next bid is ${formatPackPrice((nextBid ?? 0) / 100, currency)} and leaves no profit.`,
             "unknown": "The next bid isn't known.",
-            "sold": copies > 0 ? `Only ${copies} sold in 30 days.` : `None sold in 30 days, ${soldLong.toLocaleString("en-US")} in 90 days.`,
+            "sold": `Only ${copies} sold in 30 days.`,
+            "slow": "It sells less than once a week.",
             "listed": `Your accounts had ${copies} for sale already.`
         }[reason];
         return `${count(planned, "copy", "copies")} for ${crafters} accounts. ${why}`;
@@ -87,42 +91,74 @@
         return (missing ?? 0) - moves.filter(({to}) => to === steamId).reduce((sum, {sacks}) => sum + sacks, 0);
     }
 
+    const isLineStale = ({row, isListed}: PlanLine) => isStale(row, isListed ? "listProfit" : "profit");
+
+    /** For a total of several, the ages of all of them aren't in view */
+    function getTotalAge(lines: PlanLine[], isListed: boolean): string {
+        const counted = lines.filter(line => line.isListed === isListed);
+        const getAge = (what: string, times: Array<number|null>) => {
+            const known = times.map(time => time ?? now);
+            const oldest = Math.min(...known);
+            return counted.length > 1 && isOld(oldest, now) ? `${what} loaded ${formatAgeRange(oldest, Math.max(...known), now)}` : "";
+        };
+        return (isListed ? [
+            getAge("Sales", counted.map(({row}) => row.salesAt)),
+            getAge("Prices", counted.filter(({row, price}) => price === row.listing).map(({row}) => row.listingAt))
+        ] : [getAge("Bids", counted.map(({row}) => row.bidAt))]).filter(Boolean).join(". ");
+    }
+
     function formatSacks(sacks: number): string {
         return new Price(sacks * sack.lowestListing / 100, currency).toString();
     }
 </script>
 
 
-{#snippet game({row, isListed, price, profit, skipped}: PlanLine, isOwn: boolean)}
+{#snippet total(text: string, lines: PlanLine[], isListed: boolean)}
+    {@const age = getTotalAge(lines, isListed)}
+    <div class="amount" class:stale={lines.some(line => line.isListed === isListed && isLineStale(line))}>{text}</div>
+    {#if age}
+        <div class="note">{age}</div>
+    {/if}
+{/snippet}
+
+{#snippet game(line: PlanLine, isOwn: boolean)}
+    {@const {row, isListed, price, profit, skipped} = line}
     <li>
-        <div class="line">
-            {#if isOwn}
-                <button type="button" class="pick" title="Select this game in the form above" onclick={() => pick(row)}>{row.name}</button>
-            {:else}
-                <span>{row.name}</span>
-            {/if}
-            <span class="amount">{formatProfit(profit, currency)}</span>
+        {#if isOwn}
+            <button type="button" class="pick" title="Select this game in the form above" onclick={() => pick(row)}>{row.name}</button>
+        {:else}
+            <span>{row.name}</span>
+        {/if}
+        <span class="amount" class:stale={isLineStale(line)}>{formatProfit(profit, currency)}</span>
+        <span class="links">
+            <a class="market btn_grey_grey btn_small_thin" href={getMarketUrl(row.appid, row.hash, false)}
+               target="_blank" rel="noopener" aria-label="Market page of {row.name}'s booster pack"><span>Market</span></a>
             <a class="market btn_grey_grey btn_small_thin" href={getBadgeUrl(row.appid)}
                target="_blank" rel="noopener" aria-label="Badge page of {row.name}"><span>Badge</span></a>
+        </span>
+        <div class="notes">
+            <div class="note">
+                {row.gems.toLocaleString("en-US")} gems, {isListed ? "if listed at" : "to a bid of"} {formatPackPrice(price / 100, currency)}
+            </div>
+            {#if !isListed && row.bidAt !== null && isOld(row.bidAt, now)}
+                <div class="note">Bid loaded {formatAge(row.bidAt, now)}</div>
+            {:else if isListed && row.salesAt !== null && isOld(row.salesAt, now)}
+                <div class="note">Sales loaded {formatAge(row.salesAt, now)}</div>
+            {/if}
+            {#if isListed && price === row.listing && row.listingAt !== null && isOld(row.listingAt, now)}
+                <div class="note">Price loaded {formatAge(row.listingAt, now)}</div>
+            {/if}
+            {#if skipped}
+                <div class="note">{getSkipNote(skipped)}</div>
+            {/if}
         </div>
-        <div class="note">
-            {row.gems.toLocaleString("en-US")} gems, {isListed ? "if listed at" : "to a bid of"} {formatPackPrice(price / 100, currency)}
-        </div>
-        {#if !isListed && row.bidAt !== null && isOld(row.bidAt, now)}
-            <div class="note">Bid loaded {formatAge(row.bidAt, now)}</div>
-        {:else if isListed && row.salesAt !== null && isOld(row.salesAt, now)}
-            <div class="note">Sales loaded {formatAge(row.salesAt, now)}</div>
-        {/if}
-        {#if skipped}
-            <div class="note">{getSkipNote(skipped)}</div>
-        {/if}
     </li>
 {/snippet}
 
 <section class="plan" aria-labelledby="as-craft-plan">
     <h4 id="as-craft-plan">Packs to craft today</h4>
     {#if isEmpty}
-        <p class="note">{leftOut.length > 0 ? "No other profit found yet." : "No profit found yet."}{step ? ` Load ${step} next.` : ""}</p>
+        <p class="note">{leftOut.length > 0 || slow > 0 ? "No other profit found yet." : "No profit found yet."}{step ? ` Load ${step} next.` : ""}</p>
     {:else if basis === "held"}
         <p class="note">Profit is over what the gems would sell for.</p>
     {/if}
@@ -133,6 +169,9 @@
     {/if}
     {#if leftOut.length > 0}
         <p class="left-out">You already have a month of copies for sale: {joinSome(leftOut)}.</p>
+    {/if}
+    {#if slow > 0}
+        <p class="slow">Left out {count(slow, "pack")} with a profit if listed. {slow === 1 ? "It sells" : "They sell"} less than once a week.</p>
     {/if}
     <div class="accounts">
         {#each plan as account, i (account.steamId)}
@@ -145,10 +184,10 @@
                 {/if}
                 <div>{count(lines.length, "pack")}{lines.length > 0 ? `, ${count(gems, "gem")}` : ""}</div>
                 {#if lines.some(({isListed}) => !isListed)}
-                    <div class="amount">{formatProfit(bidProfit, currency)} from the saved bids</div>
+                    {@render total(`${formatProfit(bidProfit, currency)} from the saved bids`, lines, false)}
                 {/if}
                 {#if lines.some(({isListed}) => isListed)}
-                    <div class="amount">{formatProfit(listProfit, currency)} if listed</div>
+                    {@render total(`${formatProfit(listProfit, currency)} if listed`, lines, true)}
                 {/if}
                 <div class="note gems">{getGemsNote(account)}</div>
                 {#if lines.length > 0}
@@ -180,6 +219,11 @@
             {getLabel(from)} can trade {count(sacks, "sack")} of gems to {getLabel(to)}.
             {sack.lowestListing > 0 ? `Buying ${sacks === 1 ? "it" : "them"} costs ${formatSacks(sacks)}.` : ""}
         </p>
+        {#if from === accounts[0]!.steamId}
+            <button type="button" class="btn_grey_grey btn_medium send" onclick={() => GemTransfers.open({from, to, kind: "value", amount: sacks * 1000})}>
+                <span>Fill in trade offer</span>
+            </button>
+        {/if}
     {/each}
     {#each plan.filter(account => getMissing(account) > 0) as account (account.steamId)}
         {@const sacks = getMissing(account)}
@@ -222,15 +266,34 @@
     }
 
     li {
+        display: grid;
+        grid-template-columns: 1fr auto auto;
+        align-items: center;
+        gap: 0 12px;
         padding: 6px 0;
         border-top: 1px solid #32363f;
     }
 
-    .line {
+    .notes {
+        grid-column: 1 / -1;
+    }
+
+    .links {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
+        gap: 6px;
+    }
+
+    /* Beside two buttons there's no room for a long name */
+    @media (max-width: 700px) {
+        li {
+            grid-template-columns: 1fr auto;
+        }
+
+        .links {
+            grid-column: 1 / -1;
+            order: 1;
+            margin-top: 6px;
+        }
     }
 
     .pick {
@@ -255,13 +318,12 @@
         color: #a4d007;
     }
 
-    .line > :first-child {
-        min-width: 0;
-        margin-right: auto;
-        overflow-wrap: anywhere;
+    .amount.stale {
+        color: #acb2b8;
     }
 
-    .line .amount, .line .market {
-        flex: none;
+    li > :first-child {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 </style>

@@ -4,7 +4,9 @@ import DOMHelper from "@Content/Modules/DOM/DOMHelper";
 import type {IOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
 import BuyOrders, {type SteamBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import MarketBids from "@Content/Modules/Market/MarketBids";
+import ItemPrices from "@Content/Modules/Market/ItemPrices";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
+import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import {isSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Settings from "@Core/Storage/Settings.svelte";
@@ -14,6 +16,8 @@ export const OrdersChanged = "as_ordersChanged";
 
 /** On the window, after Steam's page loaded other bids or listings for an item than before */
 export const BidsChanged = "as_bidsChanged";
+
+const CommunityAppid = 753;
 
 type OrderEvent = {
     type: "created",
@@ -44,6 +48,10 @@ type ReplyEvent = {
     type: "list",
     reply: {data?: {eResult: number, cTotal: number, rgItems?: Array<{order: SteamBuyOrder}>}|null},
     startedAt: number
+}|{
+    type: "search",
+    reply: {data?: {eResult: number, results?: TMarketSearchAsset[]}|null},
+    startedAt: number
 };
 
 /** Keeps the saved buy orders and bids up to date with what happens on Steam's market pages, without sending anything */
@@ -69,6 +77,10 @@ export default class FBuyOrders extends Feature<Context> {
                 this.#saveBook(event).catch(e => console.error(e));
                 return;
             }
+            if (event.type === "search") {
+                this.#savePrices(event.reply.data?.results ?? [], event.startedAt).catch(e => console.error(e));
+                return;
+            }
             // One after another, an order can be filled right after it's placed
             this.#queue = this.#queue
                 .then(async () => {
@@ -84,6 +96,9 @@ export default class FBuyOrders extends Feature<Context> {
                 .then(hasChanged => hasChanged ? this.#report() : undefined);
         });
         DOMHelper.insertScript("scriptlets/Community/Market/buyOrders.js");
+        MarketPageData.getSearchResults()
+            .then(list => Promise.all(list.map(({results, loadedAt}) => this.#savePrices(results, loadedAt))))
+            .catch(e => console.error(e));
 
         this.#queue = this.#queue.then(() => this.#saveFromPage()).catch(e => console.error(e)).then(() => this.#report());
     }
@@ -95,6 +110,19 @@ export default class FBuyOrders extends Feature<Context> {
     async #saveBook({params: [appid, marketHash], reply, startedAt}: ReplyEvent & {type: "orderbook"}): Promise<void> {
         if (await MarketBids.saveFromReply(Number(appid), marketHash, reply, startedAt)) {
             window.dispatchEvent(new Event(BidsChanged));
+        }
+    }
+
+    /** Of a search on Steam's own page, which can be for any game */
+    async #savePrices(results: TMarketSearchAsset[], loadedAt: number): Promise<void> {
+        const currency = CurrencyManager.storeCurrency;
+        const items = results.filter(({strHash, strMinSellSubtotal, eCurrency, asset_description: item}) =>
+            /^\d+-/.test(strHash ?? "") && typeof strMinSellSubtotal === "string"
+            && (item as {appid?: number}|undefined)?.appid === CommunityAppid
+            && CurrencyManager.currencyIdToCode(eCurrency) === currency
+        );
+        if (items.length > 0) {
+            await ItemPrices.saveFromSearch(items, loadedAt);
         }
     }
 

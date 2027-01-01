@@ -1,7 +1,7 @@
 <script lang="ts">
     import {L} from "@Core/Localization/Localization";
     import {__badge_searchInMarket, __loading, __lowestPrice} from "@Strings/_strings";
-    import {onMount} from "svelte";
+    import {untrack} from "svelte";
     import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
@@ -59,11 +59,17 @@
     const saved = $derived.by(() => card && foils ? foils.getSaved(card.marketHash) : null);
     let isClosed: boolean = $state(false);
 
-    onMount(() => {
+    $effect(() => {
         status.then(market => isClosed = market === "closed");
-        promise = (async () => {
+    });
+
+    $effect(() => {
+        const loading = (async () => {
             const asset = findCardListing(await assets, cardName, foil);
-            if (asset) {
+            if (!asset && card) { // it was for sale in the prices from before
+                listed = undefined;
+                searched = null;
+            } else if (asset) {
                 uriPath = encodeURIComponent(asset.strHash);
                 listed = asset.cSellOrders;
                 searched = Price.parseFromString(asset.strMinSellSubtotal);
@@ -71,6 +77,9 @@
             }
             isFound = true;
         })();
+        if (!untrack(() => isFound)) { // newer prices replace the ones that are shown
+            promise = loading;
+        }
     });
 
     $effect(() => {

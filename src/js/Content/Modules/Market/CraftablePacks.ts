@@ -91,6 +91,17 @@ export default class CraftablePacks {
             }));
     }
 
+    /** The user's other accounts that can craft the pack of this game, and when if one has to wait */
+    static async getOtherCrafters(steamId: string, appid: number): Promise<Array<{label: string, readyAt: number|null}>> {
+        const now = Date.now();
+        return (await this.getOthers(steamId)).flatMap(account => account.packs
+            .filter(pack => pack.appid === appid)
+            .map(({availableAt, readyAt}) => ({
+                label: getAccountLabel(account),
+                readyAt: availableAt !== null && readyAt && readyAt > now ? readyAt : null
+            })));
+    }
+
     /** Null when that isn't known yet. The list can be outdated, so it's no reason to stop the user from trying. */
     static async includes(steamId: string, appid: number): Promise<boolean|null> {
         const packs = (await LocalStorage.get("craftable_packs"))?.[steamId]?.packs;

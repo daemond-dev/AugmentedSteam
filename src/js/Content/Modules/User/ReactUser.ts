@@ -39,7 +39,10 @@ export default class ReactUser implements UserInterface {
     }
 
     get sessionId(): string|null {
-        throw new Error("Not supported");
+        // These pages don't have it as a variable, Steam's own code reads the cookie too.
+        // Not kept, it changes when the user signs in again.
+        const value = document.cookie.match(/(?:^|;\s*)sessionid=([^;]+)/)?.[1];
+        return value ? decodeURIComponent(value) : null;
     }
 }
 

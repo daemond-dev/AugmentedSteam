@@ -1,6 +1,8 @@
 <script lang="ts">
     import {canSelect} from "@Content/Features/Community/Inventory/ManageItems/bulk";
+    import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
     import Price from "@Content/Modules/Currency/Price";
+    import {formatAge, isOld} from "@Content/Modules/Market/age";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import {ItemType, type InventoryItem} from "@Background/Modules/Inventory/_types";
 
@@ -8,16 +10,20 @@
         item: InventoryItem,
         copies: number,
         price: number|null|undefined, // null when none are for sale, undefined when it isn't loaded
+        priceAt: number|null, // when it was loaded, null when it's current
         isWorthMoreAsGems: boolean,
         isWorthMoreOpened: boolean, // a booster pack
+        openedAt: number|null, // when the oldest number for that was loaded
         showGame: boolean,
         isSelected: boolean,
         onselect: (copies: number) => void
     }
 
-    let { item, copies, price, isWorthMoreAsGems, isWorthMoreOpened, showGame, isSelected, onselect }: Props = $props();
+    let { item, copies, price, priceAt, isWorthMoreAsGems, isWorthMoreOpened, openedAt, showGame, isSelected, onselect }: Props = $props();
 
     const isMarketable = $derived(item.assets.some(asset => asset.isMarketable));
+    const now = $derived((void [priceAt, openedAt], Date.now()));
+    const oldest = $derived(getOldest([price ? priceAt : null, isWorthMoreOpened ? openedAt : null]));
 </script>
 
 
@@ -39,6 +45,7 @@
     {#if isWorthMoreOpened}
         <span class="gems">Worth more opened</span>
     {/if}
+    {#if oldest !== null && isOld(oldest, now)}<span class="details">{formatAge(oldest, now)}</span>{/if}
 {/snippet}
 
 <div class="frame">

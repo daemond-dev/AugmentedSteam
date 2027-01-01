@@ -4,7 +4,7 @@ import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
 import type {KeptBid} from "@Content/Modules/Market/MarketBids";
 import type {OwnOrder} from "@Content/Modules/Market/OwnAccounts";
-import {formatAge, FreshAge, isOld} from "@Content/Modules/Market/age";
+import {formatAge, FreshAge, isOld, isStale} from "@Content/Modules/Market/age";
 import checkOrder from "@Content/Modules/Market/orderCheck";
 
 /** Everything that's saved about the bids on one game's cards */
@@ -20,6 +20,7 @@ export interface BadgeBids {
     state: "highest"|"unchecked"|"outbid"|null,
     text: string,
     shortText: string, // for the binder view, where a badge is 160 pixels wide
+    orders: TBuyOrder[], // all it was worked out from
     unchecked: TBuyOrder[], // the ones whose highest bid has to be loaded, only when that decides the state
     checkedAt: number[], // when the bids that decide the state were loaded
     needsItems: "page"|"age"|null, // why it isn't certain which cards the user has: the page shows other ones, or what's saved is too old
@@ -44,7 +45,7 @@ interface Outbid {
     bid: KeptBid
 }
 
-/** Of what's saved, up to a day old */
+/** Of what's saved, however old */
 function getOutbid(orders: TBuyOrder[], getBid: BadgeFacts["getBid"]): Outbid[] {
     return orders.flatMap(order => {
         const bid = getBid(order.marketHash);
@@ -52,13 +53,18 @@ function getOutbid(orders: TBuyOrder[], getBid: BadgeFacts["getBid"]): Outbid[] 
     });
 }
 
+/** When its age has to be shown, or when it's stale */
+function getNextChange({loadedAt, staleAt}: KeptBid, now: number): number {
+    return [loadedAt + FreshAge, staleAt].find(time => time > now) ?? Infinity;
+}
+
 /** A bid that beat the user's can be gone again, so it's loaded again once it's old */
 function getTimes(outbid: Outbid[], now: number): Pick<BadgeBids, "checkedAt"|"changesAt"|"unchecked"> {
     const times = outbid.map(({bid}) => bid.loadedAt);
     return {
-        unchecked: outbid.filter(({bid}) => isOld(bid.loadedAt, now)).map(({order}) => order),
+        unchecked: outbid.filter(({bid}) => isStale(bid, now)).map(({order}) => order),
         checkedAt: times,
-        changesAt: Math.min(Infinity, ...times.filter(time => !isOld(time, now)).map(time => time + FreshAge))
+        changesAt: Math.min(Infinity, ...outbid.map(({bid}) => getNextChange(bid, now)))
     };
 }
 
@@ -89,7 +95,7 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
     if (missing <= 0 || cards.length === 0) {
         return null;
     }
-    const result: BadgeBids = {state: null, text: "", shortText: "", unchecked: [], checkedAt: [], needsItems: null, isMaybeOutbid: false, hasUnknownTypes: false, changesAt: Infinity};
+    const result: BadgeBids = {state: null, text: "", shortText: "", orders: [], unchecked: [], checkedAt: [], needsItems: null, isMaybeOutbid: false, hasUnknownTypes: false, changesAt: Infinity};
 
     const wanted = cards.filter(({order}) => isMissing(order.marketHash));
     const certain = wanted.filter(({isCertain}) => isCertain).map(({order}) => order);
@@ -118,6 +124,7 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
         };
     };
 
+    result.orders = (isMatching ? wanted : cards).map(({order}) => order);
     if (state !== "certain" || certain.length > missing) {
         const list = isMatching ? wanted : cards;
         return {
@@ -129,10 +136,10 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
 
     const checked = certain.map(order => {
         const bid = getBid(order.marketHash);
-        return {order, bid, isFresh: bid !== null && !isOld(bid.loadedAt, now), check: checkOrder(order, {bid})};
+        return {order, bid, isFresh: bid !== null && !isStale(bid, now), check: checkOrder(order, {bid})};
     });
     result.checkedAt = checked.flatMap(({bid}) => bid?.loadedAt ?? []);
-    result.changesAt = Math.min(Infinity, ...checked.filter(({isFresh}) => isFresh).map(({bid}) => bid!.loadedAt + FreshAge));
+    result.changesAt = Math.min(Infinity, ...checked.flatMap(({bid}) => bid ? getNextChange(bid, now) : []));
 
     const outbid = getOutbid(certain, getBid);
     // With every missing card covered, the other orders can't be for cards
@@ -157,12 +164,14 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
     }
 
     const unchecked = checked.filter(({isFresh, check}) => !isFresh || check.isHighest === null);
+    const oldest = Math.min(...result.checkedAt);
+    const age = isOld(oldest, now) ? formatAge(oldest, now) : null;
     if (unchecked.length === 0) {
         return {
             ...result,
             state: "highest",
-            shortText: missing === 1 ? "Highest bid" : `Highest bid on all ${missing}`,
-            text: missing === 1 ? "Highest bid on the missing card" : `Highest bid on all ${missing} missing cards`
+            shortText: age ? `Highest bid ${age}` : missing === 1 ? "Highest bid" : `Highest bid on all ${missing}`,
+            text: `${missing === 1 ? "Highest bid on the missing card" : `Highest bid on all ${missing} missing cards`}${age ? `, checked ${age}` : ""}`
         };
     }
     // The last that's known, when it was the highest bid on all of them

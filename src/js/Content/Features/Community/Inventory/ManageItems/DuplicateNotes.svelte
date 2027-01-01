@@ -7,8 +7,17 @@
 
     const format = (amount: number) => new Price(amount / 100).toString();
     const count = (n: number) => n.toLocaleString("en-US");
-    const {each, bid, forSale, highRatio, isPaid} = $derived(value);
+    const {each, bid, forSale, highRatio, highAt, isPaid} = $derived(value);
     const now = $derived((void value, Date.now()));
+    const getAge = (loadedAt: number|null|undefined) => typeof loadedAt === "number" && isOld(loadedAt, now) ? formatAge(loadedAt, now) : "";
+    const highAge = $derived(getAge(highAt));
+    const ages = $derived.by(() => {
+        const [sales, price, top] = [getAge(each?.salesAt), getAge(each?.listingAt), getAge(bid?.loadedAt)];
+        return [
+            sales && `Sales from ${sales}`,
+            ...price === top ? [price && `Price and bid from ${price}`] : [price && `Price from ${price}`, top && `Bid from ${top}`]
+        ].filter(Boolean).join(" · ");
+    });
 </script>
 
 
@@ -17,12 +26,15 @@
 {/if}
 {#if bid}
     <span class="note">
-        Sell to highest bid: {format(bid.received)}{bid.wanted === null ? "" : ` · ${count(bid.wanted)} wanted`}{isOld(bid.loadedAt, now) ? ` · ${formatAge(bid.loadedAt, now)}` : ""}{bid.isOwn ? " · may be your own" : ""}
+        Sell to highest bid: {format(bid.received)}{bid.wanted === null ? "" : ` · ${count(bid.wanted)} wanted`}{bid.isOwn ? " · may be your own" : ""}
     </span>
+{/if}
+{#if ages}
+    <span class="note">{ages}</span>
 {/if}
 {#if highRatio !== null}
     <span class="high">
-        {isPaid ? "People pay" : "Listed at"} {highRatio.toFixed(1)} times the middle price of its set{isPaid ? "" : ", past sales not loaded"}
+        {isPaid ? "People pay" : "Listed at"} {highRatio.toFixed(1)} times the middle price of its set{isPaid ? "" : ", past sales not loaded"}{highAge && ` · ${highAge}`}
     </span>
 {/if}
 

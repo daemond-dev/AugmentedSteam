@@ -29,25 +29,33 @@ export default class FoilGems {
     error: string|null = $state(null);
 
     readonly #appid: number;
+    readonly #bids: CardBids;
 
     /** @param sack Loaded for the cost of a booster pack */
     constructor(appid: number, assets: Promise<TMarketSearchAsset[]|null>, bids: CardBids, sack: Promise<TMarketBid|null>) {
         this.#appid = appid;
-        this.#start(assets, bids, sack).catch(e => console.error(e));
+        this.#bids = bids;
+        this.#start(assets, sack).catch(e => console.error(e));
     }
 
-    async #start(assets: Promise<TMarketSearchAsset[]|null>, bids: CardBids, sack: Promise<TMarketBid|null>): Promise<void> {
+    async #start(assets: Promise<TMarketSearchAsset[]|null>, sack: Promise<TMarketBid|null>): Promise<void> {
+        const list = await assets;
+        await sack; // it's saved then
+        await this.update(list ?? []);
+    }
+
+    /** Sends nothing */
+    async update(assets: TMarketSearchAsset[]): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
-        const listings = (await assets ?? [])
+        const listings = assets
             .filter(({strHash, eCurrency}) => isFoilHash(strHash) && CurrencyManager.currencyIdToCode(eCurrency) === currency)
             .map(({strHash, strMinSellSubtotal, cSellOrders}): FoilListing => ({
                 marketHash: strHash,
                 price: Math.round((Price.parseFromString(strMinSellSubtotal, currency)?.value ?? 0) * 100),
                 forSale: cSellOrders ?? null,
-                card: bids.add(strHash, null)
+                card: this.#bids.add(strHash, null)
             }))
             .filter(({price}) => price > 0);
-        await sack; // it's saved then
         await this.#refresh(listings);
         this.listings = listings;
     }

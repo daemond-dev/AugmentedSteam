@@ -5,11 +5,11 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import ItemActions, {GemDelay, SellDelay} from "@Content/Modules/Market/ItemActions";
-    import {isOld} from "@Content/Modules/Market/age";
-    import {getCurrent} from "@Content/Modules/Market/bidPrice";
+    import {formatAge, isOld} from "@Content/Modules/Market/age";
+    import {getCurrent, type CurrentItem} from "@Content/Modules/Market/bidPrice";
     import GemValues, {getGemRequests, resolveGemValues, type GemSource} from "@Content/Modules/Market/GemValues";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import MarketBids, {ItemNotFoundError, type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import OwnAccounts, {type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import SignedOutError from "@Content/Modules/Market/SignedOutError";
@@ -62,6 +62,7 @@
     let priceBy: "listing"|"bid" = $state("listing");
     let bids: Record<string, TMarketBid> = $state.raw({});
     let outdatedBids: Record<string, number> = $state.raw({}); // when a bid was loaded that can't be there anymore
+    let last: Record<string, CurrentItem<KeptBid>> = $state.raw({}); // can be months old, only to show with its age
     let ownOrders: ReadonlyMap<string, OwnOrder[]> = $state.raw(new Map());
     let gemValues: Record<string, number> = $state.raw({}); // asked for these items themselves
     let listGems: Record<string, number> = $state.raw({});
@@ -114,6 +115,16 @@
         }
         const bid = bids[hash];
         return bid ? bid.amount || null : undefined;
+    }
+
+    /** What was known before, for an item that has to be loaded before it can be sold. Nothing is sold at this. */
+    function getLastText({hash}: InventoryItem): string {
+        const {bid, listing} = (action === "sell" ? last[hash] : undefined) ?? {};
+        const now = Date.now();
+        const known = priceBy === "bid"
+            ? bid && {loadedAt: bid.loadedAt, text: bid.amount > 0 ? `Highest bid ${format(bid.amount)}` : "No bids"}
+            : listing && {loadedAt: listing.loadedAt, text: listing.price === null ? "None for sale" : `Lowest listing ${format(listing.price)}`};
+        return known && isOld(known.loadedAt, now) ? `${known.text}, ${formatAge(known.loadedAt!, now)}` : "Not loaded";
     }
 
     /** What can keep a sale to the highest bid from going the way it looks */
@@ -274,7 +285,9 @@
         ]);
         ownOrders = orders;
         const now = Date.now();
-        const known = Object.entries(kept).map(([hash, bid]) => ({hash, ...getCurrent(bid, keptPrices[hash], currency)}));
+        const known = Array.from(new Set([...Object.keys(kept), ...Object.keys(keptPrices)]), hash =>
+            ({hash, ...getCurrent(kept[hash], keptPrices[hash], currency)}));
+        last = Object.fromEntries(known.map(({hash, ...item}) => [hash, item]));
         outdatedBids = Object.fromEntries(known.flatMap(({hash, outdatedBidAt}) => outdatedBidAt === null ? [] : [[hash, outdatedBidAt]]));
         bids = {
             // Steam has no market page with these names, so nobody bids on them
@@ -626,7 +639,7 @@
                         <td class="number" colspan={action === "sell" ? 3 : 2}>
                             <span>
                                 {#if quote === undefined}
-                                    Not loaded
+                                    {getLastText(item)}
                                 {:else if action === "gems"}
                                     Worth no gems, left out
                                 {:else}
@@ -673,7 +686,7 @@
                     </span>
                 </button>
             {/if}
-            <span role="status">{progress ?? (isLoading ? "Waiting for your items to load" : "")}</span>
+            <span role="status">{progress ?? (isLoading ? "Waiting for your inventory to load" : "")}</span>
             {#if ready.length > 0 && !task}
                 <button type="button" class="run btn_green_white_innerfade btn_medium"
                         class:btn_disabled={isSettling || isLoading} aria-disabled={isSettling || isLoading}

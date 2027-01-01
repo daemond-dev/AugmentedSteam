@@ -1,22 +1,24 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import {getCurrent, type CurrentItem} from "@Content/Modules/Market/bidPrice";
-import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
+import CardPrices from "@Content/Modules/Market/CardPrices";
+import CardValues, {type KeptCards} from "@Content/Modules/Market/CardValues";
 import ItemPrices, {type KeptPrice, type PackPrice} from "@Content/Modules/Market/ItemPrices";
 import MarketBids, {type KeptBid} from "@Content/Modules/Market/MarketBids";
 import OwnAccounts, {type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
+import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
 
 const CommunityAppid = 753;
 
-/** What was loaded in the last day, by market hash or game. Every number that can be older than an hour says when it was loaded. */
+/** What was loaded, by market hash or game, however long ago. Every number that can be older than an hour says when it was loaded. */
 export interface SavedMarket {
     bids: Record<string, KeptBid>,
     prices: Record<string, KeptPrice>,
     packs: ReadonlyMap<number, PackPrice>,
-    cards: ReadonlyMap<number, {cards: PricedCard[], loadedAt: number}>, // normal ones
+    cards: ReadonlyMap<number, KeptCards>, // normal ones
     recent: Record<string, RecentSales>,
     missing: ReadonlySet<string>, // names Steam doesn't know
-    ownOrders: ReadonlyMap<string, OwnOrder[]>
+    ownOrders: ReadonlyMap<string, OwnOrder[]> // see canBeBid
 }
 
 export const NothingSaved: SavedMarket = {bids: {}, prices: {}, packs: new Map(), cards: new Map(), recent: {}, missing: new Set(), ownOrders: new Map()};
@@ -24,15 +26,28 @@ export const NothingSaved: SavedMarket = {bids: {}, prices: {}, packs: new Map()
 export type CurrentItems = (marketHash: string) => CurrentItem<KeptBid>;
 
 /**
- * What's known about each item of a game now, by market hash. Sends nothing.
+ * What's known about each item of a game now, by market hash. It can be months old, so it's only for what shows the age. Sends nothing.
  * An order can be in another currency than the user's, so a bid is given back in any. The listings are only in the user's.
  */
 export async function getCurrentItems(appid: number): Promise<CurrentItems> {
-    const [bids, prices] = await Promise.all([MarketBids.getAllKept(appid), appid === CommunityAppid ? ItemPrices.getKept() : {}]);
     const currency = CurrencyManager.storeCurrency;
+    const isSteam = appid === CommunityAppid;
+    const [bids, prices, cards, getStaleAge] = await Promise.all([
+        MarketBids.getAllKept(appid),
+        isSteam ? ItemPrices.getKept() : {} as Record<string, KeptPrice>,
+        isSteam ? CardPrices.getKept(currency) : null,
+        getStaleAges(appid)
+    ]);
+    const getPrice = (hash: string): KeptPrice|undefined => {
+        const price = prices[hash];
+        const card = cards?.get(hash);
+        return card && card.loadedAt > (price?.loadedAt ?? 0)
+            ? {value: card.price === null ? null : card.price / 100, forSale: card.price === null ? 0 : null, loadedAt: card.loadedAt, staleAt: card.loadedAt + getStaleAge(hash)}
+            : price;
+    };
     return hash => {
         const bid = bids[hash];
-        const item = getCurrent(bid, (prices as Record<string, KeptPrice>)[hash], currency);
+        const item = getCurrent(bid, getPrice(hash), currency);
         return bid && bid.currency !== currency ? {...item, bid} : item;
     };
 }
@@ -46,7 +61,7 @@ export default async function getSavedMarket(steamId: string): Promise<SavedMark
         CardValues.getKept(),
         SoldCounts.getAllRecent(CommunityAppid),
         MarketBids.getAllMissing(CommunityAppid),
-        OwnAccounts.getOrders(steamId)
+        OwnAccounts.getAllOrders(steamId)
     ]);
     const currency = CurrencyManager.storeCurrency;
     return {

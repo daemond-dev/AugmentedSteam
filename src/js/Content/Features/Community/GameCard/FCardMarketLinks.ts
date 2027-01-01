@@ -20,10 +20,14 @@ import CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
 import CardLockStatus from "@Content/Features/Community/GameCard/Components/CardLockStatus.svelte";
 import CardLocksNote from "@Content/Features/Community/GameCard/Components/CardLocksNote.svelte";
 import CardBids, {type CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
+import CardPricesAge from "@Content/Features/Community/GameCard/Components/CardPricesAge.svelte";
+import SetPrices, {type SetView} from "@Content/Features/Community/GameCard/SetPrices.svelte";
 import {mount} from "svelte";
+import {FreshAge, isOld, KeepAge, StaleAges} from "@Content/Modules/Market/age";
+import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import CardValues from "@Content/Modules/Market/CardValues";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
-import MarketSearch, {MaxResultsPerPage, type TMarketSearch, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
+import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import CardSets, {MaxSize, MinSize} from "@Content/Modules/Market/CardSets";
 import CraftablePacks from "@Content/Modules/Market/CraftablePacks";
@@ -42,6 +46,7 @@ import Settings from "@Core/Storage/Settings.svelte";
 export interface PackCraft {
     gems: number,
     isListed: boolean, // false when Steam didn't offer it to the user the last time
+    others: Array<{label: string, readyAt: number|null}>, // the user's other accounts that can craft it
     sack: Promise<TMarketBid|null>
 }
 
@@ -55,12 +60,11 @@ export interface PackListing {
 /** "unlisted" when nothing is for sale and Steam says it could be, or doesn't know the names on this page */
 export type GameMarketStatus = "open"|"closed"|"unlisted"|"unknown";
 
-interface LoadedPrices {
+export interface LoadedPrices {
     assets: TMarketSearchAsset[],
     loadedAt: number
 }
 
-const MaxAge = 60 * 60 * 1000;
 const ClosedAge = 7 * 24 * 60 * 60 * 1000; // of an empty list, a closed market has nothing new to find
 
 export default class FCardMarketLinks extends Feature<CGameCard> {
@@ -89,10 +93,13 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             this.#saveVisit(assets).catch(e => console.error(e));
         }
         const bids = new CardBids(prices);
-        const status = this.getMarketStatus(assets).catch((e): GameMarketStatus => {
-            console.error(e);
-            return "unknown";
+        const shown = new SetPrices(prices, loaded => this.#getView(loaded, bids), async () => {
+            const loaded = await this.reloadPrices();
+            await bids.setPricesAt(loaded.loadedAt);
+            await foils?.update(loaded.assets);
+            return loaded;
         });
+        const {status} = shown.view;
         const owned = assets.then(list => Array.from(document.querySelectorAll(".badge_card_set_card"))
             .filter(node => !isMissing(node))
             .map(node => {
@@ -107,17 +114,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const ordersLoaded = orders ? this.#loadOrders(orders, status) : Promise.resolve();
         const tasks = document.querySelector(".badge_detail_tasks");
         if (tasks) {
-            mount(MarketNote, {target: tasks, anchor: tasks.firstChild ?? undefined, props: {status}});
+            mount(MarketNote, {target: tasks, anchor: tasks.firstChild ?? undefined, props: {prices: shown, bids}});
         }
-        const pack = assets.then(list => {
-            // Asset names and types are localized, the market hash is always in English
-            const asset = list?.find(asset => asset.strHash.endsWith(" Booster Pack"));
-            return asset ? {
-                bid: bids.add(asset.strHash, null),
-                price: Price.parseFromString(asset.strMinSellSubtotal)?.value ?? 0,
-                forSale: asset.cSellOrders
-            } : null;
-        });
 
         const craft = this.getCraft(setSize, assets).catch(e => {
             console.error(e);
@@ -131,7 +129,6 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             console.error(e);
             return {};
         });
-        const isClosed = status.then(value => value === "closed");
 
         let badgeCompletion: BadgeCompletion|null = null;
         if (CommunityUtils.userIsOwner(this.context.user)) {
@@ -139,6 +136,15 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             if (target) {
                 badgeCompletion = mount(BadgeCompletion, {target}) as BadgeCompletion;
             }
+        }
+        // Below what the missing cards cost
+        const ageTarget = document.querySelector(".badge_content.gamecard_details") ?? tasks;
+        if (ageTarget) {
+            mount(CardPricesAge, {
+                target: ageTarget,
+                anchor: ageTarget === tasks ? tasks?.firstChild ?? undefined : undefined,
+                props: {prices: shown, bids}
+            });
         }
 
         const boosterTargets = [
@@ -155,13 +161,21 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
             const nativeButton = target.querySelector(":scope > a:last-of-type");
             const anchor = nativeButton?.nextSibling ?? undefined;
-            this.#addRemaining(target, anchor, assets, bids, orders, ordersLoaded, status);
-            mount(BoosterPackPrice, {target, anchor, props: {pack}});
+            this.#addRemaining(target, anchor, shown, bids, orders, ordersLoaded);
+            mount(BoosterPackPrice, {target, anchor, props: {
+                get pack() { return shown.view.pack; }
+            }});
             mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
             if (index === 0) {
                 mount(MissingCardBids, {target, anchor, props: {bids, isOwn: CommunityUtils.userIsOwner(this.context.user)}});
             }
-            mount(BoosterPackBid, {target, props: {bids, orders, pack, sales, isClosed}}); // on its own line, both show the same bid
+            mount(BoosterPackBid, {target, props: {
+                bids,
+                orders,
+                sales,
+                get pack() { return shown.view.pack; },
+                get isClosed() { return shown.view.isClosed; }
+            }}); // on its own line, both show the same bid
             if (index === 0) {
                 mount(BoosterPackCraftNote, {target, props: {craft}});
                 if (foils) {
@@ -190,8 +204,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     appid: this.context.appid,
                     cardName,
                     foil: this.context.isFoil,
-                    assets,
-                    status,
+                    get assets() { return shown.view.assets; },
+                    get status() { return shown.view.status; },
                     bids,
                     orders,
                     foils: this.context.isFoil ? foils : null,
@@ -208,6 +222,24 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
 
         this.#addLocks(assets); // below the prices
+    }
+
+    #getView(prices: Promise<LoadedPrices|null>, bids: CardBids): SetView {
+        const assets = prices.then(loaded => loaded?.assets ?? null);
+        const status = this.getMarketStatus(prices).catch((e): GameMarketStatus => {
+            console.error(e);
+            return "unknown";
+        });
+        const pack = assets.then(list => {
+            // Asset names and types are localized, the market hash is always in English
+            const asset = list?.find(asset => asset.strHash.endsWith(" Booster Pack"));
+            return asset ? {
+                bid: bids.add(asset.strHash, null),
+                price: Price.parseFromString(asset.strMinSellSubtotal)?.value ?? 0,
+                forSale: asset.cSellOrders
+            } : null;
+        });
+        return {assets, status, pack, isClosed: status.then(value => value === "closed")};
     }
 
     /** The page with all badges doesn't say which cards are missing, so it shows what they cost with this */
@@ -289,11 +321,10 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
     #addRemaining(
         target: Element,
         anchor: Node|undefined,
-        assets: Promise<TMarketSearchAsset[]|null>,
+        shown: SetPrices,
         bids: CardBids,
         orders: GameOrders|null,
-        ordersLoaded: Promise<void>,
-        status: Promise<GameMarketStatus>
+        ordersLoaded: Promise<void>
     ): void {
         const link = target.querySelector<HTMLAnchorElement>(':scope > a[href*="/market/multibuy"]');
         if (!link) {
@@ -303,22 +334,32 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         const quantities = searchParams.getAll("qty[]");
         const hashes = searchParams.getAll("items[]").filter((_, i) => Number(quantities[i] ?? 1) > 0);
         if (hashes.length > 0) {
-            mount(BidRemaining, {target, anchor, props: {link, hashes, assets, bids, orders, ordersLoaded, status}});
+            mount(BidRemaining, {target, anchor, props: {
+                link,
+                hashes,
+                bids,
+                orders,
+                ordersLoaded,
+                get assets() { return shown.view.assets; },
+                get status() { return shown.view.status; }
+            }});
         }
     }
 
     /** Only sends a request when nothing of the game is for sale and it isn't known why */
-    private async getMarketStatus(assetsPromise: Promise<TMarketSearchAsset[]|null>): Promise<GameMarketStatus> {
+    private async getMarketStatus(prices: Promise<LoadedPrices|null>): Promise<GameMarketStatus> {
         const {appid} = this.context;
-        const assets = await assetsPromise;
-        if (!assets) {
+        const loaded = await prices;
+        if (!loaded) {
             return "unknown"; // couldn't be loaded
         }
-        if (assets.length > 0) {
-            return "open";
-        }
-        if ((await GameMarkets.getSaved()).get(appid) === false) {
+        const hasListings = loaded.assets.length > 0;
+        // It can have closed since old prices were loaded
+        if ((!hasListings || isOld(loaded.loadedAt, Date.now())) && (await GameMarkets.getSaved()).get(appid) === false) {
             return "closed";
+        }
+        if (hasListings) {
+            return "open";
         }
 
         // Steam only knows the English names, and a renamed game's pack keeps its old one. One of these is usually right.
@@ -349,9 +390,11 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         if (!user.isSignedIn || setSize < MinSize || setSize > MaxSize || await CardSets.isSaleEvent(appid)) {
             return null;
         }
+        const isListed = await CraftablePacks.includes(user.steamId, appid) !== false;
         return {
             gems: Math.round(GemsPerSet / setSize),
-            isListed: await CraftablePacks.includes(user.steamId, appid) !== false,
+            isListed,
+            others: isListed ? [] : await CraftablePacks.getOtherCrafters(user.steamId, appid),
             sack: this.fetchSack(assets)
         };
     }
@@ -367,75 +410,92 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
     }
 
+    private get cacheKey(): string {
+        return [this.context.appid, CurrencyManager.storeCurrency, this.context.language?.name].join("/");
+    }
+
+    /** Old ones are better than none when new ones can't be loaded, the page shows their age */
     private async fetchPrices(): Promise<LoadedPrices|null> {
-        const language = this.context.language?.name;
+        const getCurrent = async () => {
+            const saved = await this.getSavedPrices();
+            return saved && await this.isCurrent(saved) ? saved : null;
+        };
+        try {
+            return await getCurrent() ?? await this.lockPrices(async () => await getCurrent() ?? await this.loadPrices());
+        } catch (e) {
+            console.error(e);
+            return this.getSavedPrices();
+        }
+    }
+
+    /** When the user asks for newer ones */
+    private reloadPrices(): Promise<LoadedPrices> {
+        return this.lockPrices(async () => {
+            const saved = await this.getSavedPrices();
+            return saved && !isOld(saved.loadedAt, Date.now()) ? saved : this.loadPrices(); // another tab can have loaded them
+        });
+    }
+
+    /** The normal and the foil badge can be opened in two tabs at once. The second one waits until the first one saved the prices. */
+    private async lockPrices(callback: () => Promise<LoadedPrices>): Promise<LoadedPrices> {
+        return await navigator.locks.request(`as_set_prices/${this.cacheKey}`, callback);
+    }
+
+    private async getSavedPrices(): Promise<LoadedPrices|null> {
+        const saved = (await LocalStorage.get("set_prices"))?.[this.cacheKey];
+        const loadedAt = (saved?.expiry ?? 0) - FreshAge;
+        return saved && loadedAt > Date.now() - KeepAge ? {assets: saved.data, loadedAt} : null;
+    }
+
+    /** Until the card that sells most often should be loaded again */
+    private async isCurrent({assets, loadedAt}: LoadedPrices): Promise<boolean> {
+        const now = Date.now();
+        if (assets.length === 0) {
+            const isClosed = (await GameMarkets.getSaved()).get(this.context.appid) === false;
+            return !isOld(loadedAt, now, isClosed ? ClosedAge : StaleAges.daily);
+        }
+        const getStaleAge = await getStaleAges(753);
+        return !isOld(loadedAt, now, Math.min(...assets.map(({strHash}) => getStaleAge(strHash))));
+    }
+
+    private async loadPrices(): Promise<LoadedPrices> {
         const search = {
             appids: [this.context.appid],
             types: ["item_class_2", "item_class_5"], // trading card, booster pack
             count: MaxResultsPerPage,
-            language
+            language: this.context.language?.name
         };
+        const {total, results} = await MarketSearch.loadPage(search, 0);
 
-        const cacheKey = [this.context.appid, CurrencyManager.storeCurrency, language].join("/");
-        // The normal and the foil badge can be opened in two tabs at once. The second one waits until the first one saved the prices.
-        return await this.getSavedPrices(cacheKey)
-            ?? await navigator.locks.request(`as_set_prices/${cacheKey}`, async () =>
-                await this.getSavedPrices(cacheKey) ?? await this.loadPrices(search, cacheKey));
-    }
-
-    private async getSavedPrices(cacheKey: string): Promise<LoadedPrices|null> {
-        const cached = (await LocalStorage.get("set_prices"))?.[cacheKey];
-        if (cached && (cached.expiry > Date.now()
-            || (this.isKeptEmpty(cached) && (await GameMarkets.getSaved()).get(this.context.appid) === false))) {
-            this.message("Prices fetched from cache");
-            return {assets: cached.data, loadedAt: cached.expiry - MaxAge};
-        }
-        return null;
-    }
-
-    private async loadPrices(search: TMarketSearch, cacheKey: string): Promise<LoadedPrices|null> {
-        try {
-            const {total, results} = await MarketSearch.loadPage(search, 0);
-
-            // One page is enough for cards, foils and a booster pack, unless Steam returns fewer than asked for
-            if (results.length > 0 && results.length < total) {
-                try {
-                    results.push(...(await MarketSearch.loadPage(search, results.length)).results);
-                } catch (e) {
-                    console.error(e);
-                    return {assets: results, loadedAt: Date.now()}; // usable, but don't cache an incomplete list
-                }
+        // One page is enough for cards, foils and a booster pack, unless Steam returns fewer than asked for
+        if (results.length > 0 && results.length < total) {
+            try {
+                results.push(...(await MarketSearch.loadPage(search, results.length)).results);
+            } catch (e) {
+                console.error(e);
+                return {assets: results, loadedAt: Date.now()}; // usable, but don't cache an incomplete list
             }
-
-            this.message("Prices fetched from market");
-            const loadedAt = Date.now();
-            await this.savePrices(cacheKey, results, loadedAt);
-            return {assets: results, loadedAt};
-        } catch (e) {
-            console.error(e);
         }
 
-        // TODO should cache unsuccsseful requests too?
-        return null;
+        this.message("Prices fetched from market");
+        const loadedAt = Date.now();
+        await this.savePrices(results, loadedAt);
+        return {assets: results, loadedAt};
     }
 
-    private isKeptEmpty({data, expiry}: {data: unknown[], expiry: number}): boolean {
-        return data.length === 0 && expiry - MaxAge + ClosedAge > Date.now();
-    }
-
-    private async savePrices(cacheKey: string, results: TMarketSearchAsset[], loadedAt: number): Promise<void> {
+    private async savePrices(results: TMarketSearchAsset[], loadedAt: number): Promise<void> {
         try {
             // Badge pages of other games write to the same list
             await navigator.locks.request("as_set_prices", async () => {
                 const saved = Object.fromEntries(
                     Object.entries(await LocalStorage.get("set_prices") ?? {})
-                        .filter(([, entry]) => entry.expiry > loadedAt || this.isKeptEmpty(entry))
+                        .filter(([, {expiry}]) => expiry - FreshAge > loadedAt - KeepAge)
                 );
-                saved[cacheKey] = {
+                saved[this.cacheKey] = {
                     data: results.map(({asset_description: {market_name}, eCurrency, strHash, strMinSellSubtotal, cSellOrders}) => (
                         {asset_description: {market_name}, eCurrency, strHash, strMinSellSubtotal, cSellOrders}
                     )),
-                    expiry: loadedAt + MaxAge
+                    expiry: loadedAt + FreshAge
                 };
                 await LocalStorage.set("set_prices", saved);
             });

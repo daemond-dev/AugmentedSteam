@@ -3,9 +3,12 @@ import {getMiddle, isHighPrice, MinToCompare} from "@Content/Features/Community/
 import {
     countCopies, type Duplicate, getOwnedCards, type ItemGroup
 } from "@Content/Features/Community/Inventory/ManageItems/itemList";
+import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
 import {getReceivedFor} from "@Content/Features/Community/BoosterCreator/packList";
 import type {ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
+import {isStale} from "@Content/Modules/Market/age";
 import {getCurrent} from "@Content/Modules/Market/bidPrice";
+import {canBeBid} from "@Content/Modules/Market/OwnAccounts";
 import {getReceived} from "@Content/Modules/Market/profit";
 import {MaxLevel} from "@Content/Modules/Community/BadgeLevels";
 import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
@@ -18,6 +21,9 @@ import {MinSales} from "@Content/Modules/Market/SoldCounts";
 interface SalePrice {
     received: number,
     isSure: boolean // false when only the lowest listing or only past sales are known. It can sell for less than that.
+    loadedAt: number|null, // the oldest number it comes from, null when that was just loaded
+    salesAt: number|null, // and each of them
+    listingAt: number|null
 }
 
 /** What the extra copies of one item bring */
@@ -26,7 +32,7 @@ export interface DuplicateValue {
     afterBadge: number|null, // null when that count isn't known, or when the item isn't for a badge
     isBadgeUnknown: boolean, // the first of those two
     each: SalePrice|null, // null when there's no price
-    needsPrice: boolean, // not loaded, and past sales don't give one either
+    needsPrice: boolean, // not loaded or too old, and past sales don't give one either
     forSale: number|null,
     bid: {
         received: number,
@@ -37,6 +43,7 @@ export interface DuplicateValue {
         loadedAt: number
     }|null,
     highRatio: number|null, // times the middle price of its set, only when it's far above
+    highAt: number|null, // when the oldest price for that was loaded
     isPaid: boolean // people paid that much
 }
 
@@ -47,20 +54,26 @@ export interface SetValue {
     missing: number, // different cards
     missingListed: number, // the ones that are for sale
     missingCost: number,
-    loadedAt: number
+    loadedAt: number // the oldest number
 }
 
 /**
  * The lower one of what people paid lately and the lowest listing. Nobody pays more than the listing.
- * @param listing Null when nobody is selling one, undefined when it isn't loaded
+ * @param listing Null when it isn't loaded, its price is null when nobody is selling one
  */
-function getSalePrice(hash: string, listing: number|null|undefined, {recent}: SavedMarket): SalePrice|null {
+function getSalePrice(hash: string, listing: {price: number|null, loadedAt: number|null}|null, {recent}: SavedMarket): SalePrice|null {
     const sales = recent[hash];
     const usual = sales && sales.longCount >= MinSales ? sales.expected : null;
     if (usual !== null) {
-        return {received: getReceived(Math.min(usual, listing ?? Infinity)), isSure: listing !== undefined};
+        return {
+            received: getReceived(Math.min(usual, listing?.price ?? Infinity)),
+            isSure: listing !== null,
+            loadedAt: getOldest([sales!.loadedAt, listing?.loadedAt]),
+            salesAt: sales!.loadedAt ?? null,
+            listingAt: listing?.loadedAt ?? null
+        };
     }
-    return listing === null || listing === undefined ? null : {received: getReceived(listing), isSure: false};
+    return typeof listing?.price === "number" ? {received: getReceived(listing.price), isSure: false, loadedAt: listing.loadedAt, salesAt: null, listingAt: listing.loadedAt} : null;
 }
 
 function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: ItemPriceMap, market: SavedMarket): DuplicateValue {
@@ -72,7 +85,8 @@ function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: It
 
     const price = prices[hash];
     const {bid: saved, listing} = getCurrent(market.bids[hash], market.prices[hash], null);
-    const cards = market.cards.get(appid)?.cards ?? [];
+    const game = market.cards.get(appid);
+    const cards = game?.cards ?? [];
     const card = cards.find(card => card.hash === hash);
 
     let bid: DuplicateValue["bid"] = null;
@@ -85,12 +99,13 @@ function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: It
             wanted: saved.wanted ?? null,
             afterOne: getTotal(afterOne),
             afterBadge: afterBadge === null ? null : getTotal(afterBadge),
-            isOwn: (market.ownOrders.get(hash) ?? []).some(({price, currency}) => price === saved.amount && currency === saved.currency),
+            isOwn: (market.ownOrders.get(hash) ?? []).some(order => canBeBid(order, saved)),
             loadedAt: saved.loadedAt
         };
     }
 
     let highRatio: number|null = null;
+    let highAt: number|null = null;
     let isPaid = false;
     if (card && cards.length >= MinToCompare) {
         const middle = getMiddle(cards.map(({price}) => price));
@@ -100,14 +115,22 @@ function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: It
         if (isHighPrice(counted, middle)) {
             highRatio = counted / middle;
             isPaid = paid !== null;
+            highAt = getOldest([game?.loadedAt, sales?.loadedAt]);
         }
     }
 
-    const each = sellable === 0 ? null : getSalePrice(hash, typeof price === "number" ? Math.round(price * 100) : price, market);
+    // Without a current price an older one is shown with its age
+    const known = price === undefined ? listing : {price: price === null ? null : Math.round(price * 100), loadedAt: null};
+    const each = sellable === 0 ? null : getSalePrice(hash, known, market);
+    const now = Date.now();
+    const staleAt = listing?.isFromBid ? saved?.listingStaleAt : market.prices[hash]?.staleAt;
+    const hasPrice = known !== null && staleAt !== undefined && !isStale({staleAt}, now);
+    const sales = market.recent[hash];
+    const hasSales = sales !== undefined && sales.longCount >= MinSales && sales.expected !== null && !isStale({staleAt: sales.staleAt ?? Infinity}, now);
     return {
-        afterOne, afterBadge, bid, highRatio, isPaid, each,
+        afterOne, afterBadge, bid, highRatio, highAt, isPaid, each,
         isBadgeUnknown: typeof extraAfterBadge === "string",
-        needsPrice: sellable > 0 && price === undefined && each === null,
+        needsPrice: sellable > 0 && price === undefined && !hasPrice && !hasSales,
         forSale: listing?.forSale ?? null
     };
 }
@@ -142,11 +165,13 @@ export interface DuplicateTotals {
     pricedBadge: number, // copies
     withoutBadge: number, // different items with a price that afterBadge leaves out, because their count isn't known
     isSure: boolean,
+    oldestOne: number|null, // when the oldest number in each of the two was loaded
+    oldestBadge: number|null,
     needsPrice: number // different items
 }
 
 export function getTotals(values: Iterable<DuplicateValue>): DuplicateTotals {
-    const totals: DuplicateTotals = {afterOne: 0, afterBadge: null, unpricedOne: 0, unpricedBadge: 0, pricedBadge: 0, withoutBadge: 0, isSure: true, needsPrice: 0};
+    const totals: DuplicateTotals = {afterOne: 0, afterBadge: null, unpricedOne: 0, unpricedBadge: 0, pricedBadge: 0, withoutBadge: 0, isSure: true, oldestOne: null, oldestBadge: null, needsPrice: 0};
     for (const {each, needsPrice, afterOne, afterBadge, isBadgeUnknown} of values) {
         totals.needsPrice += Number(needsPrice);
         if (each) {
@@ -162,6 +187,12 @@ export function getTotals(values: Iterable<DuplicateValue>): DuplicateTotals {
             }
             totals.withoutBadge += Number(isBadgeUnknown);
             totals.isSure &&= each.isSure;
+            if (afterOne > 0) {
+                totals.oldestOne = getOldest([totals.oldestOne, each.loadedAt]);
+            }
+            if (afterBadge) {
+                totals.oldestBadge = getOldest([totals.oldestBadge, each.loadedAt]);
+            }
         }
     }
     return totals;
@@ -184,7 +215,7 @@ export function getSetValue(
     const held = items
         .filter(({hash, type}) => type === ItemType.TradingCard && owned.has(hash))
         .filter(item => countCopies(item, {marketableOnly: true}) > 0)
-        .map(({hash}) => getSalePrice(hash, listings.get(hash) ?? null, market))
+        .map(({hash}) => getSalePrice(hash, {price: listings.get(hash) ?? null, loadedAt: game.loadedAt}, market))
         .filter(price => price !== null);
     const missing = game.cards.filter(({hash}) => !owned.has(hash));
     if (held.length === 0 || missing.length > setSize - owned.size) {
@@ -197,6 +228,6 @@ export function getSetValue(
         missing: setSize - owned.size,
         missingListed: missing.length,
         missingCost: missing.reduce((sum, {price}) => sum + price, 0),
-        loadedAt: game.loadedAt
+        loadedAt: getOldest([game.loadedAt, ...held.map(({loadedAt}) => loadedAt)])!
     };
 }

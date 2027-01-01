@@ -1,12 +1,13 @@
 <script lang="ts">
-    import loadBooks, {getBookKey, type BookItem} from "@Content/Modules/Market/loadBooks";
+    import {sortByNeed, type CheckItem} from "@Content/Features/Community/Market/checkItems";
+    import loadBooks, {getBookKey} from "@Content/Modules/Market/loadBooks";
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {onMount} from "svelte";
 
     interface Props {
         what: "bids"|"prices",
-        items: BookItem[], // the ones without a current answer, can have the same item several times
+        items: CheckItem[], // the ones without a current answer, can have the same item several times
         onupdate: () => Promise<void> // after each request
     }
 
@@ -17,7 +18,7 @@
     let useless: Set<string> = $state.raw(new Set());
     let abort: AbortController|null = null;
 
-    const wanted = $derived.by(() => Array.from(new Map(items.map(item => [getBookKey(item), item])).values())
+    const wanted = $derived.by(() => Array.from(new Map(sortByNeed(items).map(item => [getBookKey(item), item])).values())
         .filter(item => !useless.has(getBookKey(item))));
     const text = $derived.by(() => {
         const count = wanted.length;

@@ -5,6 +5,8 @@ import type {Purchase} from "@Content/Modules/Market/Purchases";
 /** How old something may be that says which cards the user has, when the page only shows a few of them */
 export const CardsAge = 24 * 60 * 60 * 1000;
 
+const CostsAge = 7 * CardsAge; // the same for what the missing ones cost
+
 /** A badge that can still be made, as the page shows it */
 export interface BadgeRow {
     appid: number,
@@ -24,13 +26,25 @@ export interface CardSources {
 }
 
 /** Which cards of a badge the user doesn't have */
-export interface BadgeCards {
+interface FoundCards {
     state: "certain"|"age"|"page", // the others: what's saved is too old, or doesn't agree with the page
     missing: number, // also without the ones bought since the page was made
     isNewer: boolean, // fewer are missing than the page says
     isMissing: (marketHash: string) => boolean, // only for cards
     hashes: string[]|null, // all of them, when their names are known
     changesAt: number // when it isn't certain anymore
+}
+
+export interface BadgeCards extends FoundCards {
+    at: number // when what it comes from was saved
+}
+
+/**
+ * What the missing cards cost is shown for longer than the user's bids on them. Only a card that was traded for another one makes it wrong,
+ * the page still has the number of cards.
+ */
+export function canPrice({state, at}: BadgeCards, now: number): boolean {
+    return state === "certain" || (state === "age" && at > now - CostsAge);
 }
 
 /**
@@ -73,7 +87,7 @@ function getBoughtBetween(purchases: Purchase[], pageTimes: number[], savedAt: n
 }
 
 /** The saved items with what was bought since. The pictures notice a card that was traded for another one. */
-function fromItems(row: BadgeRow, items: InventoryItem[], itemsAt: number, purchases: Purchase[], pageTimes: number[]): BadgeCards|null {
+function fromItems(row: BadgeRow, items: InventoryItem[], itemsAt: number, purchases: Purchase[], pageTimes: number[]): FoundCards|null {
     const owned = new Set(items.map(({hash}) => getPlainHash(hash)));
     const icons = new Set(items.map(({icon}) => icon));
     const changesAt = showsAll(row) ? Infinity : itemsAt + CardsAge;
@@ -112,12 +126,12 @@ function fromItems(row: BadgeRow, items: InventoryItem[], itemsAt: number, purch
 }
 
 /** The badge page of this game, the last time it was open */
-function fromVisit(row: BadgeRow, {at: visitedAt, size, missing}: BadgeVisit, purchases: Purchase[], pageTimes: number[]): BadgeCards|null {
+function fromVisit(row: BadgeRow, {at: visitedAt, size, missing}: BadgeVisit, purchases: Purchase[], pageTimes: number[]): FoundCards|null {
     if (size !== row.size) {
         return null;
     }
     const without = (cards: typeof missing, hashes: Set<string>) => cards.filter(({hash}) => !hashes.has(hash));
-    const getResult = (cards: typeof missing, isNewer: boolean, changesAt: number): BadgeCards => {
+    const getResult = (cards: typeof missing, isNewer: boolean, changesAt: number): FoundCards => {
         const hashes = cards.map(({hash}) => hash);
         return {
             state: "certain",
@@ -153,7 +167,10 @@ export default function findCards(row: BadgeRow, {items, itemsAt, visit, purchas
     const results = [
         {at: itemsAt, get: () => items && fromItems(row, items, itemsAt, purchases, pageTimes)},
         {at: visit?.at ?? 0, get: () => visit && fromVisit(row, visit, purchases, pageTimes)}
-    ].sort((a, b) => b.at - a.at).map(({get}) => get()).filter(result => result !== null);
+    ].sort((a, b) => b.at - a.at).flatMap(({at, get}) => {
+        const result = get();
+        return result ? [{...result, at}] : [];
+    });
     const old = results[0];
     return results.find(({changesAt}) => changesAt > now)
         ?? (old ? {...old, state: "age", changesAt: Infinity} : { // only newer items or another visit change that
@@ -162,6 +179,7 @@ export default function findCards(row: BadgeRow, {items, itemsAt, visit, purchas
             isNewer: false,
             isMissing: () => true,
             hashes: null,
-            changesAt: Infinity
+            changesAt: Infinity,
+            at: 0
         });
 }

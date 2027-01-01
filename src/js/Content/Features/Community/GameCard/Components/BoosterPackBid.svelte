@@ -63,9 +63,10 @@
     </div>
     {@const {pack: order} = orders}
     {#await Promise.all([packPromise, sales, isClosed]) then [item, recent, closed]}
-        {@const expected = recent[order.marketHash]?.expected}
-        <OrderStatus {order} bid={item?.bid.marketHash === order.marketHash ? item.bid.bid : null} isClosed={closed} loadedAt={orders.loadedAt}
-                     usual={expected ? {amount: expected, currency: CurrencyManager.storeCurrency} : null} />
+        {@const sold = recent[order.marketHash]}
+        {@const pack = item?.bid.marketHash === order.marketHash ? item.bid : null}
+        <OrderStatus {order} bid={pack?.bid ?? null} isClosed={closed} loadedAt={orders.loadedAt}
+                     usual={sold?.expected ? {amount: sold.expected, currency: CurrencyManager.storeCurrency, loadedAt: sold.loadedAt} : null} />
     {/await}
 {/if}
 
