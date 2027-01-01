@@ -76,11 +76,11 @@
 
     function getGemsNote({balance, missing, spare}: PlanAccount): string {
         if (!balance) {
-            return "How many gems it has isn't known yet. Open this page with this account once.";
+            return "Gems not known yet. Open this page with this account once.";
         }
         const left = missing! > 0 ? `${count(missing!, "sack")} short` : spare! > 0 ? `${count(spare!, "sack")} to spare` : "enough for this plan";
-        return `Has ${balance.tradable.toLocaleString("en-US")} gems that can be traded, ${left}.`
-            + (balance.untradable > 0 ? ` Another ${balance.untradable.toLocaleString("en-US")} can't be traded, and a pack made with those can't be sold while that lasts.` : "");
+        return `${balance.tradable.toLocaleString("en-US")} tradable gems, ${left}.`
+            + (balance.untradable > 0 ? ` Packs made with the other ${balance.untradable.toLocaleString("en-US")} can't be sold yet.` : "");
     }
 
     /** What's still missing after the sacks that another account can spare */
@@ -123,12 +123,11 @@
 <section class="plan" aria-labelledby="as-craft-plan">
     <h4 id="as-craft-plan">Packs to craft today</h4>
     {#if isEmpty}
-        <p class="note">{leftOut.length > 0 ? "No other pack that can be crafted today shows a profit yet." : "No pack that can be crafted today shows a profit yet."}{step ? ` Load ${step} to check more packs.` : ""}</p>
+        <p class="note">{leftOut.length > 0 ? "No other profit found yet." : "No profit found yet."}{step ? ` Load ${step} next.` : ""}</p>
     {:else}
         <p class="note">
-            These show a profit at the saved prices. Each account can craft a game once a day.
-            A game is only there for both when the market takes both packs.
-            {basis === "bid" ? "The gems are priced at a sack bid that has to be filled first." : basis === "held" ? "The profit is over what the gems would sell for." : ""}
+            Each account can craft a game once a day.
+            {basis === "bid" ? "Your sack bid has to fill first." : basis === "held" ? "Profit is over what the gems would sell for." : ""}
         </p>
     {/if}
     {#if ready.length > 0}
@@ -137,7 +136,7 @@
         </p>
     {/if}
     {#if leftOut.length > 0}
-        <p class="left-out">Left out because your accounts had enough for sale for a month: {joinSome(leftOut)}.</p>
+        <p class="left-out">You already have a month of copies for sale: {joinSome(leftOut)}.</p>
     {/if}
     <div class="accounts">
         {#each plan as account, i (account.steamId)}
@@ -146,14 +145,14 @@
             <div class="crafter" data-account={steamId}>
                 <h5>{getLabel(steamId)}{i === 0 ? " (signed in)" : ""}</h5>
                 {#if seen !== undefined}
-                    <div class="note">Seen {formatAge(seen, now)}. It can have other gems and packs by now.</div>
+                    <div class="note">Seen {formatAge(seen, now)}</div>
                 {/if}
                 <div>{count(lines.length, "pack")}{lines.length > 0 ? `, ${count(gems, "gem")}` : ""}</div>
                 {#if lines.some(({isListed}) => !isListed)}
                     <div class="amount">{formatProfit(bidProfit, currency)} from the saved bids</div>
                 {/if}
                 {#if lines.some(({isListed}) => isListed)}
-                    <div class="amount">{formatProfit(listProfit, currency)} if listed, once somebody buys them</div>
+                    <div class="amount">{formatProfit(listProfit, currency)} if listed</div>
                 {/if}
                 <div class="note gems">{getGemsNote(account)}</div>
                 {#if lines.length > 0}
@@ -182,16 +181,15 @@
     </div>
     {#each moves as {from, to, sacks} (from + to)}
         <p class="sacks">
-            {getLabel(from)} can spare {count(sacks, "sack")} of gems for {getLabel(to)}. A trade costs nothing.
-            {sack.lowestListing > 0 ? `Buying ${sacks === 1 ? "it" : "them"} costs ${formatSacks(sacks)} at the lowest listing.` : ""}
+            {getLabel(from)} can trade {count(sacks, "sack")} of gems to {getLabel(to)}.
+            {sack.lowestListing > 0 ? `Buying ${sacks === 1 ? "it" : "them"} costs ${formatSacks(sacks)}.` : ""}
         </p>
     {/each}
     {#each plan.filter(account => getMissing(account) > 0) as account (account.steamId)}
         {@const sacks = getMissing(account)}
         <p class="sacks">
-            {getLabel(account.steamId)} {moves.some(({to}) => to === account.steamId) ? "still needs" : "needs"} {count(sacks, "more sack")} of gems.
-            {sack.lowestListing > 0 ? `${sacks === 1 ? "It costs" : "They cost"} ${formatSacks(sacks)} at the lowest listing.` : ""}
-            Gems from a sack bought on the market can't be traded for 7 days, and a pack made with them can't be sold until then.
+            {getLabel(account.steamId)} {moves.some(({to}) => to === account.steamId) ? "still needs" : "needs"} {count(sacks, "more sack")} of gems{sack.lowestListing > 0 ? `, ${formatSacks(sacks)} at the lowest listing` : ""}.
+            Bought gems and packs made with them are locked for 7 days.
         </p>
     {/each}
 </section>

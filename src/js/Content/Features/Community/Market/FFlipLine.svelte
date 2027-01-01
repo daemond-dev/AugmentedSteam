@@ -35,10 +35,9 @@
 
 <div class="as-flip" bind:this={node}>
     {#if profit}
-        <div title="What you receive after fees, minus the bid. The sale is counted at what people usually paid, or at the lowest listing when that's lower.">
-            Buy at a bid of {buy} and sell at {sell}: <span class:profit={profit.isPositive}>{profit.text}</span> after fees
-        </div>
-        <div>Steam doesn't let you sell it again for 7 days.</div>
+        <div><strong class:profit={profit.isPositive}>{profit.text}</strong> after fees</div>
+        <div>Bid {buy}, sell at {sell}, {sell === usual ? "the usual price" : "the lowest listing"}</div>
+        <div>You can't sell it again for 7 days.</div>
     {:else}
         <div>
             {#if usual}
@@ -52,7 +51,7 @@
                 The lowest listing is {listing}.
             {/if}
             {#if !bid}
-                Nobody has a buy order for this item.
+                No buy orders for this item.
             {:else if !usual}
                 The highest bid is {bid}.
             {/if}
@@ -62,18 +61,18 @@
         <div>The highest bid may be from one of your accounts.</div>
     {/if}
     {#if count > 0}
-        <div>{count.toLocaleString("en-US")} sold in 30 days</div>
+        <div>Sold in 30 days: {count.toLocaleString("en-US")}</div>
         {#if forSale !== null && forSale > 0}
-            <div title="At any price. A new listing at the lowest price sells after the ones that are there.">{forSale.toLocaleString("en-US")} for sale, enough for {getDays(forSale)}</div>
+            <div>For sale: {forSale.toLocaleString("en-US")}, {getDays(forSale)} of sales</div>
         {/if}
         {#if wanted !== null && wanted > 0}
-            <div title="At any price. A bid over the highest one is filled before these.">{wanted.toLocaleString("en-US")} wanted, as many as sell in {getDays(wanted)}</div>
+            <div>Wanted: {wanted.toLocaleString("en-US")}, {getDays(wanted)} of sales</div>
         {/if}
     {:else}
         <div>None sold in 30 days</div>
     {/if}
     {#if own}
-        <div>You had {own.copies.toLocaleString("en-US")} for sale when your items were loaded, {formatAge(own.loadedAt, Date.now())}</div>
+        <div>You had {own.copies.toLocaleString("en-US")} for sale {formatAge(own.loadedAt, Date.now())}</div>
     {/if}
 </div>
 
@@ -85,6 +84,10 @@
         display: flex;
         flex-direction: column;
         justify-content: flex-end;
+    }
+
+    strong {
+        font-weight: 700;
     }
 
     .profit {

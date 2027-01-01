@@ -173,7 +173,7 @@
             return "";
         }
         const which = sellable > 0 ? `${copies - sellable} of them can't be sold right now.` : copies === 1 ? "It can't be sold right now." : "None of them can be sold right now.";
-        return `${which} Cards from a pack like that may have to wait too.`;
+        return `${which} Cards from it may be locked too.`;
     }
 </script>
 
@@ -181,9 +181,9 @@
 {#if packs.length === 0}
     <p>You don't have any booster packs.</p>
 {:else if !canCompare}
-    <p>Steam's fees aren't known for prices in {currency}, so this can't say what your packs bring.</p>
+    <p>Can't compare packs in {currency}, because Steam's fees aren't known.</p>
 {:else}
-    <p class="intro">What you receive for one pack after Steam's fees, in three ways. Opening a pack can't be undone.</p>
+    <p class="intro">What one pack brings after fees. Opening a pack can't be undone.</p>
     <LoadBar {step} {requests} delay={step === "sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} bind:isLoading />
 
     {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}

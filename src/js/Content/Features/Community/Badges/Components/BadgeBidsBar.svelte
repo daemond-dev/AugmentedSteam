@@ -8,7 +8,6 @@
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
-    import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
 
     interface Props {
         steamId: string,
@@ -51,14 +50,14 @@
         return `${badges} ${badges === 1 ? "badge" : "badges"}`;
     }
 
-    // One sentence each. On a phone everything in this bar has to fit above the list.
+    // One short line each. On a phone everything in this bar has to fit above the list.
     function getBidsText({outbid, maybeOutbid}: BidsSummary): string {
         if (outbid > 0) {
-            return `You're outbid on ${count(outbid)} on this page${maybeOutbid > 0 ? `, maybe on ${maybeOutbid} more` : ""}.`;
+            return `Outbid on ${count(outbid)} on this page${maybeOutbid > 0 ? `, maybe on ${maybeOutbid} more` : ""}`;
         }
         return maybeOutbid > 0
-            ? `On ${count(maybeOutbid)} you're outbid, maybe on a card you don't need.`
-            : "None of your bids on missing cards are known to be outbid.";
+            ? `Outbid on ${count(maybeOutbid)}, maybe for cards you don't need`
+            : "No bids known to be outbid";
     }
 
     function getItemsText({unmatched, outdated, itemsAt, areItemsTooMany}: BidsSummary): string {
@@ -67,12 +66,14 @@
             return `Reload this page to match ${badges} with your items.`;
         }
         if (itemsAt !== null) {
-            return `The bids or costs of ${badges} need newer items than yours from ${formatAge(itemsAt, Date.now())}.`;
+            return `${badges} ${unmatched + outdated === 1 ? "needs" : "need"} newer items than yours from ${formatAge(itemsAt, Date.now())}.`;
         }
         return areItemsTooMany
-            ? `Your items were too many to save, so load them to see the bids and costs of ${badges} until you leave this page.`
+            ? `Your items were too many to save. Loading them shows ${badges} until you leave this page.`
             : `Load your items to see the bids and costs of ${badges}.`;
     }
+
+    const hasUnmatched = $derived.by(() => summary !== null && summary.unmatched + summary.outdated > 0);
 
     function getCostsText(): string {
         return getButtonText(`${summary?.unpriced.length ? "Load" : "Update"} costs for ${count(priced.length)}`, priceBatches.length);
@@ -211,37 +212,39 @@
         {#if progress}
             <span role="status">{progress}</span>
             {#if canStop}
-                <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={stop}><span>Stop</span></button>
             {/if}
         {:else}
             {#if !summary.isCurrent}
-                <SmallSteamButton onclick={loadOrders}>{getButtonText("Load buy orders", summary.orderRequests ?? 1)}</SmallSteamButton>
                 <span>
                     {#if summary.ordersAt && !isOld(summary.ordersAt, Date.now())}
-                        Your buy orders changed while they were loading, so load them again.
+                        Your buy orders changed while they loaded. Load them again.
                     {:else if summary.ordersAt}
-                        Your buy orders were loaded {formatAge(summary.ordersAt, Date.now())}, too long ago to show how your bids stand.
+                        Your buy orders are from {formatAge(summary.ordersAt, Date.now())}.
                     {:else}
-                        Shows on each badge how your bids on the missing cards stand.
+                        Your buy orders show how your bids stand.
                     {/if}
                 </span>
             {:else if summary.bids > 0}
                 <span>{getBidsText(summary)}</span>
             {/if}
+            {#if hasUnmatched}
+                <span>{getItemsText(summary)}</span>
+            {/if}
+            {#if !summary.isCurrent}
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadOrders}><span>{getButtonText("Load buy orders", summary.orderRequests ?? 1)}</span></button>
+            {/if}
             {#if unchecked.length > 0}
-                <SmallSteamButton onclick={checkBids}>{getButtonText("Check bids", unchecked.length)}</SmallSteamButton>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={checkBids}><span>{getButtonText("Check bids", unchecked.length)}</span></button>
             {/if}
             {#if nameBatches.length > 0}
-                <SmallSteamButton onclick={loadNames}>{getButtonText("Check which bids are for cards", nameBatches.length)}</SmallSteamButton>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadNames}><span>{getButtonText("Find bids for cards", nameBatches.length)}</span></button>
             {/if}
             {#if priceBatches.length > 0}
-                <SmallSteamButton onclick={loadCosts}>{getCostsText()}</SmallSteamButton>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadCosts}><span>{getCostsText()}</span></button>
             {/if}
-            {#if summary.unmatched + summary.outdated > 0}
-                <span>{getItemsText(summary)}</span>
-                {#if canLoadItems}
-                    <SmallSteamButton onclick={loadAllItems}>{getLoadItemsText(summary.itemRequests)}</SmallSteamButton>
-                {/if}
+            {#if hasUnmatched && canLoadItems}
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllItems}><span>{getLoadItemsText(summary.itemRequests)}</span></button>
             {/if}
         {/if}
         {#if error}

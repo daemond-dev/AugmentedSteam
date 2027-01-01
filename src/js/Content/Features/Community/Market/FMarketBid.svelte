@@ -30,12 +30,11 @@
 
 
 <div bind:this={node}>
-    <button type="button" onclick={() => handleClick("lowest")} disabled={loading}
-            title="Fills in the same price as the highest bid. Bids that were there first are filled first.">Bid Lowest</button>
-    <button type="button" onclick={() => handleClick("above")} disabled={loading}
-            title="Fills in a price just above the highest bid, so yours is filled first.">Bid Lowest {formatStep()}</button>
+    <button type="button" onclick={() => handleClick("lowest")} disabled={loading}>Bid Lowest</button>
+    <button type="button" onclick={() => handleClick("above")} disabled={loading}>Bid Lowest+</button>
+    <p>Same as the highest bid. Older bids fill first. Bid Lowest+ adds {formatStep().slice(1)}.</p>
     {#if error}
-        <p role="alert">{error}</p>
+        <p class="error" role="alert">{error}</p>
     {/if}
 </div>
 
@@ -73,8 +72,13 @@
 
     p {
         margin: 0;
+        color: var(--color-dull-11, #acb2b8);
         max-width: 260px;
         text-align: center;
         font-size: var(--text-size-2);
+    }
+
+    .error {
+        color: #fff;
     }
 </style>

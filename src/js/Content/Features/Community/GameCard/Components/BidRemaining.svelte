@@ -48,6 +48,7 @@
 
     let loading: BidType|null = $state(null);
     const loaded = $derived(cards.filter(card => card.bid).length);
+    const requests = $derived(cards.filter(({bid, isOld}) => !bid || isOld).length);
     function getTotal(type: BidType): string|null {
         const amounts = cards.map(({bid}) => bid);
         const currency = amounts[0]?.currency;
@@ -117,21 +118,24 @@
 {#await statusPromise then status}
     {#if status !== "closed"}
         {#each cards.length > 0 ? ["lowest", "above"] as const : [] as type (type)}
-            {@const price = getTotal(type)}
+            {@const details = [getTotal(type), requests > 0 ? `${requests} ${requests === 1 ? "request" : "requests"}` : null].filter(Boolean).join(", ")}
             <button type="button"
                     class="btn_grey_grey btn_medium"
                     disabled={loading !== null}
-                    title="Opens Steam's order page with a bid for each card, {type === "lowest" ? "the same as" : "just above"} the highest one. {loaded < cards.length ? "Sends Steam one request per card to load the bids." : ""}"
+                    title="Opens Steam's order page with a bid for each card"
                     onclick={() => handleClick(type)}>
                 <span>
                     {#if loading === type && loaded < cards.length}
                         Loading bids, {loaded + 1} of {cards.length}
                     {:else}
-                        Bid lowest {type === "above" ? `${formatStep()} ` : ""}for remaining cards{price ? ` (${price})` : ""}
+                        {type === "above" ? "Bid Lowest+" : "Bid Lowest"} on {cards.length} {cards.length === 1 ? "card" : "cards"}{details ? ` (${details})` : ""}
                     {/if}
                 </span>
             </button>
         {/each}
+        {#if cards.length > 0}
+            <span class="note">Same as the highest bid. Older bids fill first. Bid Lowest+ adds {formatStep().slice(1)}.</span>
+        {/if}
         {#each competing as [label, count] (label)}
             <span class="note competing">
                 {label} had a buy order for {count} of these cards. A higher bid from this account raises the price for both.
@@ -150,7 +154,7 @@
         {/if}
         {#if ended > 0}
             <span class="note">
-                {ended === 1 ? "A buy order was" : `${ended} buy orders were`} filled or cancelled. Reload this page to update the remaining cards.
+                {ended === 1 ? "A buy order was" : `${ended} buy orders were`} filled or cancelled. Reload this page to update.
             </span>
         {/if}
         {#if error}

@@ -9,7 +9,7 @@
         requests: number,
         delay: number, // between requests, in milliseconds
         note?: string,
-        leftOut?: string, // why there are fewer than the user may expect
+        leftOut?: string, // about the packs the button doesn't load yet
         load: (signal: AbortSignal, report: (text: string) => void) => Promise<void>,
         onloaded: () => Promise<void>, // also after it was stopped or failed
         getError?: (e: unknown) => string|null, // its own message for some errors
@@ -101,7 +101,7 @@
     </button>
     <span role="status">
         {#if progress}
-            {progress}.{abort?.signal.aborted ? "" : " Keep this page open, a reload stops it."}
+            {progress}.{abort?.signal.aborted ? "" : " Keep this page open."}
         {:else}
             {note}
         {/if}
@@ -136,9 +136,10 @@
 
     .error {
         margin-bottom: 12px;
-        padding: 10px;
-        border-left: 3px solid #ff7b7b;
-        background: #1b1d22;
-        color: #ffb3b3;
+        padding: 10px 12px;
+        border: 1px solid #bf4e39;
+        border-radius: 3px;
+        background: #1f1211;
+        color: #ef806c;
     }
 </style>

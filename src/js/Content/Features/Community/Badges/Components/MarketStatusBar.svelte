@@ -8,7 +8,6 @@
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {getLoadError} from "@Content/Modules/Market/loadError";
     import LocalStorage from "@Core/Storage/LocalStorage";
-    import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
 
     interface Props {
         getGames: () => Promise<BadgeGame[]>,
@@ -147,18 +146,18 @@
     <div class="bar as-market-status">
         {#if progress}
             <span role="status">{progress}</span>
-            <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
+            <button type="button" class="btn_grey_black btn_small_thin" onclick={stop}><span>Stop</span></button>
         {:else}
             {#if marked > 0}
-                <SmallSteamButton onclick={toggle}>{getToggleText()}</SmallSteamButton>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={toggle}><span>{getToggleText()}</span></button>
             {:else if unknown.length === 0 && hasChecked}
-                <span>The cards of all games here can be bought and sold on the market.</span>
+                <span>No closed markets on this page.</span>
             {/if}
             {#if requests > 0}
-                <SmallSteamButton onclick={load}>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={load}><span>
                     {unsearched.length > 0 ? "Find closed markets" : `Check ${unchecked.length} more ${unchecked.length === 1 ? "game" : "games"}`}
                     ({requests} {requests === 1 ? "request" : "requests"})
-                </SmallSteamButton>
+                </span></button>
             {:else if unnamed.length > 0 && hasChecked}
                 <span>Open {unnamed.length === 1 ? "this badge page to check its market" : "these badge pages to check their markets"}: {unnamed.map(({name}) => name).join(", ")}.</span>
             {/if}

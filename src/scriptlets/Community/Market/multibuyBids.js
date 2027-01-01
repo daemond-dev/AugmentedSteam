@@ -37,7 +37,7 @@
         const poll = window.CBuyOrder?.prototype.Poll;
         if (!names || !ids || typeof poll !== "function" || !window.g_rgWalletInfo || functions.some(name => typeof window[name] !== "function")) {
             // Without all of it the bids would be cancelled again, so the prices stay as Steam filled them in
-            addNote("Couldn't fill in the bids, Steam may have changed this page. The prices below are the lowest listings. To bid, open each card's market page and press <b>Bid Lowest</b>.");
+            addNote("Couldn't fill in the bids. The prices below are the lowest listings. To bid, press <b>Bid Lowest</b> on each card's market page.");
             return;
         }
 
@@ -116,7 +116,7 @@
         }
         window.UpdateOrderTotal();
 
-        const note = addNote("Each price is " + (type === "above" ? "just above" : "the same as") + " the highest bid from the last hour. Your bids stay open until someone sells to you. You can cancel them in the <a href=\"https://steamcommunity.com/market/buyorders\">list of your buy orders</a>.");
+        const note = addNote("Prices are " + (type === "above" ? "just above" : "the same as") + " the highest bids from the last hour. Your bids stay open until someone sells to you or you <a href=\"https://steamcommunity.com/market/buyorders\">cancel them</a>.");
         if (ordered.length > 0) {
             const line = document.createElement("div");
             line.textContent = `You already ordered ${ordered.join(", ")}, so the quantity is 0.`;
@@ -124,7 +124,7 @@
         }
         if (left.length > 0) {
             const line = document.createElement("div");
-            line.textContent = `The bids for ${left.join(", ")} aren't loaded, so the quantity is 0. Go back to the badge page and press the bid button again.`;
+            line.textContent = `No saved bids for ${left.join(", ")}, so the quantity is 0. Press the bid button on the badge page again.`;
             note.append(line);
         }
     }

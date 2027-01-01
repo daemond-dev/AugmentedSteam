@@ -126,12 +126,10 @@
     const readyValue = $derived(ready.reduce((sum, line) => sum + line.quote.received * line.copies, 0));
     const readyPaid = $derived(ready.reduce((sum, line) => sum + line.quote.paid * line.copies, 0));
 
-    function countInferred(source: GemSource): number {
-        return action === "gems" ? ready.filter(({item}) => knownGems.inferred.get(item.hash) === source).length : 0;
+    /** Steam didn't give this number for the item itself */
+    function getGemSource({hash}: InventoryItem): GemSource|undefined {
+        return action === "gems" ? knownGems.inferred.get(hash) : undefined;
     }
-
-    const fromCards = $derived(countInferred("card"));
-    const fromList = $derived(countInferred("list"));
 
     const toLoad = $derived(selected
         .filter(({item}) => (action === "gems" ? getGems(item) : getTarget(item)) === undefined)
@@ -529,7 +527,7 @@
 {#if needsRefresh}
     <p>Some items were loaded by an older version. Press Refresh to see which ones can be turned into gems.</p>
 {:else if unusable > 0}
-    <p>{unusable} of the selected items can't be {action === "gems" ? "turned into gems" : "sold on the market"} and {unusable === 1 ? "is" : "are"} left out.</p>
+    <p>{unusable} selected {unusable === 1 ? "item" : "items"} can't be {action === "gems" ? "turned into gems" : "sold"} and {unusable === 1 ? "is" : "are"} left out.</p>
 {/if}
 
 {#if lines.length > 0}
@@ -547,7 +545,12 @@
         <tbody>
             {#each lines as {item, copies, assets, quote} (item.hash)}
                 <tr>
-                    <td>{item.name} <span>{item.game}</span></td>
+                    <td>
+                        {item.name} <span>{item.game}</span>
+                        {#if quote && getGemSource(item)}
+                            <span class="source">{getGemSource(item) === "card" ? "Gems from another card of this game" : "Gems from the Boosters page list"}</span>
+                        {/if}
+                    </td>
                     <td class="number">
                         <input type="number" min="1" max={assets.length} value={copies} disabled={task !== null}
                                aria-label="Copies of {item.name}"
@@ -590,20 +593,14 @@
     <div class="confirm">
         {#if task === null && ready.length > 0}
             <div>
-                <strong>{format(readyValue)}</strong> for {readyCopies} {readyCopies === 1 ? "item" : "items"}.
+                You receive <strong>{format(readyValue)}</strong> for {readyCopies} {readyCopies === 1 ? "item" : "items"}.
                 {#if action === "sell"}
-                    Buyers pay {format(readyPaid)}, Steam keeps the difference. Prices can be up to an hour old.
+                    Buyers pay {format(readyPaid)}. Prices can be an hour old.
                 {:else}
                     You can't turn gems back into items.
-                    {#if fromCards > 0}
-                        {fromCards === 1 ? "1 gem value comes" : `${fromCards} gem values come`} from another card of the same game.
-                    {/if}
-                    {#if fromList > 0}
-                        {fromList === 1 ? "1 gem value comes" : `${fromList} gem values come`} from the "Buy items to turn into gems" list.
-                    {/if}
                 {/if}
-                This sends Steam {readyCopies} {readyCopies === 1 ? "request" : "requests"} and takes about {formatDuration(readyCopies)}. Keep this page open until it's done.
-                If your list of items is out of date, it's loaded again first. That's 1 more request and about 5 seconds for every 2,000 items.
+                <br>{readyCopies.toLocaleString("en-US")} {readyCopies === 1 ? "request" : "requests"}, about {formatDuration(readyCopies)}. Keep this page open.
+                An old item list loads again first, 1 request for every 2,000 items.
             </div>
         {/if}
         <div class="bar">
@@ -686,7 +683,8 @@
     .done, .error {
         margin: 12px 0;
         padding: 10px;
-        border-left: 3px solid #a4d007;
+        border: 1px solid #a4d007;
+        border-radius: 3px;
         background: #1b1d22;
         color: #dfe3e6;
     }
@@ -720,6 +718,11 @@
 
     td span {
         color: #acb2b8;
+    }
+
+    .source {
+        display: block;
+        font-size: 12px;
     }
 
     .number {

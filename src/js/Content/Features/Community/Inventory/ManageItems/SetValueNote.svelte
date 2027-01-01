@@ -13,12 +13,12 @@
 
 
 <p>
-    One of each of your {value.cards} {value.cards === 1 ? "card" : "cards"} brings {value.isSure ? "" : "up to "}{format(value.received)} after fees.
+    One of each card ({value.cards}) brings {value.isSure ? "" : "up to "}{format(value.received)} after fees.
     {#if value.missing === 0}
         No cards are missing for the badge.
     {:else}
         {#if value.missingListed > 0}
-            The {value.missingListed === 1 ? "missing card costs" : `${value.missingListed} missing cards cost`} {formatCardsPrice(value.missingCost / 100, value.missingListed)}.
+            {value.missingListed} missing {value.missingListed === 1 ? "card costs" : "cards cost"} {formatCardsPrice(value.missingCost / 100, value.missingListed)}.
         {/if}
         {#if unlisted > 0}
             {unlisted} missing {unlisted === 1 ? "card isn't" : "cards aren't"} for sale.
