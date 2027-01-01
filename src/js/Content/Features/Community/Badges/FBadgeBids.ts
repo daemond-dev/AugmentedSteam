@@ -30,12 +30,19 @@ const StatusClass = "as-bids-status";
 const CostClass = "as-badge-cost";
 const Classes = {highest: "as-bids-highest", unchecked: "as-bids-unchecked", outbid: "as-bids-outbid"};
 
+export interface TimeRange {
+    oldest: number,
+    newest: number
+}
+
 export interface BidsSummary {
     hasBadges: boolean, // some that can still be made
     ordersAt: number|null, // when the buy orders were loaded, null when they never were
     isCurrent: boolean, // false when they're too old to show anything with
     orderRequests: number|null, // null when it isn't known how many orders there are
     unchecked: TBuyOrder[], // the ones without a current bid, on badges where that decides the outline
+    bidsAt: TimeRange|null, // when the bids behind the outlines were loaded, null when none were
+    costsAt: TimeRange|null,
     unnamed: CardGame[], // with an order that can be for a background
     bids: number, // badges with bids
     outbid: number,
@@ -141,6 +148,8 @@ export default class FBadgeBids extends Feature<CBadges> {
             isCurrent: orders !== null,
             orderRequests: latest && BuyOrders.getRequests(latest.length),
             unchecked: [],
+            bidsAt: null,
+            costsAt: null,
             unnamed: [],
             bids: 0,
             outbid: 0,
@@ -155,6 +164,8 @@ export default class FBadgeBids extends Feature<CBadges> {
             areItemsTooMany: !inventory && (await LocalStorage.get("inventory_counts"))?.steamId === steamId,
             changesAt: orders && ordersAt ? ordersAt + FreshAge : Infinity
         };
+        const bidTimes: number[] = [];
+        const costTimes: number[] = [];
         for (const [row, appid] of eachGameRow()) {
             let result: BadgeBids|null = null;
             let cost: BadgeCost|null = null;
@@ -188,6 +199,9 @@ export default class FBadgeBids extends Feature<CBadges> {
                 if (cards.state === "certain" && cards.missing > 0 && (!price || isOld(price.loadedAt, now))) {
                     summary[price ? "outdatedPrices" : "unpriced"].push({appid, setSize: badge.size});
                 }
+                if (cards.state === "certain" && cards.missing > 0 && price) {
+                    costTimes.push(price.loadedAt);
+                }
                 const need = result?.needsItems ?? (cards.state !== "certain" ? cards.state : null);
                 summary.unmatched += Number(need === "page");
                 summary.unmatchedByAge += Number(need === "page" && (inventory?.loadedAt ?? 0) > pageTimes[0]!);
@@ -196,6 +210,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             }
             if (result) {
                 summary.unchecked.push(...result.unchecked);
+                bidTimes.push(...result.checkedAt);
                 summary.bids++;
                 summary.outbid += Number(result.state === "outbid");
                 summary.maybeOutbid += Number(result.isMaybeOutbid);
@@ -203,7 +218,13 @@ export default class FBadgeBids extends Feature<CBadges> {
             }
             this.#mark(row, result, cost);
         }
+        summary.bidsAt = this.#getRange(bidTimes);
+        summary.costsAt = this.#getRange(costTimes);
         return summary;
+    }
+
+    #getRange(times: number[]): TimeRange|null {
+        return times.length > 0 ? {oldest: Math.min(...times), newest: Math.max(...times)} : null;
     }
 
     async #getInventory(steamId: string): Promise<InventorySummary|null> {

@@ -92,7 +92,7 @@ export default class MarketPrices {
 
         if (priceHigh > 0) {
             // Steam's fee function compares amounts with ==, so a fraction of a cent gives another price
-            priceHigh = Math.max(Math.round(priceHigh + Number(Settings.quickinv_diff) * 100), 0);
+            priceHigh = Math.max(Math.round(priceHigh + Number(Settings.quickinv_diff) * 100), 1); // 0 means nobody sells it
         }
 
         return await SteamFacade.getMarketPrices(

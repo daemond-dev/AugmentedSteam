@@ -320,10 +320,15 @@
         return view === "flip" ? pastFlips : pastProfits;
     }
 
+    /** The user sold a pack to the bid that was loaded. What's left isn't what that day came to. */
+    function isFilled({hash}: PackRow): boolean {
+        return bids[hash]?.isFilled === true;
+    }
+
     /** Without the check of the bid that's in the list right now, its profit is there to see */
     function getEarlierProfits(row: PackRow): number {
         const {lastCheck, bidAt} = row;
-        const isShown = lastCheck !== null && lastCheck.at === bidAt && (view === "flip" ? isFlipProfit(lastCheck) : isCraftProfit(lastCheck));
+        const isShown = lastCheck !== null && lastCheck.at === bidAt && !isFilled(row) && (view === "flip" ? isFlipProfit(lastCheck) : isCraftProfit(lastCheck));
         return getPastProfits(row) - (isShown ? 1 : 0);
     }
 
@@ -423,6 +428,7 @@
         const checked = listingRows
             .map(row => ({...row, profit: getBidProfit(row)})) // a buy order of the user's own isn't a sale
             .filter(({status, bidAt}) => (status === "checked" || status === "no-bids") && bidAt !== null && Math.abs(bidAt - loadedAt) < FreshAge)
+            .filter(row => !isFilled(row))
             .filter(({bidAt, lastCheck, profit, listProfit, flipProfit}) => !lastCheck || lastCheck.at < bidAt!
                 || (lastCheck.at === bidAt && (lastCheck.now !== profit || isNew(listProfit, lastCheck.listed) || isNew(flipProfit, lastCheck.flip))))
             .map(({appid, bidAt, profit, listProfit, flipProfit}) => (

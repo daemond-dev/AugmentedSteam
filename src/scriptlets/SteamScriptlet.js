@@ -142,7 +142,7 @@
             }
 
             const lowAmount = low <= 0 ? 0 : getPrice(low);
-            const highAmount = getPrice(high);
+            const highAmount = high <= 0 ? 0 : getPrice(high); // Steam's functions turn 0 into the lowest price there is
 
             return {
                 low: lowAmount,
