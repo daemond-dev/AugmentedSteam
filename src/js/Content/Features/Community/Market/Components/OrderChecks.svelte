@@ -10,6 +10,8 @@
     import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
     import {onMount} from "svelte";
 
+    const AgeInterval = 60 * 1000;
+
     interface Props {
         steamId: string,
         onchecked: (orders: CheckedOrder[]|null) => void
@@ -102,10 +104,12 @@
         };
         refresh();
         const timer = setTimeout(() => isReady = true, 2000); // without word from the page, there's nothing to wait for
+        const ages = setInterval(onvisible, AgeInterval);
         window.addEventListener(OrdersChanged, update);
         document.addEventListener("visibilitychange", onvisible);
         return () => {
             clearTimeout(timer);
+            clearInterval(ages);
             window.removeEventListener(OrdersChanged, update);
             document.removeEventListener("visibilitychange", onvisible);
         };

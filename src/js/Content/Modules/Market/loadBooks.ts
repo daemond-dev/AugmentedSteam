@@ -4,7 +4,8 @@ import {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 export interface BookItem {
     appid: number,
     marketHash: string,
-    currency: string
+    currency: string,
+    newerThan?: number // an answer from then or before can't tell, even when it's less than an hour old
 }
 
 export function getBookKey({appid, marketHash}: Pick<BookItem, "appid"|"marketHash">): string {
@@ -26,10 +27,10 @@ export default async function loadBooks(
     for (const [i, item] of items.entries()) {
         signal.throwIfAborted();
         onrequest(i + 1);
-        const {appid, marketHash, currency} = item;
+        const {appid, marketHash, currency, newerThan} = item;
         let isUseless = false;
         try {
-            const bid = await MarketBids.getSavedOrFetch(appid, marketHash, undefined, {currency, delay: BulkDelay, signal});
+            const bid = await MarketBids.getSavedOrFetch(appid, marketHash, undefined, {currency, newerThan, delay: BulkDelay, signal});
             isUseless = bid.currency !== currency;
         } catch (e) {
             if (!(e instanceof ItemNotFoundError)) {

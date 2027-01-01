@@ -20,12 +20,13 @@
         if (!summary) {
             return "";
         }
-        const {count, outpriced, unchecked} = summary;
+        const {count, outpriced, unchecked, unclear} = summary;
         const listings = `${count.toLocaleString("en-US")} ${count === 1 ? "listing" : "listings"}`;
         if (unchecked === count) {
             return `${listings}, none checked yet.`;
         }
         return `${outpriced === 0 ? "None" : outpriced.toLocaleString("en-US")} of ${listings} outpriced`
+            + `${unclear > 0 ? `, ${unclear.toLocaleString("en-US")} unclear` : ""}`
             + `${unchecked > 0 ? `, ${unchecked.toLocaleString("en-US")} not checked` : ""}.`;
     });
 
@@ -71,6 +72,9 @@
 <section bind:this={node} aria-labelledby="as-listing-check" class="as-listing-check" hidden={!summary?.count}>
     <h2 id="as-listing-check">Listing check</h2>
     <p>{text}</p>
+    {#if summary?.hasUnseen}
+        <p>Your own listings on pages you haven't opened can count as cheaper ones.</p>
+    {/if}
     <CheckButton what="prices" items={summary?.outdated ?? []} onupdate={update}/>
 </section>
 

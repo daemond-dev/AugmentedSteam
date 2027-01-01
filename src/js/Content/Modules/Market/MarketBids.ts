@@ -216,13 +216,14 @@ export default class MarketBids {
      * Up to an hour old
      * @param beforeRequest Can throw to prevent the request
      * @param options.currency Ignores what was saved in a different one
+     * @param options.newerThan Ignores what was loaded then or before
      * @param options.rememberMissing For names that can be wrong, doesn't ask for the same one again within a day
      */
     static getSavedOrFetch(
         appid: number,
         marketHash: string,
         beforeRequest?: () => Promise<void>,
-        {currency, rememberMissing = false, ...options}: {currency?: string, rememberMissing?: boolean, delay?: number, signal?: AbortSignal} = {}
+        {currency, newerThan, rememberMissing = false, ...options}: {currency?: string, newerThan?: number, rememberMissing?: boolean, delay?: number, signal?: AbortSignal} = {}
     ): Promise<TMarketBid> {
         return SteamQueue.run(
             async () => {
@@ -240,6 +241,9 @@ export default class MarketBids {
                 getSaved: async () => {
                     let saved = await this.getSaved(appid, marketHash);
                     if (saved && currency && saved.currency !== currency) {
+                        saved = null;
+                    }
+                    if (saved && newerThan !== undefined && await this.getExpiry(appid, marketHash) - MaxAge <= newerThan) {
                         saved = null;
                     }
                     if (!saved && rememberMissing && (await this.getAllMissing(appid)).has(marketHash)) {

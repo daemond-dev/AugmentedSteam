@@ -13,7 +13,7 @@ import {SackHash} from "@Content/Modules/Market/GemCosts";
 import GemItems from "@Content/Modules/Market/GemItems";
 import GemTypeValues, {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
-import checkListing, {type ListingCheck, type SaleBook} from "@Content/Modules/Market/listingCheck";
+import checkListing, {isCertain, type ListingCheck, type SaleBook} from "@Content/Modules/Market/listingCheck";
 import type {BookItem} from "@Content/Modules/Market/loadBooks";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import readPrice from "@Content/Modules/Market/readPrice";
@@ -38,6 +38,8 @@ export interface ListingsSummary {
     count: number, // on this page of the list
     outpriced: number,
     unchecked: number,
+    unclear: number, // the cheaper copy can be the user's
+    hasUnseen: boolean, // a cheaper copy can be on a page of the list that wasn't opened yet
     outdated: BookItem[] // without a current answer, can have the same item several times
 }
 
@@ -77,7 +79,15 @@ export default class FListingCheck extends Feature<CMarket> {
     }
 
     #getKey(listings: Listing[]): string {
-        return JSON.stringify([getOwnCount(Section), listings.map(({row: {appid, marketHash}, price}) => [appid, marketHash, price])]);
+        return JSON.stringify([this.#getPage(), getOwnCount(Section), listings.map(({row: {appid, marketHash}, price}) => [appid, marketHash, price])]);
+    }
+
+    /** The address, without the language */
+    #getPage(): string {
+        const {pathname, search, hash} = window.location;
+        const params = new URLSearchParams(search);
+        params.delete("l");
+        return `${pathname}?${params}${hash}`;
     }
 
     /** Without the rows whose price can't be read */
@@ -111,9 +121,11 @@ export default class FListingCheck extends Feature<CMarket> {
         const count = getOwnCount(Section);
         const rows = getOwnRows(Section).length;
         this.#seen = this.#getKey(listings);
-        if (rows === listings.length && count !== null) {
-            await SellListings.save(steamId, listings.map(({row: {appid, marketHash}, price}) => ({appid, marketHash, price, currency})), rows === count);
-        }
+        const list = rows === listings.length && count !== null
+            ? await SellListings.save(
+                steamId, listings.map(({row: {appid, marketHash}, price}) => ({appid, marketHash, price, currency})), count, this.#getPage()
+            )
+            : null;
 
         const appids = [...new Set(listings.map(({row}) => row.appid))];
         const [own, prices, cards, gems, foilGems, sack, ...details] = await Promise.all([
@@ -131,7 +143,7 @@ export default class FListingCheck extends Feature<CMarket> {
         const games = new Map(details);
         const now = Date.now();
 
-        const summary: ListingsSummary = {count: listings.length, outpriced: 0, unchecked: 0, outdated: []};
+        const summary: ListingsSummary = {count: listings.length, outpriced: 0, unchecked: 0, unclear: 0, hasUnseen: false, outdated: []};
         for (const {row, price, listedAt} of listings) {
             const {appid, marketHash} = row;
             const isSteam = appid === CommunityAppid;
@@ -142,8 +154,9 @@ export default class FListingCheck extends Feature<CMarket> {
             const card = game?.cards.find(({hash}) => hash === marketHash);
 
             const books: SaleBook[] = [];
-            if (bid) {
-                books.push({lowest: bid.lowestListing, steps: bid.listingSteps, forSale: bid.forSale ?? null, loadedAt: bid.loadedAt});
+            const bidBook = bid && {lowest: bid.lowestListing, steps: bid.listingSteps, forSale: bid.forSale ?? null, loadedAt: bid.loadedAt};
+            if (bidBook) {
+                books.push(bidBook);
             }
             if (saved) {
                 books.push({lowest: Math.round((saved.value ?? 0) * 100), forSale: saved.forSale, loadedAt: saved.loadedAt});
@@ -152,21 +165,28 @@ export default class FListingCheck extends Feature<CMarket> {
                 books.push({lowest: card.price, forSale: card.forSale ?? null, loadedAt: game.loadedAt});
             }
 
-            const lowestOwn = Math.min(price, own.getLowest({appid, marketHash, currency}));
-            const checks = books.sort((a, b) => b.loadedAt - a.loadedAt).map((book): ListingCheck => checkListing(
-                price, lowestOwn, book, at => own.count({appid, marketHash, price: at, currency}, book.loadedAt)
-            ));
+            const checkAt = (book: SaleBook, time: number): ListingCheck => checkListing(
+                price, Math.min(price, own.getLowest({appid, marketHash, currency}, time)), book,
+                at => own.count({appid, marketHash, price: at, currency}, time)
+            );
+            const checks = books.sort((a, b) => b.loadedAt - a.loadedAt).map(book => checkAt(book, book.loadedAt));
             // Only the one with the copies at each price can tell the user's own from others
-            const check = checks.find(({state}) => state !== "unsure") ?? checks[0];
+            const check = checks.find(check => isCertain(check) && !isOld(check.book.loadedAt, now)) ?? checks[0];
 
-            if (!check || check.state === "unsure" || isOld(check.book.loadedAt, now)) {
-                const isCurrent = bid && !isOld(bid.loadedAt, now);
-                if (!isCurrent) {
+            if (!check || !isCertain(check) || isOld(check.book.loadedAt, now)) {
+                if (!bidBook || isOld(bidBook.loadedAt, now)) {
                     summary.outdated.push({appid, marketHash, currency});
+                } else if (list && isCertain(checkAt(bidBook, list.seenAt))) {
+                    // It's from before the listing was seen. An answer from now can tell.
+                    summary.outdated.push({appid, marketHash, currency, newerThan: bidBook.loadedAt});
                 }
             }
             summary.unchecked += Number(!check || check.state === "unsure");
-            summary.outpriced += Number(check?.state === "outpriced");
+            summary.unclear += Number(check?.state === "maybeOwn");
+            if (check?.state === "outpriced") {
+                summary.outpriced++;
+                summary.hasUnseen ||= (list?.unseen ?? 0) > 0;
+            }
 
             const facts: ListingFacts = {
                 price, marketHash, currency, listedAt,
@@ -174,7 +194,7 @@ export default class FListingCheck extends Feature<CMarket> {
                 gems: isSteam ? gems[marketHash] ?? (isFoilHash(marketHash) ? foilGems.get(parseInt(marketHash)) : null) ?? null : null,
                 sack: sack?.currency === currency ? sack : null
             };
-            setStatus(row, check ? getListingStatus(check, facts, lowestOwn, now) : getUnknownStatus(facts, now));
+            setStatus(row, check ? getListingStatus(check, facts, now) : getUnknownStatus(facts, now));
         }
         return summary;
     }
