@@ -7,6 +7,8 @@ import type UserInterface from "@Content/Modules/User/UserInterface";
 import Settings, {SettingsStore} from "@Core/Storage/Settings.svelte";
 import bootstrapDomPurify from "./bootstrapDomPurify";
 import Localization from "@Core/Localization/Localization";
+import showLoadJobBar from "@Content/Modules/LoadJobs/showLoadJobBar";
+import {SignedOut, startLoadJobs} from "@Content/Modules/LoadJobs/runner";
 import keepBidsIn from "@Content/Modules/Market/keepBidsIn";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Config from "config";
@@ -173,6 +175,11 @@ export async function bootstrap(config: {
         }
     }
 
+    if (window.location.hostname === "steamcommunity.com") {
+        startLoadJobs(user.isSignedIn ? user.steamId : SignedOut);
+        setTimeout(showLoadJobBar, 5000); // when something on this page takes long
+    }
+
     return new ContextParams(config.mode, language, user);
 }
 // shortcuts
@@ -225,4 +232,5 @@ export async function features<C extends Context>(context: C, features: (typeof 
         report.loaded,
         report.failed
     );
+    showLoadJobBar(); // not before, a list on this page can have a button for it
 }

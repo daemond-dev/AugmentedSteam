@@ -85,7 +85,7 @@
             }
 
             // The pack of a renamed game keeps its old name, a search finds it if one is for sale
-            await ItemPrices.loadPacks([{appid: selected.appid, hash}], undefined, signal);
+            await ItemPrices.loadPacks([{appid: selected.appid, hash}], {signal});
             const found = await getSavedFor(selected, hash);
             signal.throwIfAborted();
             if (found.hash === hash) {

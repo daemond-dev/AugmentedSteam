@@ -3,10 +3,9 @@
     import type {BadgeGame} from "@Content/Features/Community/Badges/FMarketStatus";
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices, {PacksPerSearch} from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
-    import MarketStatus from "@Content/Modules/Market/MarketStatus";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {getLoadError} from "@Content/Modules/Market/loadError";
+    import MarketBids from "@Content/Modules/Market/MarketBids";
+    import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
+    import type {LoadTask} from "@Content/Modules/LoadJobs/types";
     import LocalStorage from "@Core/Storage/LocalStorage";
 
     interface Props {
@@ -19,7 +18,6 @@
     let {getGames, onmark, onhide, onpage}: Props = $props();
 
     const CommunityAppid = 753;
-    const RequestDelay = 2000; // there can be a lot of them
 
     let games: BadgeGame[] = $state.raw([]);
     let markets: Map<number, boolean> = $state.raw(new Map());
@@ -29,9 +27,16 @@
     let isHidden: boolean = $state(true);
     let hasChecked: boolean = $state(false); // on this page
     let isLoaded: boolean = $state(false);
-    let progress: string|null = $state(null);
-    let error: string|null = $state(null);
-    let abort: AbortController|null = null;
+
+    const follower = new JobFollower({
+        sources: ["closedMarkets"],
+        onchange: () => refresh(),
+        onend: () => {
+            hasChecked = true;
+        },
+        getFailure: () => "Couldn't check all markets. Wait a minute, then try again."
+    });
+    const error = $derived(follower.error ?? follower.limit);
 
     const closed = $derived(games.filter(({appid}) => markets.get(appid) === false));
     const unknown = $derived(games.filter(({appid}) => !markets.has(appid)));
@@ -75,51 +80,19 @@
         marked = onmark(new Set(closed.map(({appid}) => appid)));
     }
 
-    async function load(): Promise<void> {
-        const controller = new AbortController();
-        const {signal} = controller;
-        const total = requests;
-        abort = controller;
-        error = null;
-        try {
-            if (unsearched.length > 0) {
-                const list = unsearched;
-                for (let i = 0; i < total; i++) {
-                    signal.throwIfAborted();
-                    progress = `Checking, request ${i + 1} of ${total}`;
-                    const batch = list.slice(i * PacksPerSearch, (i + 1) * PacksPerSearch);
-                    await ItemPrices.loadPacks(batch.map(game => ({appid: game.appid, hash: getHash(game)})), RequestDelay, signal);
-                    await refresh();
-                }
-            } else {
-                for (const [i, game] of unchecked.entries()) {
-                    signal.throwIfAborted();
-                    progress = `Checking, request ${i + 1} of ${total}`;
-                    try {
-                        await MarketStatus.getSavedOrFetch(CommunityAppid, getHash(game), {delay: RequestDelay, signal});
-                    } catch (e) {
-                        if (!(e instanceof ItemNotFoundError)) { // renamed games' packs keep their old name
-                            throw e;
-                        }
-                    }
-                    await refresh();
-                }
-            }
-        } catch (e) {
-            if (e instanceof RateLimitError || !signal.aborted) {
-                console.error(e);
-                error = getLoadError(e, "Couldn't check all games. Wait a minute, then try again.");
-            }
+    /** The search finds the games that are open, so that comes first. The rest get a button of their own after it. */
+    function getTasks(): LoadTask[] {
+        if (unsearched.length === 0) {
+            return unchecked.map(game => ({type: "status", hash: getHash(game)}));
         }
-        await refresh().catch(e => console.error(e));
-        progress = null;
-        hasChecked = true;
-        abort = null;
+        const packs = unsearched.map(game => ({appid: game.appid, hash: getHash(game)}));
+        return Array.from({length: Math.ceil(packs.length / PacksPerSearch)}, (_, i) => (
+            {type: "packs", packs: packs.slice(i * PacksPerSearch, (i + 1) * PacksPerSearch)}
+        ));
     }
 
-    function stop(): void {
-        abort?.abort();
-        progress = "Stopping";
+    function load(): void {
+        follower.start({source: "closedMarkets", what: "markets", verb: "check"}, getTasks);
     }
 
     async function toggle(): Promise<void> {
@@ -130,7 +103,7 @@
 
     onMount(() => {
         const update = () => {
-            if (!abort) {
+            if (!follower.isLoading) {
                 refresh().catch(e => console.error(e));
             }
         };
@@ -149,9 +122,9 @@
 
 {#if isLoaded && (games.length > 0 || marked > 0)}
     <div class="bar as-market-status">
-        {#if progress}
-            <span role="status">{progress}</span>
-            <button type="button" class="btn_grey_black btn_small_thin" onclick={stop}><span>Stop</span></button>
+        {#if follower.isLoading}
+            <span role="status" {@attach follower.control}>{follower.progress}</span>
+            <button type="button" class="btn_grey_black btn_small_thin" onclick={() => follower.stop()}><span>Stop</span></button>
         {:else}
             {#if marked > 0}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={toggle}><span>{getToggleText()}</span></button>

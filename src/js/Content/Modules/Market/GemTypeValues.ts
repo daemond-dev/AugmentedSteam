@@ -1,6 +1,6 @@
 import {HTTPError} from "@Core/Errors/Errors";
 import RequestData from "@Content/Modules/Data/RequestData";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 export const RetryDelay = 30 * 60 * 1000;
@@ -62,7 +62,7 @@ export default class GemTypeValues {
      */
     static async get(
         type: TGemType,
-        {throwFailed = false, ...options}: {throwFailed?: boolean, delay?: number, signal?: AbortSignal} = {}
+        {throwFailed = false, ...options}: QueueOptions & {throwFailed?: boolean} = {}
     ): Promise<number|null> {
         const key = `${type.appid}/${type.itemType}/${type.border}`;
         const saved = await this.getSaved(key)

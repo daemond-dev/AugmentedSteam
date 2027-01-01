@@ -1,6 +1,6 @@
 import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 
 export const MaxResultsPerPage = 100; // Steam gives no more, whatever is asked for
 
@@ -70,7 +70,7 @@ export default class MarketSearch {
     static loadPage(
         search: TMarketSearch,
         start: number,
-        options?: {delay?: number, signal?: AbortSignal, getSaved?: () => Promise<TMarketSearchPage|null>}
+        options?: QueueOptions & {getSaved?: () => Promise<TMarketSearchPage|null>}
     ): Promise<TMarketSearchPage> {
         return SteamQueue.run(async () => {
             const {data} = await RequestData.getJson<TMarketSearchResponse>(this.getUrl(search, start));

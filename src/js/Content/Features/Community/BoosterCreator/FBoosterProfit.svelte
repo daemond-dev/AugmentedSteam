@@ -2,11 +2,13 @@
     import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
-    import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
+    import CardValues, {type CardGame, type PricedCard} from "@Content/Modules/Market/CardValues";
     import SendGems from "@Content/Features/Community/BoosterCreator/SendGems.svelte";
     import CraftPlan from "@Content/Features/Community/BoosterCreator/CraftPlan.svelte";
     import {getAccountLabel, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
-    import OwnAccounts, {type OwnListing, type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
+    import {getPackChecks, getSavedPackData} from "@Content/Features/Community/BoosterCreator/packResults";
+    import type {LoadTask} from "@Content/Modules/LoadJobs/types";
+    import type {OwnListing, OwnOrder} from "@Content/Modules/Market/OwnAccounts";
     import {formatReadyTime} from "@Content/Modules/Market/readyTime";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
@@ -32,11 +34,8 @@
     const PageSize = 100;
     const RequestDelay = 2000; // there can be many, Steam blocks more than about 50 a minute
     const SalesDelay = 3500; // Steam is said to allow fewer of these, about 20 a minute
-    const MaxFailures = 3; // in a row, when loading sales
-    const MaxMisses = 5; // in a row, by then something else could be wrong
     const TrendStep = 15; // percent, a smaller difference between 30 and 90 days isn't worth a line
     const OrderAge = 5 * 60 * 1000; // an order needs a newer bid than this, like MarketBids.getForOrder
-    const SaveEvery = 10; // bids, a long load saves its results on the way
 
     type View = "craft"|"flip"|"open"|"gems";
 
@@ -144,7 +143,7 @@
     let cards: Map<number, PricedCard[]> = $state.raw(new Map());
     let notFound: ReadonlySet<string> = $state.raw(new Set());
     let isOpen: Record<string, boolean> = $state.raw({});
-    let games: Map<number, boolean> = $state.raw(new Map());
+    let games: ReadonlyMap<number, boolean> = $state.raw(new Map());
     let sack = $state.raw<KeptSack|null>(null);
     let cardTimes: NonNullable<PackData["cardTimes"]> = $state.raw(new Map());
     let results: PackChecks = $state.raw({}); // what earlier checks came to
@@ -426,75 +425,27 @@
 
     async function loadSaved(): Promise<void> {
         // However old they are, the list shows the age. An order only uses current ones, see bidToOpen.
-        const [savedPrices, savedBids, savedSold, savedRecent, savedCards, savedSack, savedMissing, savedStatus, savedGames, savedResults, savedOrders, page, savedOwnOrders, savedListings] = await Promise.all([
-            ItemPrices.getKeptPacks(),
-            MarketBids.getAllKept(CommunityAppid),
-            SoldCounts.getAllSaved(CommunityAppid),
-            SoldCounts.getAllRecent(CommunityAppid),
-            CardValues.getKept(),
-            MarketBids.getKeptSack(),
-            MarketBids.getAllMissing(CommunityAppid),
-            MarketStatus.getAllSaved(CommunityAppid),
-            GameMarkets.getSaved(),
-            PackResults.getAll(),
+        const [saved, savedOrders, page] = await Promise.all([
+            getSavedPackData(steamId),
             steamId ? BuyOrders.getSaved(steamId) : null,
             readPage().catch(e => {
                 console.error(e);
                 return null;
-            }),
-            steamId ? OwnAccounts.getAllOrders(steamId) : new Map<string, OwnOrder[]>(),
-            steamId ? OwnAccounts.getListings(steamId) : new Map<string, OwnListing[]>()
+            })
         ]);
         if (page) {
             ownPacks = page.packs;
         }
         held = page?.gems ?? null;
-        allOwnOrders = savedOwnOrders;
-        ownListings = savedListings;
         orders = new Map((savedOrders ?? [])
             .filter(order => order.appid === CommunityAppid && order.quantity > 0 && order.currency === currency)
             .map(order => [order.marketHash, order]));
         now = Date.now();
-        prices = savedPrices;
-        bids = savedBids;
-        sold = savedSold;
-        recent = savedRecent;
-        cards = new Map(Array.from(savedCards, ([appid, saved]) => [appid, saved.cards]));
-        cardTimes = new Map(Array.from(savedCards, ([appid, saved]) => [appid, saved]));
-        notFound = savedMissing;
-        isOpen = savedStatus;
-        games = savedGames;
-        results = savedResults;
-        sack = savedSack?.currency === currency ? savedSack : null;
+        ({prices, bids, sold, recent, cards, cardTimes, notFound, isOpen, games, results, sack, ownOrders: allOwnOrders, ownListings} = saved);
     }
 
-    /**
-     * One result for each time a pack's bid was loaded, so the same bid isn't counted twice.
-     * Only with a gem price that was loaded within an hour of the bid, another one says nothing about that moment.
-     * The clock doesn't matter: a load of a thousand bids ends long after its first ones.
-     */
     async function saveResults(): Promise<void> {
-        if (!sack) {
-            return;
-        }
-        const {loadedAt, lowestListing: sackPrice} = sack;
-        // Without sales there's no profit if listed, the saved one stays. Ones that were stale when the bid was loaded say nothing about that day.
-        const isNew = (amount: number|null, saved: number|null) => amount !== null && amount !== saved;
-        const checked = listingRows
-            // An older bid was saved when it was new. Sales and listings loaded since then would change what that day came to.
-            .filter(({status, bidAt}) => (status === "checked" || status === "no-bids") && !isOld(bidAt, now, ListAge) && bidAt !== null && Math.abs(bidAt - loadedAt) < FreshAge)
-            .map(row => ({
-                ...row,
-                profit: getBidProfit(row), // a buy order of the user's own isn't a sale
-                ...(row.salesStaleAt ?? Infinity) <= row.bidAt! ? {listProfit: null, flipProfit: null} : {}
-            }))
-            .filter(row => !isFilled(row))
-            .filter(({bidAt, lastCheck, profit, listProfit, flipProfit}) => !lastCheck || lastCheck.at < bidAt!
-                || (lastCheck.at === bidAt && (lastCheck.now !== profit || isNew(listProfit, lastCheck.listed) || isNew(flipProfit, lastCheck.flip))))
-            .map(({appid, bidAt, profit, listProfit, flipProfit}) => (
-                {appid, check: {at: bidAt!, now: profit, listed: listProfit, flip: flipProfit, sack: sackPrice}}
-            ));
-        const saved = await PackResults.record(checked);
+        const saved = await PackResults.record(getPackChecks(listingRows, {bids, sack}));
         if (saved) {
             results = saved;
         }
@@ -506,158 +457,41 @@
         await saveResults();
     }
 
-    async function loadPrices(signal: AbortSignal, report: (text: string) => void, missing: PackRow[] = unpriced): Promise<void> {
-        const total = requests;
-        let request = 0;
+    const getPriceTasks = (rows: PackRow[]): LoadTask[] => Array.from({length: Math.ceil(rows.length / PacksPerSearch)}, (_, i) => ({
+        type: "packs",
+        packs: rows.slice(i * PacksPerSearch, (i + 1) * PacksPerSearch).map(pack => ({appid: pack.appid, hash: getPackHash(pack)}))
+    }));
+    const getBidTasks = (rows: PackRow[]): LoadTask[] => rows.map(({hash, needsStatus, outdatedBidAt}) => ({
+        type: "bid", appid: CommunityAppid, hash, needsStatus, newerThan: outdatedBidAt ?? undefined, checksStatus: true, rememberMissing: true
+    }));
+    const getSalesTasks = (hashes: string[]): LoadTask[] => hashes.map(hash => ({type: "sales", hash}));
+    const getCardTasks = (batches: CardGame[][]): LoadTask[] => batches.map(games => ({type: "cards", games}));
 
-        // First, the prices are no use without it
-        if (sackRequest || step === "gem price") {
-            report(`Loading prices, request ${++request} of ${total}`);
-            const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, SackHash, undefined, {currency, delay: RequestDelay, signal});
-            if (loaded.currency !== currency) {
-                throw new Error(`The gem price isn't in ${currency}`);
-            }
-            await loadSaved();
-        }
-
-        for (let i = 0; i < missing.length; i += PacksPerSearch) {
-            signal.throwIfAborted();
-            report(`Loading prices, request ${++request} of ${total}`);
-            const batch = missing
-                .slice(i, i + PacksPerSearch)
-                .map(pack => ({appid: pack.appid, hash: getPackHash(pack)}));
-            await ItemPrices.loadPacks(batch, RequestDelay, signal);
-            await loadSaved();
-        }
-    }
-
-    /** The ones that could make the most come first */
-    async function loadBids(signal: AbortSignal, report: (text: string) => void, missing: PackRow[] = unchecked, label: string = "bids"): Promise<void> {
-        let total = missing.length + sackRequest;
-        let sackRequests = sackRequest; // the ones in the total that weren't sent yet
-        let request = 0;
-        let misses = 0;
-        for (const [i, {hash, needsStatus, outdatedBidAt}] of missing.entries()) {
-            signal.throwIfAborted();
-            // A long load outlasts the hour of the gem price. The costs need a current one, and so do the results that are saved.
-            if (sack && isOld(sack.loadedAt, Date.now())) {
-                await update();
-                total += sackRequests > 0 ? 0 : 1;
-                sackRequests = 0;
-                report(`Loading ${label}, request ${++request} of ${total}`);
-                const loaded = await MarketBids.getSavedOrFetch(CommunityAppid, SackHash, undefined, {currency, delay: RequestDelay, signal});
-                if (loaded.currency !== currency) {
-                    throw new Error(`The gem price isn't in ${currency}`);
-                }
-                await loadSaved();
-            } else if (i > 0 && i % SaveEvery === 0) {
-                await update(); // a reload of the page doesn't lose what was found so far
-            }
-            report(`Loading ${label}, request ${++request} of ${total}`);
-            let bid: TMarketBid;
-            try {
-                if (needsStatus) {
-                    const canBeSold = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {delay: RequestDelay, signal});
-                    isOpen = {...isOpen, [hash]: canBeSold};
-                    if (!canBeSold) {
-                        misses = 0;
-                        continue;
-                    }
-                    report(`Loading ${label}, request ${++request} of ${++total}`);
-                }
-                bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
-                    currency, newerThan: outdatedBidAt ?? undefined, rememberMissing: true, delay: RequestDelay, signal
-                });
-                if (bid.lowestListing <= 0 && !isOpen[hash]) {
-                    report(`Loading ${label}, request ${++request} of ${++total}`);
-                    const canBeSold = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {delay: RequestDelay, signal});
-                    isOpen = {...isOpen, [hash]: canBeSold};
-                }
-            } catch (e) {
-                // A renamed game's pack has a different name, that's only known when one is for sale
-                if (!(e instanceof ItemNotFoundError)) {
-                    throw e;
-                }
-                notFound = new Set([...notFound, hash]);
-                if (++misses === MaxMisses) {
-                    await MarketBids.fetch(CommunityAppid, SackHash, {delay: RequestDelay, signal}); // fails too when it isn't about the names
-                    misses = 0;
-                }
-                continue;
-            }
-            misses = 0;
-            if (bid.currency !== currency) {
-                throw new Error(`The bid isn't in ${currency}`);
-            }
-            bids = {...bids, [hash]: bid};
-        }
-    }
-
-    /** An item that fails is left out, or it would stop the others every time. Several in a row mean that something else is wrong. */
-    async function loadHistories(hashes: string[], label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        let failed: string[] = [];
-        for (const [i, hash] of hashes.entries()) {
-            signal.throwIfAborted();
-            report(`Loading ${label}, request ${i + 1} of ${hashes.length}`);
-            try {
-                await SoldCounts.loadRecent(CommunityAppid, hash, {delay: SalesDelay, signal});
-            } catch (e) {
-                if (signal.aborted || e instanceof RateLimitError || failed.length + 1 === MaxFailures) {
-                    throw e;
-                }
-                if (hashes.length === 1) {
-                    unreadable = new Set([...unreadable, hash]); // or every click would ask for it again
-                    throw e;
-                }
-                console.error(e);
-                failed.push(hash);
-                continue;
-            }
-            unreadable = new Set([...unreadable, ...failed]);
-            failed = [];
-            [sold, recent] = await Promise.all([SoldCounts.getAllSaved(CommunityAppid), SoldCounts.getAllRecent(CommunityAppid)]);
-        }
-        if (failed.length > 0) {
-            unreadable = new Set([...unreadable, ...failed]);
-            throw new Error("Failed to load the last sales");
-        }
-    }
-
-    /** Only for packs that could make a profit, it's another request for each */
-    async function loadSales(signal: AbortSignal, report: (text: string) => void, missing: PackRow[] = withoutSales, label: string = "sales"): Promise<void> {
-        await loadHistories(missing.map(({hash}) => hash), label, signal, report);
-    }
-
-    /** As many games share a request as their cards fit in one */
-    async function loadCards(signal: AbortSignal, report: (text: string) => void, batches = cardBatches, label: string = "cards"): Promise<void> {
-        for (const [i, batch] of batches.entries()) {
-            signal.throwIfAborted();
-            report(`Loading ${label}, request ${i + 1} of ${batches.length}`);
-            await CardValues.load(batch, {delay: RequestDelay, signal});
-            await loadSaved();
-        }
-    }
-
-    /** Only for cards with a high price, their listing says little when nobody buys them */
-    async function loadCardSales(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        await loadHistories(cardsToCheck, "card sales", signal, report);
-    }
-
-    async function load(signal: AbortSignal, report: (text: string) => void): Promise<void> {
+    /** In the order they're sent. The packs that could make the most come first, so stopping early leaves those current. */
+    function getTasks(): LoadTask[] {
+        const sackTasks: LoadTask[] = sackRequest ? [{type: "sack"}] : []; // first, the prices are no use without it
         switch (step) {
-            case "prices":
-            case "gem price": return loadPrices(signal, report);
-            case "bids": return loadBids(signal, report);
-            case "cards": return loadCards(signal, report);
-            case "card sales": return loadCardSales(signal, report);
-            // Stale ones. The packs that made a profit before come first, so stopping early leaves those current.
-            case "newer bids": return loadBids(signal, report, oldBids, "newer bids");
-            case "newer prices": return loadPrices(signal, report, oldPrices);
-            case "newer cards": return loadCards(signal, report, staleCardBatches, "newer cards");
-            case "newer card sales": return loadHistories(staleCardSales, "newer card sales", signal, report);
-            case "newer sales": return loadSales(signal, report, staleSales, "newer sales");
-            default: return loadSales(signal, report);
+            case "prices": return [...sackTasks, ...getPriceTasks(unpriced)];
+            case "gem price": return [{type: "sack"}];
+            case "bids": return [...sackTasks, ...getBidTasks(unchecked)];
+            case "cards": return getCardTasks(cardBatches);
+            case "card sales": return getSalesTasks(cardsToCheck);
+            case "newer bids": return [...sackTasks, ...getBidTasks(oldBids)];
+            case "newer prices": return [...sackTasks, ...getPriceTasks(oldPrices)];
+            case "newer cards": return getCardTasks(staleCardBatches);
+            case "newer card sales": return getSalesTasks(staleCardSales);
+            case "newer sales": return getSalesTasks(staleSales.map(({hash}) => hash));
+            case "sales": return getSalesTasks(withoutSales.map(({hash}) => hash));
+            default: return [];
         }
+    }
+
+    /** @param skipped Items whose sales failed to load, or every click would ask for them again */
+    async function onchange(skipped: string[]): Promise<void> {
+        if (skipped.some(hash => !unreadable.has(hash))) {
+            unreadable = new Set([...unreadable, ...skipped]);
+        }
+        await loadSaved();
     }
 
     async function onloaded(): Promise<void> {
@@ -1082,7 +916,7 @@
         {/if}
     {/if}
 
-    <LoadBar {step} {what} {requests} {leftOut} delay={step?.endsWith("sales") ? SalesDelay : RequestDelay} {load} {onloaded} bind:isLoading
+    <LoadBar {step} {what} {requests} {leftOut} delay={step?.endsWith("sales") ? SalesDelay : RequestDelay} source="packs" keepSack={step?.endsWith("bids")} {getTasks} {onchange} {onloaded} bind:isLoading
              note={view !== "open" && unchecked.length > 0 && (step === "prices" || step === "gem price") ? "Bids come next." : ""} />
 
     {#if sack && isSackOld}

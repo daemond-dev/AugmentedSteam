@@ -8,12 +8,10 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import {isStale} from "@Content/Modules/Market/age";
     import CardValues from "@Content/Modules/Market/CardValues";
-    import ItemPrices, {PacksPerSearch} from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
+    import type {LoadTask} from "@Content/Modules/LoadJobs/types";
+    import {PacksPerSearch} from "@Content/Modules/Market/ItemPrices";
     import {hasKnownFees} from "@Content/Modules/Market/profit";
     import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
-    import SoldCounts from "@Content/Modules/Market/SoldCounts";
-    import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -21,7 +19,6 @@
     const RequestDelay = 2000;
     const SalesDelay = 3500; // the same as in the list of packs to craft, Steam allows fewer of these
     const UsualSetSize = 8;
-    const MaxFailures = 3; // in a row, then something else is wrong
 
     interface Props {
         packs: OwnedPack[],
@@ -115,92 +112,48 @@
         }
     }
 
-    async function loadPrices(list: OwnedPack[], batches: ReturnType<typeof toBatches>, label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const missing = list.map(({item: {appid, hash}}) => ({appid, hash}));
-        const total = getRequests();
-        let request = 0;
-        for (let i = 0; i < missing.length; i += PacksPerSearch) {
-            signal.throwIfAborted();
-            report(`Loading ${label}, request ${++request} of ${total}`);
-            await ItemPrices.loadPacks(missing.slice(i, i + PacksPerSearch), RequestDelay, signal);
-            await onload();
-        }
-        await loadCards(batches, signal, report, label, request, total);
+    function toPackTasks(list: OwnedPack[]): LoadTask[] {
+        const packs = list.map(({item: {appid, hash}}) => ({appid, hash}));
+        return Array.from({length: Math.ceil(packs.length / PacksPerSearch)}, (_, i) => (
+            {type: "packs", packs: packs.slice(i * PacksPerSearch, (i + 1) * PacksPerSearch)}
+        ));
     }
 
-    async function loadCards(
-        batches: ReturnType<typeof toBatches>, signal: AbortSignal, report: (text: string) => void, label: string, before = 0, total = batches.length
-    ): Promise<void> {
-        for (const [i, batch] of batches.entries()) {
-            signal.throwIfAborted();
-            report(`Loading ${label}, request ${before + i + 1} of ${total}`);
-            await CardValues.load(batch, {delay: RequestDelay, signal});
-            await onload();
-        }
+    const toCardTasks = (batches: ReturnType<typeof toBatches>): LoadTask[] => batches.map(games => ({type: "cards", games}));
+    const toSalesTasks = (hashes: string[]): LoadTask[] => hashes.map(hash => ({type: "sales", hash}));
+
+    /** Packs Steam doesn't know are saved as missing, so they aren't asked for again today */
+    function toBidTasks(list: OwnedPack[]): LoadTask[] {
+        return list.map(({item: {hash}, outdatedBidAt}) => (
+            {type: "bid", appid: CommunityAppid, hash, newerThan: outdatedBidAt ?? undefined, rememberMissing: true}
+        ));
     }
 
-    async function loadBids(list: OwnedPack[], label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const currency = CurrencyManager.storeCurrency;
-        for (const [i, {item: {hash}, outdatedBidAt}] of list.entries()) {
-            signal.throwIfAborted();
-            report(`Loading ${label}, request ${i + 1} of ${list.length}`);
-            try {
-                const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
-                    currency, newerThan: outdatedBidAt ?? undefined, rememberMissing: true, delay: RequestDelay, signal
-                });
-                if (bid.currency !== currency) {
-                    throw new Error(`The bid isn't in ${currency}`);
-                }
-            } catch (e) {
-                if (!(e instanceof ItemNotFoundError)) { // saved as missing, so it isn't asked for again today
-                    throw e;
-                }
-            }
-            await onload();
+    function getTasks(step: string): LoadTask[] {
+        switch (step) {
+            case "prices": return [...toPackTasks(unpriced), ...toCardTasks(cardBatches)];
+            case "bids": return toBidTasks(withoutBid);
+            case "sales": return toSalesTasks(hashesWithoutSales);
+            case "newer bids": return toBidTasks(oldBids);
+            case "newer prices": return toPackTasks(oldPrices);
+            case "newer cards": return toCardTasks(oldCards);
+            case "newer sales": return toSalesTasks(oldSales);
+            default: return [];
         }
     }
 
-    async function loadSales(hashes: string[], label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        let failures = 0;
-        for (const [i, hash] of hashes.entries()) {
-            signal.throwIfAborted();
-            report(`Loading ${label}, request ${i + 1} of ${hashes.length}`);
-            try {
-                await SoldCounts.loadRecent(CommunityAppid, hash, {delay: SalesDelay, signal});
-                failures = 0;
-            } catch (e) {
-                if (signal.aborted || e instanceof RateLimitError || ++failures === MaxFailures) {
-                    throw e;
-                }
-                console.error(e);
-                unreadable = new Set([...unreadable, hash]);
-                if (i === hashes.length - 1) {
-                    throw e;
-                }
-            }
-            await onload();
-        }
-    }
-
-    async function load(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const current = step;
+    async function prepare(signal: AbortSignal): Promise<boolean> {
         try {
-            if (onstart && !await onstart(signal) || !hasKnownFees(CurrencyManager.storeCurrency)) {
-                return;
-            }
-            switch (current) {
-                case "prices": await loadPrices(unpriced, cardBatches, "prices", signal, report); break;
-                case "bids": await loadBids(withoutBid, "bids", signal, report); break;
-                case "sales": await loadSales(hashesWithoutSales, "sales", signal, report); break;
-                case "newer bids": await loadBids(oldBids, "newer bids", signal, report); break;
-                case "newer prices": await loadPrices(oldPrices, [], "newer prices", signal, report); break;
-                case "newer cards": await loadCards(oldCards, signal, report, "newer cards"); break;
-                case "newer sales": await loadSales(oldSales, "newer sales", signal, report); break;
-            }
+            return (!onstart || await onstart(signal)) && hasKnownFees(CurrencyManager.storeCurrency);
         } catch (e) {
             await onfailed?.(e);
             throw e;
         }
+    }
+
+    async function onchange(skipped: string[]): Promise<void> {
+        unreadable = new Set([...unreadable, ...skipped]);
+        await onload();
     }
 
     async function onloaded(): Promise<void> {
@@ -244,7 +197,7 @@
     <p>Can't compare packs in {currency}, because Steam's fees aren't known.</p>
 {:else}
     <p class="intro">After fees. Opening counts 3 average cards at their lowest listings.</p>
-    <LoadBar {step} {requests} delay={step === "sales" || step === "newer sales" ? SalesDelay : RequestDelay} {load} {onloaded} {getError} />
+    <LoadBar {step} {requests} delay={step === "sales" || step === "newer sales" ? SalesDelay : RequestDelay} source="ownPacks" {getTasks} {prepare} {onchange} {onloaded} {getError} />
 
     {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}
         <section aria-label={item.name}>

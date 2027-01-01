@@ -1,4 +1,4 @@
-import type {BookItem} from "@Content/Modules/Market/loadBooks";
+import type {BookItem} from "@Content/Modules/Market/bookItem";
 
 export interface CheckItem extends BookItem {
     overdue: number, // see getOverdue

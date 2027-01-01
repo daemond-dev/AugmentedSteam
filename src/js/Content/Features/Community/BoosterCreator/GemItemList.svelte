@@ -5,6 +5,7 @@
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import {getBadgeUrl, getMarketUrl, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import getGemRows, {getMaxPrice, getUsualFoilGems, UsualMaxGems, type GemRow} from "@Content/Features/Community/BoosterCreator/gemList";
+    import type {LoadTask} from "@Content/Modules/LoadJobs/types";
     import {formatAge, isOld, StaleAges} from "@Content/Modules/Market/age";
     import {SackHash} from "@Content/Modules/Market/GemCosts";
     import GemItems, {GamesPerSearch, TypesPerPage, type GemItem, type GemItemKind} from "@Content/Modules/Market/GemItems";
@@ -85,8 +86,9 @@
     const isSackFirst = $derived(needsSack && (unpriced.length === 0 || Object.keys(gameGems).length > 0));
 
     const step = $derived(isSackFirst ? "gem price" : needsSack || unpriced.length > 0 ? "prices" : unchecked.length > 0 ? "gem values" : stale.length > 0 ? "newer prices" : null);
+    const toPrice = $derived(step === "prices" ? unpriced : step === "newer prices" ? stale : []);
     const requests = $derived(step === "gem price" ? 1 : step === "prices" || step === "newer prices"
-        ? Math.ceil((step === "prices" ? unpriced : stale).length / GamesPerSearch) * SearchesPerBatch + sackRequest
+        ? Math.ceil(toPrice.length / GamesPerSearch) * SearchesPerBatch + sackRequest
         : unchecked.length + Math.ceil(unchecked.filter(({hash}) => !types[hash!]).length / TypesPerPage));
 
     const countOf = (amount: number, unit: string) => `${amount.toLocaleString("en-US")} ${unit}${amount === 1 ? "" : "s"}`;
@@ -116,67 +118,32 @@
         now = Date.now();
     }
 
-    async function loadSack(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        report("Loading the price of gems");
-        const loaded = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {currency, delay: RequestDelay, signal});
-        if (loaded.currency !== currency) {
-            throw new Error(`The gem price isn't in ${currency}`);
+    function getTasks(step: string): LoadTask[] {
+        if (step === "gem price") {
+            return [{type: "sack"}];
         }
-        await loadSaved();
-    }
-
-    async function loadPrices(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const isNewer = step === "newer prices";
-        if (sackRequest) {
-            await loadSack(signal, report);
+        const tasks: LoadTask[] = [];
+        if (step === "gem values") {
+            // The cheapest items come first, those are the most likely to be worth it
+            const hashes = unchecked.map(({hash}) => hash!);
+            tasks.push(...hashes.filter(hash => types[hash]).map(hash => ({type: "gems" as const, hash})));
+            const untyped = hashes.filter(hash => !types[hash]);
+            for (let i = 0; i < untyped.length; i += TypesPerPage) {
+                const batch = untyped.slice(i, i + TypesPerPage);
+                tasks.push({type: "itemTypes", hashes: batch}, ...batch.map(hash => ({type: "gems" as const, hash})));
+            }
+            return tasks;
         }
 
         // The games with the dearest items first, so that those of one search have about the same limit
         const packGems = new Map(packs.map(pack => [pack.appid, pack.gems]));
-        const missing = (isNewer ? stale : unpriced)
-            .map(({appid, gems}) => ({appid, maxPrice: getMaxPrice(gems ?? (kind === "foils" ? getUsualFoilGems(packGems.get(appid)!) : UsualMaxGems), sack!)}))
-            .sort((a, b) => kind === "foils" ? b.maxPrice - a.maxPrice : 0);
+        const missing = toPrice
+            .map(({appid, gems}) => ({appid, gems: gems ?? (kind === "foils" ? getUsualFoilGems(packGems.get(appid)!) : UsualMaxGems)}))
+            .sort((a, b) => kind === "foils" ? b.gems - a.gems : 0);
         for (let i = 0; i < missing.length; i += GamesPerSearch) {
-            const batch = missing.slice(i, i + GamesPerSearch);
-            // One limit for all of them, except for foil cards: how many gems those give differs more between games
-            const highest = Math.max(...batch.map(({maxPrice}) => maxPrice));
-            const maxPrices = new Map(batch.map(({appid, maxPrice}) => [appid, kind === "foils" ? maxPrice : highest]));
-            await GemItems.loadCheapest(kind, maxPrices, {delay: RequestDelay, signal}, left => {
-                report(`Loading prices, ${missing.length - i - batch.length + left} of ${missing.length} games left`);
-            });
-            itemsOf = {...itemsOf, [kind]: await GemItems.getKept(kind)};
-            now = Date.now();
+            tasks.push({type: "cheapest", kind, games: missing.slice(i, i + GamesPerSearch)});
         }
-    }
-
-    /** The cheapest items come first, those are the most likely to be worth it */
-    async function loadGems(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        const missing = unchecked.map(({hash}) => hash!);
-        let request = 0;
-        const progress = {
-            failed: [] as string[],
-            onrequest: () => {
-                report(`Loading gem values, request ${request + 1} of ${request + requests}`); // the ones sent and the ones left
-                request++;
-            },
-            onsaved: async() => {
-                [saved, found, foilGems, types, failed] = await Promise.all([GemItems.getGems(), GemItems.getFoundGems(), GemTypeValues.getFoils(), GemItems.getTypes(), GemItems.getUnknown()]);
-            }
-        };
-        for (const hashes of [missing.filter(hash => types[hash]), missing.filter(hash => !types[hash])]) {
-            for (let i = 0; i < hashes.length; i += TypesPerPage) {
-                signal.throwIfAborted();
-                report("Loading gem values"); // could be waiting for another tab
-                await GemItems.loadGems(hashes.slice(i, i + TypesPerPage), {delay: RequestDelay, signal}, progress);
-            }
-        }
-        if (progress.failed.length > 0) {
-            throw new Error("Failed to load the last gem values");
-        }
-    }
-
-    async function load(signal: AbortSignal, report: (text: string) => void): Promise<void> {
-        await (step === "gem price" ? loadSack : step === "gem values" ? loadGems : loadPrices)(signal, report);
+        return sackRequest ? [{type: "sack"}, ...tasks] : tasks;
     }
 
     async function onloaded(): Promise<void> {
@@ -242,7 +209,7 @@
     </p>
 </details>
 
-<LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} {load} {onloaded}
+<LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} source="gemItems" {getTasks} games={toPrice.length} onchange={loadSaved} {onloaded}
          note={unknown > 0 ? `No gem value for ${countOf(unknown, "item")}. Try again in half an hour.` : ""} bind:isLoading />
 
 {#if sack && isSackOld}

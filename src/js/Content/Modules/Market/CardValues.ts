@@ -5,6 +5,7 @@ import Price from "@Content/Modules/Currency/Price";
 import CardNames from "@Content/Modules/Market/CardNames";
 import MarketSearch, {MaxResultsPerPage, type TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import {ItemType} from "@Background/Modules/Inventory/_types";
+import type {QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_card_values";
@@ -28,6 +29,16 @@ export interface KeptCards {
 export interface CardGame {
     appid: number,
     setSize: number
+}
+
+/** Only what's read from a search result */
+export type FoundCard = Pick<TMarketSearchAsset, "strHash"|"strMinSellSubtotal"|"eCurrency"|"cSellOrders">;
+
+/** The first pages of a search that has more than one */
+export interface CardPages {
+    appids: number[],
+    total: number,
+    results: FoundCard[]
 }
 
 /**
@@ -84,35 +95,43 @@ export default class CardValues {
     }
 
     /** One request for a batch, another one only if there are more cards than expected */
-    static async load(games: CardGame[], options: {delay?: number, signal?: AbortSignal}): Promise<void> {
+    static async load(games: CardGame[], options: QueueOptions): Promise<void> {
         // Held until they're saved, so another tab doesn't load the same ones
         await navigator.locks.request(LoadLockName, {signal: options.signal}, async () => {
-            const saved = await this.getSaved();
-            const missing = games.filter(({appid}) => !saved.has(appid));
-            if (missing.length > 0) {
-                await this.request(missing, options);
-            }
+            let pages: CardPages|null = null;
+            do {
+                pages = await this.loadPage(games, pages, options);
+            } while (pages);
         });
     }
 
-    private static async request(games: CardGame[], options: {delay?: number, signal?: AbortSignal}): Promise<void> {
-        const appids = games.map(({appid}) => appid);
+    /**
+     * One request at most
+     * @param pages What the call before it returned
+     * @returns what's found so far when there's more, null once everything is saved
+     */
+    static async loadPage(games: CardGame[], pages: CardPages|null, options: QueueOptions): Promise<CardPages|null> {
+        const saved = await this.getSaved();
+        const missing = (pages?.appids ?? games.map(({appid}) => appid)).filter(appid => !saved.has(appid));
+        if (missing.length === 0) {
+            return null;
+        }
+        const appids = pages?.appids ?? missing;
         const search = {appids, types: [ItemType.TradingCard], isFoil: false, count: MaxResultsPerPage};
-        const results: TMarketSearchAsset[] = [];
-        let total = 0;
-        do {
-            const page = await MarketSearch.loadPage(search, results.length, options);
-            if (page.results.length === 0) {
-                break;
-            }
-            results.push(...page.results);
-            total = page.total;
-        } while (results.length < total);
+        const {total, results: found} = await MarketSearch.loadPage(search, pages?.results.length ?? 0, options);
+        const results = [
+            ...pages?.results ?? [],
+            ...found.map(({strHash, strMinSellSubtotal, eCurrency, cSellOrders}) => ({strHash, strMinSellSubtotal, eCurrency, cSellOrders}))
+        ];
+        if (found.length > 0 && results.length < total) {
+            return {appids, total, results};
+        }
         await this.saveFromSearch(appids, results);
+        return null;
     }
 
     /** @param assets Everything that's for sale of these games, foil cards and packs are left out */
-    static async saveFromSearch(appids: number[], assets: TMarketSearchAsset[]): Promise<void> {
+    static async saveFromSearch(appids: number[], assets: FoundCard[]): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
         const cards = assets.filter(({strHash}) => !/ \((?:Foil|Foil Trading Card)\)$| Booster Pack$/.test(strHash));
         await CardNames.add(new Map(appids.map(appid => [

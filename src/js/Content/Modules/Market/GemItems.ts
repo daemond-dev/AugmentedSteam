@@ -5,14 +5,12 @@ import Price from "@Content/Modules/Currency/Price";
 import RequestData from "@Content/Modules/Data/RequestData";
 import GemTypeValues, {RetryDelay, type TGemType} from "@Content/Modules/Market/GemTypeValues";
 import MarketSearch, {MaxResultsPerPage} from "@Content/Modules/Market/MarketSearch";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import {ItemType} from "@Background/Modules/Inventory/_types";
 import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_gem_items";
-const LoadLockName = "as_load_gem_items";
-const LoadGemsLockName = "as_load_item_gems";
 const MaxAge = 60 * 60 * 1000;
 const CommunityAppid = 753;
 export const GamesPerSearch = 60;
@@ -26,19 +24,6 @@ export interface GemItem {
     hash: string|null, // null when none are cheap enough
     price: number, // in hundredths
     forSale: number|null
-}
-
-interface Options {
-    delay?: number,
-    signal?: AbortSignal
-}
-
-const MaxFailures = 3;
-
-interface GemsProgress {
-    failed: string[], // the last requests in a row that failed
-    onrequest: () => void, // before each request
-    onsaved: () => Promise<void> // also at the start, another tab could have saved some
 }
 
 /**
@@ -130,7 +115,7 @@ export default class GemItems {
         });
     }
 
-    private static async saveUnknown(hashes: string[]): Promise<void> {
+    static async saveUnknown(hashes: string[]): Promise<void> {
         const now = Date.now();
         await navigator.locks.request(LockName, async () => {
             const saved = Object.entries(await LocalStorage.get("unknown_item_gems") ?? {}).filter(([, expiry]) => expiry > now);
@@ -142,81 +127,68 @@ export default class GemItems {
     }
 
     /**
-     * Finds the cheapest one of each game, saved after every request.
+     * Finds the cheapest one of each game, with one request at most.
      * The search starts with the lowest price, so games that were found are left out of the next request.
      * @param maxPrices The most an item of each game can cost
-     * @param onrequest Called before each request with the number of games that are left
+     * @param start What the call before it returned
+     * @returns where the next search starts, null when none of the games are left
      */
     static async loadCheapest(
         kind: GemItemKind,
         maxPrices: ReadonlyMap<number, number>,
-        options: Options,
-        onrequest: (left: number) => void
-    ): Promise<void> {
-        // Held until they're saved, so another tab doesn't load the same ones
-        await navigator.locks.request(LoadLockName, {signal: options.signal}, async () => {
-            const saved = await this.getSaved(kind);
-            await this.requestCheapest(kind, new Map(Array.from(maxPrices).filter(([appid]) => !saved.has(appid))), options, onrequest);
-        });
-    }
-
-    private static async requestCheapest(
-        kind: GemItemKind,
-        maxPrices: ReadonlyMap<number, number>,
-        options: Options,
-        onrequest: (left: number) => void
-    ): Promise<void> {
+        start: number,
+        options: QueueOptions
+    ): Promise<number|null> {
         const currency = CurrencyManager.storeCurrency;
-        const maxPrice = Math.max(...maxPrices.values()); // a search has one for all of its games
-        let left = Array.from(maxPrices.keys());
-        let start = 0;
-        while (left.length > 0) {
-            options.signal?.throwIfAborted();
-            onrequest(left.length);
-            const {total, results} = await MarketSearch.loadPage({
-                appids: left,
-                ...kind === "foils"
-                    ? {types: [ItemType.TradingCard], isFoil: true}
-                    : {types: [ItemType.ProfileBackground, ItemType.Emoticon]},
-                maxPrice,
-                cheapestFirst: true,
-                count: MaxResultsPerPage
-            }, start, options);
-
-            const found: Map<number, GemItem> = new Map();
-            for (const {strHash, strMinSellSubtotal, eCurrency, cSellOrders} of results) {
-                if (CurrencyManager.currencyIdToCode(eCurrency) !== currency) {
-                    throw new Error(`Prices aren't in ${currency}`);
-                }
-                const appid = parseInt(strHash);
-                const price = Math.round((Price.parseFromString(strMinSellSubtotal, currency)?.value ?? 0) * 100);
-                if (price > 0 && left.includes(appid) && price < (found.get(appid)?.price ?? Infinity)) {
-                    found.set(appid, {hash: strHash, price, forSale: cSellOrders ?? null});
-                }
-            }
-
-            for (const [appid, {price}] of found) {
-                if (price > maxPrices.get(appid)!) {
-                    found.set(appid, {hash: null, price: 0, forSale: null}); // its cheapest one, so the others cost too much as well
-                }
-            }
-
-            const isLast = results.length === 0 || start + results.length >= total;
-            left = left.filter(appid => !found.has(appid));
-            if (isLast) {
-                left.forEach(appid => found.set(appid, {hash: null, price: 0, forSale: null}));
-                left = [];
-            }
-            await this.save(kind, found);
-            start = found.size > 0 ? 0 : start + results.length;
+        const saved = await this.getSaved(kind);
+        const left = Array.from(maxPrices.keys()).filter(appid => !saved.has(appid));
+        if (left.length === 0) {
+            return null;
         }
+        const {total, results} = await MarketSearch.loadPage({
+            appids: left,
+            ...kind === "foils"
+                ? {types: [ItemType.TradingCard], isFoil: true}
+                : {types: [ItemType.ProfileBackground, ItemType.Emoticon]},
+            maxPrice: Math.max(...maxPrices.values()), // a search has one for all of its games
+            cheapestFirst: true,
+            count: MaxResultsPerPage
+        }, start, options);
+
+        const found: Map<number, GemItem> = new Map();
+        for (const {strHash, strMinSellSubtotal, eCurrency, cSellOrders} of results) {
+            if (CurrencyManager.currencyIdToCode(eCurrency) !== currency) {
+                throw new Error(`Prices aren't in ${currency}`);
+            }
+            const appid = parseInt(strHash);
+            const price = Math.round((Price.parseFromString(strMinSellSubtotal, currency)?.value ?? 0) * 100);
+            if (price > 0 && left.includes(appid) && price < (found.get(appid)?.price ?? Infinity)) {
+                found.set(appid, {hash: strHash, price, forSale: cSellOrders ?? null});
+            }
+        }
+
+        const none: GemItem = {hash: null, price: 0, forSale: null};
+        for (const [appid, {price}] of found) {
+            if (price > maxPrices.get(appid)!) {
+                found.set(appid, none); // its cheapest one, so the others cost too much as well
+            }
+        }
+        const isLast = results.length === 0 || start + results.length >= total;
+        if (isLast) {
+            left.filter(appid => !found.has(appid)).forEach(appid => found.set(appid, none));
+        }
+        await this.save(kind, found);
+        if (isLast || left.every(appid => found.has(appid))) {
+            return null;
+        }
+        return found.size > 0 ? 0 : start + results.length;
     }
 
     /**
      * The order page for several items has the details of all of them, that's one request for up to 30.
      * Guessing the item type gives wrong values, so it only comes from the item's own link.
      */
-    private static loadTypes(hashes: string[], options: Options): Promise<Map<string, TGemType|null>> {
+    private static loadTypes(hashes: string[], options: QueueOptions): Promise<Map<string, TGemType|null>> {
         return SteamQueue.run(async () => {
             const url = new URL("https://steamcommunity.com/market/multibuy");
             url.searchParams.set("appid", String(CommunityAppid));
@@ -249,48 +221,38 @@ export default class GemItems {
     }
 
     /**
-     * Every item has a type of its own, so that's one request for each on top of the one for their types.
+     * What it takes to ask for their gems, in one request at most. Every item has a type of its own.
      * @param hashes Up to TypesPerPage of them
      */
-    static async loadGems(hashes: string[], options: Options, progress: GemsProgress): Promise<void> {
-        const {onrequest, onsaved} = progress;
-        // Held until they're all saved, so another tab doesn't load the same ones
-        await navigator.locks.request(LoadGemsLockName, {signal: options.signal}, async () => {
-            await onsaved();
-            const [gems, types, unknown] = await Promise.all([this.getGems(), this.getTypes(), this.getUnknown()]);
-            const missing = hashes.filter(hash => gems[hash] === undefined && !unknown.has(hash));
-            const untyped = missing.filter(hash => !types[hash]);
-            if (untyped.length > 0) {
-                onrequest();
-                const loaded = await this.loadTypes(untyped, options);
-                const typed = [...loaded].filter((entry): entry is [string, TGemType] => entry[1] !== null);
-                Object.assign(types, Object.fromEntries(typed));
-                await this.saveTypes(Object.fromEntries(typed));
-                // These can't be turned into gems, and the page left the others out
-                await this.saveGems(Object.fromEntries(untyped.filter(hash => loaded.get(hash) === null).map(hash => [hash, 0])));
-                await this.saveUnknown(untyped.filter(hash => !loaded.has(hash)));
-                await onsaved();
-            }
+    static async loadItemTypes(hashes: string[], options: QueueOptions): Promise<void> {
+        const [gems, types, unknown] = await Promise.all([this.getGems(), this.getTypes(), this.getUnknown()]);
+        const untyped = hashes.filter(hash => gems[hash] === undefined && !unknown.has(hash) && !types[hash]);
+        if (untyped.length === 0) {
+            return;
+        }
+        const loaded = await this.loadTypes(untyped, options);
+        await this.saveTypes(Object.fromEntries([...loaded].filter((entry): entry is [string, TGemType] => entry[1] !== null)));
+        // These can't be turned into gems, and the page left the others out
+        await this.saveGems(Object.fromEntries(untyped.filter(hash => loaded.get(hash) === null).map(hash => [hash, 0])));
+        await this.saveUnknown(untyped.filter(hash => !loaded.has(hash)));
+    }
 
-            for (const hash of missing.filter(hash => types[hash])) {
-                options.signal?.throwIfAborted();
-                onrequest();
-                let value: number|null;
-                try {
-                    value = await GemTypeValues.get(types[hash]!, {...options, throwFailed: true});
-                } catch (e) {
-                    // Only what a single item can cause. Several in a row mean that something else is wrong.
-                    if (!(e instanceof HTTPError || e instanceof SyntaxError) || progress.failed.length + 1 === MaxFailures) {
-                        throw e;
-                    }
-                    console.error(e);
-                    progress.failed.push(hash);
-                    continue;
-                }
-                await this.saveUnknown(progress.failed.splice(0));
-                await (value === null ? this.saveUnknown([hash]) : this.saveGems({[hash]: value}));
-                await onsaved();
-            }
-        });
+    /**
+     * One request at most, and none when its type isn't known
+     * @throws what canSkip says something about
+     */
+    static async loadGems(hash: string, options: QueueOptions): Promise<void> {
+        const [gems, types, unknown] = await Promise.all([this.getGems(), this.getTypes(), this.getUnknown()]);
+        const type = types[hash];
+        if (gems[hash] !== undefined || unknown.has(hash) || !type) {
+            return;
+        }
+        const value = await GemTypeValues.get(type, {...options, throwFailed: true});
+        await (value === null ? this.saveUnknown([hash]) : this.saveGems({[hash]: value}));
+    }
+
+    /** Whether it can be about a single item. Several in a row mean that something else is wrong. */
+    static canSkip(e: unknown): boolean {
+        return e instanceof HTTPError || e instanceof SyntaxError;
     }
 }

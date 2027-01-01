@@ -84,11 +84,8 @@ export default class FoilGems {
         this.error = null;
         try {
             if (this.gems === null) {
-                const failed: string[] = [];
-                await GemItems.loadGems([listing.marketHash], {delay: BulkDelay}, {failed, onrequest: () => {}, onsaved: async() => {}});
-                if (failed.length > 0) {
-                    throw new Error("Failed to load the gem value");
-                }
+                await GemItems.loadItemTypes([listing.marketHash], {delay: BulkDelay});
+                await GemItems.loadGems(listing.marketHash, {delay: BulkDelay});
             }
             await this.#refresh(this.listings);
             if (this.gems === null) {

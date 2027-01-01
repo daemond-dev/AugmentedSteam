@@ -10,7 +10,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import MarketHistory, {type TotalsByCurrency} from "@Content/Modules/Market/MarketHistory";
-    import {getLoadError} from "@Content/Modules/Market/loadError";
+    import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
     import {onMount} from "svelte";
     import LargeSteamButton from "@Content/Steam/LargeSteamButton.svelte";
     import SmallSteamButton from "@Content/Steam/SmallSteamButton.svelte";
@@ -25,11 +25,7 @@
 
     let { steamId, loadOnMount = false }: Props = $props();
 
-    let promise: Promise<void>|null = $state(null);
     let totals: TotalsByCurrency|null = $state.raw(null);
-    let progress: {loaded: number, available: number}|null = $state.raw(null);
-
-    let abortController: AbortController|null = null; // of the load that's running
     let node = $state() as HTMLElement;
 
     // Usually only one, unless the currency of the wallet was changed
@@ -40,52 +36,32 @@
             : [[CurrencyManager.storeCurrency, {buyEvents: 0, buyTotal: 0, sellEvents: 0, sellTotal: 0}] as const];
     });
 
-    async function load(maxPages?: number): Promise<void> {
-        const {signal} = abortController = new AbortController();
-        progress = null;
-        try {
-            const result = await MarketHistory.load(
-                steamId,
-                signal,
-                (loaded, available) => progress = {loaded, available},
-                maxPages
-            );
-            if (result) {
-                totals = result;
-                // @ts-expect-error
-                await LocalStorage.remove("market_stats2", "market_stats3"); // old entries, remove after some time
-            } else {
-                promise = null; // the totals from before stay, the button goes on from here
-            }
-        } catch (e) {
-            if (signal.aborted) {
-                promise = null; // the button to load the rest is back, or the totals from before
-                return;
-            }
-            console.error(e);
-            throw e;
+    const follower = new JobFollower({
+        sources: ["history"],
+        onchange: showSaved,
+        // @ts-expect-error
+        onend: () => LocalStorage.remove("market_stats2", "market_stats3"), // old entries, remove after some time
+        getFailure: () => "Couldn't load your market history. Try again in a minute."
+    });
+    const message = $derived(follower.limit ?? follower.error);
+
+    async function showSaved(): Promise<void> {
+        const saved = await MarketHistory.getSaved(steamId);
+        if (saved?.isComplete) {
+            totals = saved.totals;
         }
     }
 
-    function onload(): void {
-        promise = load();
+    function load(maxPages?: number): void {
+        follower.start({source: "history", what: "market history"}, () => [{type: "history", maxPages}]);
     }
 
-    function stop(): void {
-        abortController?.abort();
-    }
-
-    onMount(() => {
+    onMount(async() => {
         // What's saved is shown without a request. Newer sales and purchases are added on a click, or by themselves with the option.
-        MarketHistory.getSaved(steamId).then(saved => {
-            if (saved?.isComplete && !promise) {
-                totals = saved.totals;
-                if (loadOnMount) {
-                    promise = load(MaxAutomaticPages);
-                }
-            }
-        });
-        return stop; // what's loaded by then is saved
+        await showSaved();
+        if (totals && loadOnMount) {
+            load(MaxAutomaticPages);
+        }
     });
 
     export function isMounted(): boolean {
@@ -98,36 +74,29 @@
     <header>
         {L(__market_marketTransactions)}
 
-        {#if !promise && totals}
-            <SmallSteamButton onclick={() => promise = load()}>Update</SmallSteamButton>
-        {:else if promise}
-            {#await promise}
-                <div role="status">
-                    {L(__loading)}
-                    {#if progress}
-                        {progress.loaded.toLocaleString("en-US")} of {progress.available.toLocaleString("en-US")}
-                    {/if}
-                    <img src="https://community.cloudflare.steamstatic.com/public/images/login/throbber.gif" alt="">
-                    <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
-                </div>
-            {:then _}
-                <!-- none -->
-            {:catch e}
-                <div class="error" role="alert">
-                    {getLoadError(e, "Couldn't load your market history. Try again in a minute.")}
-                    What's already loaded is saved.
+        {#if follower.isLoading}
+            <div role="status" {@attach follower.control}>
+                {follower.progress ?? L(__loading)}
+                <img src="https://community.cloudflare.steamstatic.com/public/images/login/throbber.gif" alt="">
+                <SmallSteamButton onclick={() => follower.stop()}>Stop</SmallSteamButton>
+            </div>
+        {:else if message}
+            <div class="error" role="alert">
+                {message}
+                What's already loaded is saved.
 
-                    <SmallSteamButton onclick={onload}>
-                        {L(__retry)}
-                    </SmallSteamButton>
-                </div>
-            {/await}
+                <SmallSteamButton onclick={() => load()}>
+                    {L(__retry)}
+                </SmallSteamButton>
+            </div>
+        {:else if totals}
+            <SmallSteamButton onclick={() => load()}>Update</SmallSteamButton>
         {/if}
     </header>
 
-    {#if !promise && !totals}
+    {#if !totals && !follower.isLoading && !message}
         <div>
-            <LargeSteamButton onclick={onload}>{L(__market_loadMarketStats)}</LargeSteamButton>
+            <LargeSteamButton onclick={() => load()}>{L(__market_loadMarketStats)}</LargeSteamButton>
             <p>Loads 50 transactions every 2 seconds.</p>
         </div>
     {:else if totals}

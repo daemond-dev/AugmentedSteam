@@ -6,7 +6,7 @@ import Price from "@Content/Modules/Currency/Price";
 import CardPrices from "@Content/Modules/Market/CardPrices";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import RequestData from "@Content/Modules/Data/RequestData";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_sold_counts";
@@ -188,7 +188,7 @@ export default class SoldCounts {
      * The sales of the last 30 and 90 days as well, for the same one request. Steam only gives them to someone who is signed in.
      * They're saved under their own key. The count of 24 hours stays current for an hour, and also says how often the item sells.
      */
-    static async loadRecent(appid: number, marketHash: string, options: {delay?: number, signal?: AbortSignal} = {}): Promise<void> {
+    static async loadRecent(appid: number, marketHash: string, options: QueueOptions = {}): Promise<void> {
         await SteamQueue.run(
             async () => {
                 await this.requestHistory(appid, marketHash);

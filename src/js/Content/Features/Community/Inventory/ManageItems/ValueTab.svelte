@@ -3,10 +3,11 @@
     import Price from "@Content/Modules/Currency/Price";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
     import ItemPrices, {type ItemPriceMap, type KeptPrice} from "@Content/Modules/Market/ItemPrices";
-    import {getLoadError} from "@Content/Modules/Market/loadError";
+    import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
+    import getPriceTasks from "@Content/Modules/LoadJobs/priceTasks";
     import getGameValues, {type GameValue} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
     import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
-    import {onDestroy, tick} from "svelte";
+    import {tick} from "svelte";
     import {SvelteSet} from "svelte/reactivity";
 
     const PageSize = 200;
@@ -24,9 +25,6 @@
     const ticked: SvelteSet<number> = new SvelteSet();
     let search: string = $state("");
     let limit: number = $state(PageSize);
-    let progress: string|null = $state(null);
-    let error: string|null = $state(null);
-    let abort: AbortController|null = $state.raw(null);
 
     const games = $derived(getGameValues(items, prices, kept));
     const now = $derived((void games, Date.now()));
@@ -47,66 +45,45 @@
         }
     }
 
-    async function load(): Promise<void> {
-        const controller = new AbortController();
-        abort = controller;
-        error = null;
-        try {
-            await ItemPrices.load(toLoad, setSizes, controller.signal, (request, of, loaded) => {
-                progress = `Loading prices, request ${request} of ${Math.max(request, of)}`;
-                onprices({...prices, ...loaded});
-            });
-        } catch (e) {
-            if (!controller.signal.aborted) {
-                console.error(e);
-                error = getLoadError(e, "Couldn't load all prices. Wait a minute, then try again.");
-            }
-        }
-
-        try {
-            onprices(await ItemPrices.getSaved());
+    const follower = new JobFollower({
+        sources: ["itemPrices"],
+        onchange: async() => onprices(await ItemPrices.getSaved()),
+        onend: async() => {
             await tick();
             // Otherwise they'd be loaded again with the next ones when their prices expire
             games.filter(({unloaded}) => unloaded.length === 0).forEach(({appid}) => ticked.delete(appid));
-        } catch (e) {
-            console.error(e);
-        } finally {
-            progress = null;
-            abort = null;
-        }
-    }
+        },
+        getFailure: () => "Couldn't load all prices. Wait a minute, then try again."
+    });
+    const message = $derived(follower.limit ?? follower.error);
 
     function onclick(): void {
-        if (abort) {
-            abort.abort();
-            progress = "Stopping";
+        if (follower.isLoading) {
+            follower.stop();
         } else if (toLoad.length > 0) {
-            load();
+            follower.start({source: "itemPrices", what: "prices"}, () => getPriceTasks(toLoad, setSizes));
         }
-    }
-
-    onDestroy(() => abort?.abort());
-</script>
+    }</script>
 
 
-<div class="bar">
+<div class="bar" {@attach follower.control}>
     <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
     <!-- One button for both, the keyboard focus would leave the panel if it was replaced -->
-    <button type="button" class="btn_medium {abort ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"
-            class:btn_disabled={!abort && toLoad.length === 0} aria-disabled={!abort && toLoad.length === 0} {onclick}>
+    <button type="button" class="btn_medium {follower.isLoading ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"
+            class:btn_disabled={!follower.isLoading && toLoad.length === 0} aria-disabled={!follower.isLoading && toLoad.length === 0} {onclick}>
         <span>
-            {#if abort}
+            {#if follower.isLoading}
                 Stop
             {:else}
                 Load prices{requests > 0 ? ` (about ${requests} ${requests === 1 ? "request" : "requests"})` : ""}
             {/if}
         </span>
     </button>
-    <span role="status">{progress ?? (toLoad.length === 0 ? "Tick the games you want prices for." : "")}</span>
+    <span role="status">{follower.progress ?? (toLoad.length === 0 ? "Tick the games you want prices for." : "")}</span>
 </div>
 
-{#if error}
-    <div class="error" role="alert">{error}</div>
+{#if message}
+    <div class="error" role="alert">{message}</div>
 {/if}
 
 {#if total > 0 || unlisted > 0}
@@ -139,7 +116,7 @@
             <tr>
                 <td>
                     <label>
-                        <input type="checkbox" checked={isLoaded || ticked.has(game.appid)} disabled={isLoaded || abort !== null}
+                        <input type="checkbox" checked={isLoaded || ticked.has(game.appid)} disabled={isLoaded || follower.isLoading}
                                onchange={() => toggle(game)}>
                         {game.game}
                     </label>

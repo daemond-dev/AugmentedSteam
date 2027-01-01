@@ -7,6 +7,7 @@ import type {SeenListing} from "@Content/Modules/Market/SellListings";
 import type {OrderPurchases} from "@Content/Modules/Market/Purchases";
 import type {BadgeCostsLoad} from "@Content/Features/Community/Badges/badgeListState";
 import type {BadgeVisit} from "@Content/Modules/Community/BadgeVisits";
+import type {LoadRow, LoadTask} from "@Content/Modules/LoadJobs/types";
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 
 // FIXME exports are confusing, figure out better export scheme
@@ -233,6 +234,8 @@ export interface LocalStorageSchema extends StorageSchema {
     }>>,
     wallet_fees: {currency: string, minimum: number, step: number},
     steam_last_request: number,
+    load_jobs: LoadRow, // loads that go on on other pages, see LoadJobs
+    load_tasks: Record<string, LoadTask[]>, // by job id, apart because they're only written once
     steam_cooldown: number, // no requests until then
     sale_events: number[], // appids of the ones the user has cards of
     inventory_counts: {
