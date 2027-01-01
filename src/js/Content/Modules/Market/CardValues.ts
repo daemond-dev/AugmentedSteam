@@ -32,7 +32,7 @@ export interface CardGame {
 }
 
 /** Only what's read from a search result */
-type FoundCard = Pick<TMarketSearchAsset, "strHash"|"strMinSellSubtotal"|"eCurrency"|"cSellOrders">;
+export type FoundCard = Pick<TMarketSearchAsset, "strHash"|"strMinSellSubtotal"|"eCurrency"|"cSellOrders">;
 
 /** The first pages of a search that has more than one */
 export interface CardPages {

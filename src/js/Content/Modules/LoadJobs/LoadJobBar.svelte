@@ -26,7 +26,7 @@
     const running = $derived(loads.row?.jobs.find(({end}) => !end) ?? null);
     const isPaused = $derived(loads.row !== null && now - loads.row.at > PausedAfter);
     // One that took a single request isn't worth a message, unless it failed
-    const unseen = $derived(loads.row?.jobs.filter(({end, count}) => end && !end.isSeen && (end.reason !== "done" || count > 1)) ?? []);
+    const unseen = $derived(loads.row?.jobs.filter(({end, count, extra}) => end && !end.isSeen && (end.reason !== "done" || count + extra > 1)) ?? []);
     const shown = $derived(isHidden ? null : running ?? ended);
     const text = $derived.by(() => {
         if (needsReload && wasShown) {

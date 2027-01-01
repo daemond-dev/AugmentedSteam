@@ -6,7 +6,7 @@ import OrderChecks from "@Content/Features/Community/Market/Components/OrderChec
 import getOrderStatus from "@Content/Features/Community/Market/orderStatus";
 import OwnListPanel, {type Panel} from "@Content/Features/Community/Market/OwnListPanel";
 import {getOwnRows, setStatus} from "@Content/Features/Community/Market/ownRows";
-import {getBookKey} from "@Content/Modules/Market/loadBooks";
+import {getBookKey} from "@Content/Modules/Market/bookItem";
 import type {CheckedOrder} from "@Content/Modules/Market/orderCheck";
 import Settings from "@Core/Storage/Settings.svelte";
 

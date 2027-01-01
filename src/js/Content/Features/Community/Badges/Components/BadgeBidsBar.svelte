@@ -2,10 +2,12 @@
     import {onMount} from "svelte";
     import type {BidsSummary, TimeRange} from "@Content/Features/Community/Badges/FBadgeBids";
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
-    import type {BookItem} from "@Content/Modules/Market/loadBooks";
+    import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
+    import {getEndText} from "@Content/Modules/LoadJobs/texts";
+    import type {LoadTask} from "@Content/Modules/LoadJobs/types";
+    import {getBookKey, type BookItem} from "@Content/Modules/Market/bookItem";
     import BuyOrders from "@Content/Modules/Market/BuyOrders";
     import CardValues, {type CardGame} from "@Content/Modules/Market/CardValues";
-    import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {formatAge, formatAgeRange, isOld, isStale} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
@@ -30,16 +32,23 @@
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
     let canStop: boolean = $state(true);
-    // Steam has no bids for these, or has them in another currency than the order. Asking again changes nothing.
-    let useless: Set<string> = $state.raw(new Set());
     let abort: AbortController|null = null;
     let timer: ReturnType<typeof setTimeout>|undefined;
     let running: Promise<void>|null = null;
     let isOutdated = false;
 
-    const unchecked = $derived.by(() => summary?.unchecked.filter(({marketHash}) => !useless.has(marketHash)) ?? []);
-    const allBids = $derived.by(() => summary?.allBids.filter(({marketHash}) => !useless.has(marketHash)) ?? []);
-    const incomparable = $derived.by(() => summary?.unchecked.filter(({marketHash}) => useless.has(marketHash)).length ?? 0);
+    const follower = new JobFollower({
+        sources: ["badgeBids", "badgeNames", "badgeCosts"],
+        onchange: () => update(),
+        onend: () => onloaded(),
+        getFailure: (e, job) => job ? getEndText(job) : getLoadError(e, "Couldn't start loading. Wait a minute, then try again.")
+    });
+    const isUseless = ({appid, marketHash}: BookItem) => follower.useless.has(getBookKey({appid, marketHash}));
+    const shownError = $derived(error ?? follower.error ?? follower.limit);
+
+    const unchecked = $derived.by(() => summary?.unchecked.filter(item => !isUseless(item)) ?? []);
+    const allBids = $derived.by(() => summary?.allBids.filter(item => !isUseless(item)) ?? []);
+    const incomparable = $derived.by(() => summary?.unchecked.filter(isUseless).length ?? 0);
     const nameBatches = $derived.by(() => CardValues.getBatches(summary?.unnamed ?? []));
     const priced = $derived.by(() => summary?.unpriced.length ? summary.unpriced : summary?.outdatedPrices ?? []);
     const priceBatches = $derived.by(() => CardValues.getBatches(priced));
@@ -143,6 +152,8 @@
         const {signal} = controller;
         abort = controller;
         error = null;
+        follower.error = null;
+        follower.limit = null;
         try {
             await load(signal);
         } catch (e) {
@@ -174,71 +185,44 @@
         canStop = true;
     }
 
+    const toCardTasks = (batches: CardGame[][]): LoadTask[] => batches.map(games => ({type: "cards", games}));
+
     function loadNames(): Promise<void> {
-        const batches = nameBatches;
-        return run(async signal => {
-            for (const [i, games] of batches.entries()) {
-                signal.throwIfAborted();
-                progress = `Checking which bids are for cards, request ${i + 1} of ${batches.length}`;
-                await CardValues.load(games, {delay: BulkDelay, signal});
-                await update();
-            }
-        }, e => getLoadError(e, "Couldn't check which bids are for cards. Wait a minute, then try again."));
+        return follower.start({source: "badgeNames", what: "card names"}, () => toCardTasks(nameBatches));
     }
 
     /** The lowest listings of the cards, for about 100 cards at once */
-    async function loadBatches(batches: CardGame[][], signal: AbortSignal): Promise<void> {
-        for (const [i, games] of batches.entries()) {
+    function loadCosts(): Promise<void> {
+        return follower.start({source: "badgeCosts", what: "costs", ...summary?.toRecord ? {allCosts: summary.toRecord} : {}}, () => toCardTasks(priceBatches));
+    }
+
+    /** Also for the badges on the other pages. Those pages are loaded into this one, so only the costs go on elsewhere. */
+    async function loadAllCosts(): Promise<void> {
+        let arePagesLoaded = false;
+        progress = "Loading the other pages";
+        await run(async signal => {
+            await loadPages();
             signal.throwIfAborted();
-            progress = `Loading costs, request ${i + 1} of ${batches.length}`;
-            await CardValues.load(games, {delay: BulkDelay, signal});
-            await update();
+            arePagesLoaded = true;
+        }, e => (e as Error).message);
+        if (arePagesLoaded) {
+            await loadCosts();
         }
     }
 
-    const CostsError = "Couldn't load all costs. Wait a minute, then try again.";
-
-    function loadCosts(): Promise<void> {
-        const batches = priceBatches;
-        return run(signal => loadBatches(batches, signal), e => getLoadError(e, CostsError));
-    }
-
-    /** Also for the badges on the other pages */
-    function loadAllCosts(): Promise<void> {
-        let arePagesLoaded = false;
-        progress = "Loading the other pages";
-        return run(async signal => {
-            await loadPages();
-            arePagesLoaded = true;
-            await update();
-            await loadBatches(priceBatches, signal);
-        }, e => arePagesLoaded ? getLoadError(e, CostsError) : (e as Error).message);
-    }
-
     function checkBids(orders: BookItem[]): Promise<void> {
-        return run(async signal => {
-            for (const [i, {marketHash, currency, newerThan}] of orders.entries()) {
-                signal.throwIfAborted();
-                progress = `Checking bids, request ${i + 1} of ${orders.length}`;
-                try {
-                    const bid = await MarketBids.getSavedOrFetch(CommunityAppid, marketHash, undefined, {currency, newerThan, delay: BulkDelay, signal});
-                    if (bid.currency !== currency) {
-                        useless = new Set([...useless, marketHash]);
-                    }
-                } catch (e) {
-                    if (!(e instanceof ItemNotFoundError)) {
-                        throw e;
-                    }
-                    useless = new Set([...useless, marketHash]);
-                }
-                await update();
-            }
-        }, e => getLoadError(e, "Couldn't check all bids. Wait a minute, then try again."));
+        return follower.start({source: "badgeBids", what: "bids", verb: "check"}, () => orders.map(({marketHash, currency, newerThan}) => (
+            {type: "bid", appid: CommunityAppid, hash: marketHash, currency, newerThan}
+        )));
     }
 
     function stop(): void {
-        abort?.abort();
-        progress = "Stopping";
+        if (abort) {
+            abort.abort();
+            progress = "Stopping";
+        } else {
+            follower.stop();
+        }
     }
 
     onMount(() => {
@@ -262,8 +246,8 @@
 
 {#if summary?.hasBadges}
     <div class="bar as-badge-bids">
-        {#if progress}
-            <span role="status">{progress}</span>
+        {#if progress || follower.isLoading}
+            <span role="status" use:follower.control>{progress ?? follower.progress}</span>
             {#if canStop}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={stop}><span>Stop</span></button>
             {/if}
@@ -313,8 +297,8 @@
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllItems}><span>{getLoadItemsText(summary.itemRequests)}</span></button>
             {/if}
         {/if}
-        {#if error}
-            <span role="alert">{error}</span>
+        {#if shownError}
+            <span role="alert">{shownError}</span>
         {/if}
     </div>
 {/if}

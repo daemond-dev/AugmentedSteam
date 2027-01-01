@@ -1,7 +1,10 @@
+import type {AllCosts} from "@Content/Features/Community/Badges/allCosts";
 import type {CardGame, CardPages} from "@Content/Modules/Market/CardValues";
+import type {GemItemKind} from "@Content/Modules/Market/GemItems";
+import type {PriceSearch} from "@Content/Modules/Market/ItemPrices";
 
 /** The list that started it. Each one has at most one unfinished job. */
-export type LoadSource = "packs";
+export type LoadSource = "packs"|"ownPacks"|"badgeBids"|"badgeNames"|"badgeCosts"|"closedMarkets"|"orders"|"listings"|"itemPrices"|"gemItems"|"history";
 
 /**
  * One step of a job, with everything it takes to do it on another page. Each one only reads from Steam.
@@ -16,16 +19,38 @@ export type LoadTask = {
     type: "bid",
     appid: number,
     hash: string,
+    currency?: string, // of the order it's for. Steam not having a bid in it is an answer too, see LoadJob.useless.
     newerThan?: number, // ignores what was loaded then or before
     needsStatus?: boolean, // whether it can be sold comes first
     checksStatus?: boolean, // the same, but only when nobody sells it
     rememberMissing?: boolean
+}|{
+    type: "status", // whether it can be sold
+    hash: string
 }|{
     type: "sales",
     hash: string
 }|{
     type: "cards",
     games: CardGame[]
+}|{
+    type: "prices", // of the user's items
+    search: PriceSearch
+}|{
+    type: "ownSack" // the gem price, as one of the user's items
+}|{
+    type: "cheapest", // item of each game that gives gems
+    kind: GemItemKind,
+    games: Array<{appid: number, gems: number}> // what it can cost depends on the gem price
+}|{
+    type: "itemTypes", // what it takes to ask for their gems
+    hashes: string[]
+}|{
+    type: "gems",
+    hash: string
+}|{
+    type: "history", // of the market, 50 events at a time
+    maxPages?: number
 };
 
 export interface LoadEnd {
@@ -48,16 +73,21 @@ export interface LoadJob {
     count: number, // of tasks
     extra: number, // requests nobody could know about before
     sentInTask: number,
+    more: number, // requests the current task still needs, as far as that's known
     isSending: boolean,
     lost: number, // requests in a row that never got an answer because the page was gone
     misses: number, // names Steam didn't know, in a row
-    failed: string[], // sales that failed in a row
-    skipped: string[], // sales that failed, while others didn't
+    failed: string[], // items whose sales or gems failed in a row
+    skipped: string[], // the same, while others didn't fail
+    useless: string[], // keys of items that Steam has no bid for in the right currency, asking again changes nothing
     pages: CardPages|null, // of a search that takes more than one request
+    start: number, // where the next one starts, for a search that only keeps the cheapest ones
+    games?: {left: number, total: number}, // for the progress, when nobody knows how many requests it takes
+    allCosts?: AllCosts, // saved at the end
     end?: LoadEnd
 }
 
-export type NewLoadJob = Pick<LoadJob, "source"|"what"> & Partial<Pick<LoadJob, "verb"|"keepSack">>;
+export type NewLoadJob = Pick<LoadJob, "source"|"what"> & Partial<Pick<LoadJob, "verb"|"keepSack"|"games"|"allCosts">>;
 
 export interface LoadRow {
     at: number, // of the last sign of life, for all unfinished jobs

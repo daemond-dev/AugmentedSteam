@@ -1,7 +1,7 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import RequestData from "@Content/Modules/Data/RequestData";
 import {requireSameAccount} from "@Content/Modules/Market/OtherAccountError";
-import SteamQueue from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage, {type LocalStorageSchema, type MarketTotals} from "@Core/Storage/LocalStorage";
 
 const enum EventType {
@@ -38,8 +38,7 @@ type SavedHistory = LocalStorageSchema["market_stats4"];
 export type TotalsByCurrency = Record<string, MarketTotals>;
 
 const LockName = "as_market_history";
-const PageSize = 50;
-const PageDelay = 2000;
+export const EventsPerPage = 50;
 
 /**
  * Totals of everything the user bought and sold on the market.
@@ -64,17 +63,17 @@ export default class MarketHistory {
         await LocalStorage.set("market_stats4", history);
     }
 
-    private static fetchPage(steamId: string, offset: number, signal: AbortSignal): Promise<TMarketHistory["data"]> {
+    private static fetchPage(steamId: string, offset: number, options: QueueOptions): Promise<TMarketHistory["data"]> {
         return SteamQueue.run(async () => {
             await requireSameAccount(steamId);
             const {data} = await RequestData.getJson<TMarketHistory>(
-                `https://steamcommunity.com/market/actions?q=QueryMyHistory&qp=[${offset},${PageSize}]`
+                `https://steamcommunity.com/market/actions?q=QueryMyHistory&qp=[${offset},${EventsPerPage}]`
             );
             if (data?.eResult !== 1) {
                 throw new Error("Unsuccessful market history request");
             }
             return data;
-        }, {delay: PageDelay, signal});
+        }, options);
     }
 
     /** A listing can have several events */
@@ -118,65 +117,62 @@ export default class MarketHistory {
     }
 
     /**
-     * @param maxPages Stops after this many requests, the next call goes on from there
-     * @param onprogress Called after each request with the number of events that are loaded, and of all there are
+     * One request, the next call goes on from there
+     * @param onprogress Called with the number of events that are loaded, and of all there are
      * @returns The totals, or null when there's more to load
      */
-    static async load(
+    static async loadPage(
         steamId: string,
-        signal: AbortSignal,
-        onprogress: (loaded: number, available: number) => void,
-        maxPages: number = Infinity
+        options: QueueOptions,
+        onprogress: (loaded: number, available: number) => void
     ): Promise<TotalsByCurrency|null> {
-        // Two tabs would load the same pages, the second one waits and then only has to check for new events
-        return await navigator.locks.request(LockName, {signal}, async () => {
+        // One at a time, or an event could count twice
+        return await navigator.locks.request(LockName, {signal: options.signal}, async () => {
             const saved: SavedHistory = await this.getSaved(steamId)
                 ?? {steamId, lastEvent: null, totals: {}, isComplete: false, pending: null};
             const pending = saved.pending ??= {newestEvent: null, totals: {}, loaded: 0, available: 0};
 
-            for (let page = 0; page < maxPages; page++) {
-                const {rgItems, cTotal} = await this.fetchPage(steamId, pending.loaded, signal);
-                await requireSameAccount(steamId); // before it's counted
-                // An empty reply must not replace what's saved
-                const hasEvents = saved.lastEvent !== null || pending.newestEvent !== null;
-                if (rgItems.length === 0 && (hasEvents || cTotal > 0)) {
-                    throw new Error("Market history page is empty");
+            const {rgItems, cTotal} = await this.fetchPage(steamId, pending.loaded, options);
+            await requireSameAccount(steamId); // before it's counted
+            // An empty reply must not replace what's saved
+            const hasEvents = saved.lastEvent !== null || pending.newestEvent !== null;
+            if (rgItems.length === 0 && (hasEvents || cTotal > 0)) {
+                throw new Error("Market history page is empty");
+            }
+
+            // Events that happened since the last request move all others down, those at the top are left for next time
+            const moved = pending.newestEvent === null ? 0 : Math.max(0, cTotal - pending.available);
+            pending.newestEvent ??= rgItems[0] ? this.getKey(rgItems[0]) : null;
+
+            let isLastFound = false;
+            for (const event of rgItems.slice(moved)) {
+                if (this.getKey(event) === saved.lastEvent) {
+                    isLastFound = true;
+                    break;
                 }
+                this.addEvent(pending.totals, event);
+            }
 
-                // Events that happened since the last request move all others down, those at the top are left for next time
-                const moved = pending.newestEvent === null ? 0 : Math.max(0, cTotal - pending.available);
-                pending.newestEvent ??= rgItems[0] ? this.getKey(rgItems[0]) : null;
+            pending.loaded += Math.max(moved, rgItems.length);
+            pending.available = cTotal;
+            onprogress(Math.min(pending.loaded, cTotal), cTotal);
 
-                let isLastFound = false;
-                for (const event of rgItems.slice(moved)) {
-                    if (this.getKey(event) === saved.lastEvent) {
-                        isLastFound = true;
-                        break;
+            const isDone = isLastFound || pending.loaded >= cTotal;
+            if (isDone) {
+                if (isLastFound) {
+                    for (const [currency, totals] of Object.entries(pending.totals)) {
+                        this.addTo(saved.totals, currency, totals);
                     }
-                    this.addEvent(pending.totals, event);
+                } else {
+                    saved.totals = pending.totals; // that was the whole history
                 }
-
-                pending.loaded += Math.max(moved, rgItems.length);
-                pending.available = cTotal;
-                onprogress(Math.min(pending.loaded, cTotal), cTotal);
-
-                const isDone = isLastFound || pending.loaded >= cTotal;
-                if (isDone) {
-                    if (isLastFound) {
-                        for (const [currency, totals] of Object.entries(pending.totals)) {
-                            this.addTo(saved.totals, currency, totals);
-                        }
-                    } else {
-                        saved.totals = pending.totals; // that was the whole history
-                    }
-                    saved.lastEvent = pending.newestEvent;
-                    saved.isComplete = true;
-                    saved.pending = null;
-                }
-                await this.save(saved);
-                if (isDone) {
-                    return saved.totals;
-                }
+                saved.lastEvent = pending.newestEvent;
+                saved.isComplete = true;
+                saved.pending = null;
+            }
+            await this.save(saved);
+            if (isDone) {
+                return saved.totals;
             }
             return null;
         });

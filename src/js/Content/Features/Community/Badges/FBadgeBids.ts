@@ -1,3 +1,4 @@
+import {saveAllCosts, type AllCosts} from "@Content/Features/Community/Badges/allCosts";
 import type {InventoryItem, InventorySummary} from "@Background/Modules/Inventory/_types";
 import BadgeBidsBar from "@Content/Features/Community/Badges/Components/BadgeBidsBar.svelte";
 import findCards, {canPrice, type BadgeRow} from "@Content/Features/Community/Badges/badgeCards";
@@ -17,7 +18,7 @@ import CardSets from "@Content/Modules/Market/CardSets";
 import type {CardPrice} from "@Content/Modules/Market/CardPrices";
 import CardValues, {type CardGame} from "@Content/Modules/Market/CardValues";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
-import type {BookItem} from "@Content/Modules/Market/loadBooks";
+import type {BookItem} from "@Content/Modules/Market/bookItem";
 import {OrderMaxAge} from "@Content/Modules/Market/MarketBids";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import Purchases from "@Content/Modules/Market/Purchases";
@@ -54,6 +55,7 @@ export interface BidsSummary {
         staleAt: number,
         canShow: boolean // their pages are saved, so showing them sends nothing
     })|null,
+    toRecord: AllCosts|null, // once the missing costs are loaded, null when the list has more pages
     unnamed: CardGame[], // with an order that can be for a background
     bids: number, // badges with bids
     outbid: number,
@@ -166,6 +168,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             bidsAt: null,
             costsAt: null,
             allCosts: null,
+            toRecord: null,
             unnamed: [],
             bids: 0,
             outbid: 0,
@@ -186,6 +189,7 @@ export default class FBadgeBids extends Feature<CBadges> {
         const unchecked: TBuyOrder[] = [];
         const all: TBuyOrder[] = [];
         let costsStaleAt = Infinity;
+        const current: Array<{loadedAt: number, staleAt: number}> = []; // the ones that need no newer costs
         const oldPages: Set<number> = new Set(); // the same saved ones would come back after a reload
         for (const [row, appid] of eachGameRow()) {
             let result: BadgeBids|null = null;
@@ -228,6 +232,9 @@ export default class FBadgeBids extends Feature<CBadges> {
                 if (isPriced && costAt !== null) {
                     costTimes.push(costAt);
                     costsStaleAt = Math.min(costsStaleAt, staleAt);
+                    if (!isStale({staleAt}, now)) {
+                        current.push({loadedAt: costAt, staleAt});
+                    }
                 }
                 const need = result?.needsItems ?? (isWanted && !canPrice(cards, now) ? cards.state as "age"|"page" : null);
                 summary.unmatched += Number(need === "page");
@@ -260,6 +267,14 @@ export default class FBadgeBids extends Feature<CBadges> {
         }
         summary.bidsAt = this.#getRange(bidTimes);
         summary.costsAt = this.#getRange(costTimes);
+        // Without a cost the others get theirs first, and then there are still old ones
+        if (this.context.listPages && (summary.unpriced.length === 0 || summary.outdatedPrices.length === 0)) {
+            const times = this.#getRange(current.map(({loadedAt}) => loadedAt));
+            summary.toRecord = {
+                list: this.context.listPages,
+                known: times && {...times, staleAt: Math.min(...current.map(({staleAt}) => staleAt))}
+            };
+        }
         summary.allCosts = await this.#updateAllCosts(steamId, summary, costsStaleAt).catch(e => {
             console.error(e);
             return null;
@@ -275,7 +290,7 @@ export default class FBadgeBids extends Feature<CBadges> {
         }
         const list = this.context.listPages;
         if (list && costsAt && unpriced.length === 0 && outdatedPrices.length === 0) {
-            await LocalStorage.set("badge_costs", {...await LocalStorage.get("badge_costs"), [steamId]: {...costsAt, staleAt, ...list}});
+            await saveAllCosts(steamId, {...costsAt, staleAt, ...list});
         }
         return null;
     }

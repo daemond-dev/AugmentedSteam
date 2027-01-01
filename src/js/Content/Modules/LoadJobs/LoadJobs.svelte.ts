@@ -1,5 +1,6 @@
 import type {LoadEnd, LoadJob, LoadRow, LoadSource, LoadTask, NewLoadJob} from "@Content/Modules/LoadJobs/types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import {getReloadMessage} from "@Content/Modules/Market/loadError";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_load_jobs";
@@ -9,7 +10,7 @@ const ChannelName = "as_load_jobs";
 export const MaxPause = 10 * 60 * 1000;
 
 /** What's saved, without anything that's too old. Read it in a component to follow a load. */
-export const loads: {row: LoadRow|null} = $state({row: null});
+export const loads: {row: LoadRow|null, isBroken: boolean} = $state({row: null, isBroken: false}); // broken until the page is reloaded
 
 const listeners: Set<() => void> = new Set();
 let channel: BroadcastChannel|null = null;
@@ -63,7 +64,7 @@ async function change<T>(fn: (row: LoadRow) => T, added: Record<string, LoadTask
 }
 
 /** Does nothing while the same list is already loading, in any tab */
-export async function startLoadJob({source, what, verb = "load", keepSack = false}: NewLoadJob, tasks: LoadTask[]): Promise<void> {
+export async function startLoadJob({source, what, verb = "load", keepSack = false, games, allCosts}: NewLoadJob, tasks: LoadTask[]): Promise<void> {
     if (!owner) {
         throw new Error("The account of this page isn't known");
     }
@@ -76,7 +77,9 @@ export async function startLoadJob({source, what, verb = "load", keepSack = fals
         steamId: owner,
         currency: CurrencyManager.storeCurrency,
         next: 0, count: tasks.length, extra: 0,
-        sentInTask: 0, isSending: false, lost: 0, misses: 0, failed: [], skipped: [], pages: null
+        sentInTask: 0, more: 0, isSending: false, lost: 0, misses: 0, failed: [], skipped: [], useless: [], pages: null, start: 0,
+        ...games ? {games} : {},
+        ...allCosts ? {allCosts} : {}
     };
     await change(row => {
         const isFirst = getActiveIds(row).length === 0;
@@ -174,10 +177,16 @@ export async function refresh(): Promise<void> {
     }
 }
 
+/** After an update of the extension this page can't follow a load anymore, another one goes on with it */
+export function reportBroken(e: unknown): void {
+    console.error(e);
+    loads.isBroken = getReloadMessage() !== null;
+}
+
 function onChanged(): void {
     refresh()
         .then(() => listeners.forEach(listener => listener()))
-        .catch(e => console.error(e)); // the extension was updated, the page needs a reload
+        .catch(reportBroken);
 }
 
 function announce(): void {

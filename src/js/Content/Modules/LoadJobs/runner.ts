@@ -1,10 +1,13 @@
 import {
-    connect, disconnect, endAll, getEnd, getOwner, mutate, readRow, refresh, removeJobsOfOthers, setOwner, takeOver, watchJobs
+    connect, disconnect, endAll, getEnd, getOwner, mutate, readRow, refresh, removeJobsOfOthers, reportBroken, setOwner, takeOver, watchJobs
 } from "@Content/Modules/LoadJobs/LoadJobs.svelte";
 import runTask from "@Content/Modules/LoadJobs/tasks";
 import {getDelay, type LoadJob, type LoadTask} from "@Content/Modules/LoadJobs/types";
+import {recordAllCosts} from "@Content/Features/Community/Badges/allCosts";
 import {recordPackResults} from "@Content/Features/Community/BoosterCreator/packResults";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import GemItems from "@Content/Modules/Market/GemItems";
+import {getBookKey} from "@Content/Modules/Market/bookItem";
 import SteamQueue, {NotYetError, RateLimitError, StoppedError} from "@Content/Modules/Market/SteamQueue";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
@@ -15,6 +18,8 @@ const StuckAfter = 150 * 1000; // timers in a hidden tab run once a minute
 const MaxFailures = 3; // in a row
 const MaxLost = 3;
 const RecordEvery = 50; // bids, another page can replace the gem price they belong to
+
+export const SignedOut = "0"; // the market can be checked without an account
 
 type Verdict = "run"|"wait"|"other-account"|"other-currency";
 
@@ -32,9 +37,9 @@ async function getVerdict(job: LoadJob): Promise<Verdict> {
     const owner = getOwner();
     const cachedUser = await LocalStorage.get("cachedUser"); // the account of the newest page
     if (job.steamId !== owner) {
-        return cachedUser === owner ? "other-account" : "wait"; // or this tab is from before the account was changed
+        return cachedUser === owner && owner !== SignedOut ? "other-account" : "wait"; // or this tab is from before the account was changed
     }
-    if (cachedUser && cachedUser !== "0" && cachedUser !== owner) {
+    if (cachedUser && cachedUser !== SignedOut && cachedUser !== owner) {
         return "wait";
     }
     const wallet = await LocalStorage.get("wallet_currency");
@@ -71,7 +76,10 @@ async function repeatLost(job: LoadJob, holder: string): Promise<void> {
     await mutate(job.id, holder, job => {
         job.isSending = false;
         job.sentInTask--;
-        job.extra -= job.sentInTask > 0 ? 1 : 0;
+        if (job.sentInTask > 0) {
+            job.extra--;
+            job.more++;
+        }
         job.lost += isOwnTab ? 0 : 1; // going to another page is fine any number of times
         if (job.lost >= MaxLost) {
             job.end = getEnd("failed", "The answers never came");
@@ -111,7 +119,7 @@ async function runAll(): Promise<void> {
         try {
             wait = await SteamQueue.getWait(getDelay(task));
             if (wait === 0) {
-                await runOne(job, task, holder);
+                await runOne(job, task, tasks.list, holder);
                 continue;
             }
         } catch (e) {
@@ -131,7 +139,14 @@ async function runAll(): Promise<void> {
     }
 }
 
-async function runOne(job: LoadJob, task: LoadTask, holder: string): Promise<void> {
+/** A failed one is left out, or it would stop the others every time. Several in a row mean that something else is wrong. */
+function getSkippable(task: LoadTask, e: unknown): string|null {
+    return task.type === "sales" || (task.type === "gems" && GemItems.canSkip(e)) ? task.hash : null;
+}
+
+const countGames = (tasks: LoadTask[]) => tasks.reduce((sum, task) => sum + (task.type === "cheapest" ? task.games.length : 0), 0);
+
+async function runOne(job: LoadJob, task: LoadTask, tasks: LoadTask[], holder: string): Promise<void> {
     const canSend = async () => {
         if (isLeaving || await getVerdict(job) !== "run") {
             return false;
@@ -140,7 +155,10 @@ async function runOne(job: LoadJob, task: LoadTask, holder: string): Promise<voi
         const isMarked = await mutate(job.id, holder, job => {
             job.isSending = true;
             job.sentInTask++;
-            job.extra += job.sentInTask > 1 ? 1 : 0;
+            if (job.sentInTask > 1) {
+                job.extra++;
+                job.more = Math.max(0, job.more - 1);
+            }
         }) !== null;
         if (!isMarked) {
             sending = null;
@@ -172,21 +190,28 @@ async function runOne(job: LoadJob, task: LoadTask, holder: string): Promise<voi
         }
     }
 
+    if (task.type === "gems" && !failure && job.failed.length > 0) {
+        await GemItems.saveUnknown(job.failed).catch(e => console.error(e));
+    }
+    const skippable = failure ? getSkippable(task, failure) : null;
     const done = job.next + 1;
     if (job.keepSack && result.isDone && !failure && (done === job.count || done % RecordEvery === 0)) {
         await recordPackResults(job.steamId).catch(e => console.error(e));
+    }
+    if (job.allCosts && result.isDone && !failure && done === job.count) {
+        const appids = tasks.flatMap(task => task.type === "cards" ? task.games.map(({appid}) => appid) : []);
+        await recordAllCosts(job.steamId, job.allCosts, appids).catch(e => console.error(e));
     }
     await mutate(job.id, holder, job => {
         job.isSending = false;
         job.lost = 0;
         const cause = failure instanceof Error ? failure.message : String(failure);
-        if (failure && task.type !== "sales") {
+        if (failure && skippable === null) {
             job.end = getEnd("failed", cause);
             return;
         }
-        // Sales that fail are left out, or they would stop the others every time. Several in a row mean that something else is wrong.
-        if (failure && task.type === "sales") {
-            job.failed = [...job.failed, task.hash];
+        if (skippable !== null) {
+            job.failed = [...job.failed, skippable];
             if (job.failed.length === MaxFailures) {
                 job.end = getEnd("failed", cause);
                 return;
@@ -196,7 +221,15 @@ async function runOne(job: LoadJob, task: LoadTask, holder: string): Promise<voi
             job.failed = [];
         }
         job.misses = result.misses ?? job.misses;
+        if (result.isUseless && task.type === "bid") {
+            job.useless = [...job.useless, getBookKey({appid: task.appid, marketHash: task.hash})];
+        }
         job.pages = result.isDone ? null : result.pages ?? null;
+        job.more = result.isDone ? 0 : result.more ?? 1;
+        job.start = result.isDone ? 0 : result.start ?? 0;
+        if (job.games) {
+            job.games.left = countGames(tasks.slice(done)) + (result.isDone ? 0 : result.left ?? countGames([task]));
+        }
         if (!result.isDone) {
             return;
         }
@@ -255,10 +288,10 @@ async function replaceStuck(): Promise<void> {
 }
 
 function look(): void {
-    tryRun().catch(e => console.error(e));
+    tryRun().catch(reportBroken);
 }
 
-/** Once on every page of someone who is signed in. Goes on with what another page started, and tells the lists on this one. */
+/** Once on every page. Goes on with what another page started, and tells the lists on this one. */
 export function startLoadJobs(steamId: string): void {
     setOwner(steamId);
     if (isStarted) {
@@ -287,7 +320,7 @@ export function startLoadJobs(steamId: string): void {
         refresh()
             .then(replaceStuck)
             .then(look)
-            .catch(e => console.error(e));
+            .catch(reportBroken);
     }, 30 * 1000);
     connect();
 }

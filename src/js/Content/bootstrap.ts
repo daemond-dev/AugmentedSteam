@@ -8,7 +8,7 @@ import Settings, {SettingsStore} from "@Core/Storage/Settings.svelte";
 import bootstrapDomPurify from "./bootstrapDomPurify";
 import Localization from "@Core/Localization/Localization";
 import showLoadJobBar from "@Content/Modules/LoadJobs/showLoadJobBar";
-import {startLoadJobs} from "@Content/Modules/LoadJobs/runner";
+import {SignedOut, startLoadJobs} from "@Content/Modules/LoadJobs/runner";
 import keepBidsIn from "@Content/Modules/Market/keepBidsIn";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Config from "config";
@@ -175,8 +175,8 @@ export async function bootstrap(config: {
         }
     }
 
-    if (window.location.hostname === "steamcommunity.com" && user.isSignedIn) {
-        startLoadJobs(user.steamId);
+    if (window.location.hostname === "steamcommunity.com") {
+        startLoadJobs(user.isSignedIn ? user.steamId : SignedOut);
         setTimeout(showLoadJobBar, 5000); // when something on this page takes long
     }
 
