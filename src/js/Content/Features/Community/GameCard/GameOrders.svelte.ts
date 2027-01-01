@@ -36,13 +36,18 @@ export default class GameOrders {
     readonly #appid: number;
     readonly #isFoil: boolean;
     readonly #owned: Promise<OwnedCard[]>;
+    readonly #onload: () => void;
 
-    /** @param owned The cards the user has */
-    constructor(steamId: string, appid: number, isFoil: boolean, owned: Promise<OwnedCard[]>) {
+    /**
+     * @param owned The cards the user has
+     * @param onload The saved bids of orders that are gone were removed
+     */
+    constructor(steamId: string, appid: number, isFoil: boolean, owned: Promise<OwnedCard[]>, onload: () => void) {
         this.#steamId = steamId;
         this.#appid = appid;
         this.#isFoil = isFoil;
         this.#owned = owned;
+        this.#onload = onload;
     }
 
     async load(): Promise<void> {
@@ -53,6 +58,7 @@ export default class GameOrders {
             await this.#addPlaced();
             this.#set(await this.#getOrders());
             this.#isLoaded = true;
+            this.#onload();
         } catch (e) {
             console.error(e);
             this.error = getLoadError(e, "Wait a minute, then try again.");

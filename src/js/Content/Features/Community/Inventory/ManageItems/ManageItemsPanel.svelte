@@ -86,10 +86,7 @@
     const readAt = $derived(summary?.startedAt ?? summary?.loadedAt ?? 0);
     // A card counts with the gems of another card of its game, which Steam gives the same
     const gemValues = $derived(resolveGemValues(items, savedGems.saved, savedGems.listGems, savedGems.cardGems).values);
-    const types = $derived(
-        Array.from(new Map(items.map(({type, typeName}) => [type, typeName] as const)))
-            .sort((a, b) => a[1].localeCompare(b[1]))
-    );
+    const types = $derived(getTypes(items));
 
     const comparison = $derived(compareWithGems(canCompare ? items : [], prices, gemValues, sackPrice));
     const listed = $derived(filterItems(items, filter, comparison.worthMore));
@@ -427,10 +424,10 @@
                 {/if}
 
                 {#each limitGroups(duplicateGroups, limit) as group (group.key)}
-                    {@const setValue = canCompare ? getSetValue(items, group.appid!, setSizes.get(group.appid!), levels[group.appid!]?.level, market) : null}
+                    {@const setValue = canCompare && group.appid !== null ? getSetValue(items, group.appid, setSizes.get(group.appid), levels[group.appid]?.level, market) : null}
                     <section>
                         <GroupHeader {user} title={group.title} appid={group.appid} {levels} {setSizes}
-                                     owned={getOwnedCards(items, group.appid!)} onload={loadSaved} />
+                                     owned={group.appid === null ? [] : getOwnedCards(items, group.appid)} onload={loadSaved} />
                         {#if setValue}<SetValueNote value={setValue} />{/if}
                         <DuplicateRows items={group.items} values={duplicateValues} {selection} onselect={(hash, copies) => select([[hash, copies]])} />
                     </section>

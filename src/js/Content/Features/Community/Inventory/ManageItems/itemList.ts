@@ -2,6 +2,7 @@ import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types
 import {type BadgeLevelMap, getBadgeKey, MaxLevel} from "@Content/Modules/Community/BadgeLevels";
 
 const MaxFoilLevel = 1;
+const CommunityAppid = 753;
 
 export type SortBy = "game"|"type"|"copies";
 
@@ -28,7 +29,7 @@ export interface Duplicate extends ListedItem {
 export interface ItemGroup<T extends ListedItem> {
     key: string,
     title: string,
-    appid: number|null,
+    appid: number|null, // null when it's not a game, like Steam's own group with the gems
     items: T[]
 }
 
@@ -46,9 +47,10 @@ export function countForTotal({item, copies}: ListedItem): number {
 /** @param worthMoreAsGems Market hashes, needed for that filter */
 export function filterItems(items: InventoryItem[], filter: ItemFilter, worthMoreAsGems?: ReadonlySet<string>): ListedItem[] {
     const search = filter.search.trim().toLowerCase();
+    const types = getChosenTypes(getTypes(items), filter.types);
     const result: ListedItem[] = [];
     for (const item of items) {
-        if ((filter.types.length > 0 && !filter.types.includes(item.type))
+        if ((types.length > 0 && !types.includes(item.type))
             || (filter.foilOnly && !item.isFoil)
             || (filter.moreAsGemsOnly && !worthMoreAsGems?.has(item.hash))
             || (search && !item.name.toLowerCase().includes(search) && !item.game.toLowerCase().includes(search))
@@ -101,10 +103,15 @@ export function getTypes(items: InventoryItem[]): Array<[type: string, name: str
         .sort((a, b) => a[1].localeCompare(b[1]));
 }
 
-/** @param types Empty for all types. Ones that nothing has anymore don't count. */
-export function filterTypes(duplicates: Duplicate[], types: string[]): Duplicate[] {
-    const shown = duplicates.filter(({item}) => types.includes(item.type));
-    return shown.length > 0 ? shown : duplicates;
+/** Without the ones that nothing has anymore. Empty for all types. */
+export function getChosenTypes(types: ReadonlyArray<readonly [type: string, name: string]>, chosen: string[]): string[] {
+    return chosen.filter(value => types.some(([type]) => type === value));
+}
+
+/** @param chosen Empty for all types */
+export function filterTypes(duplicates: Duplicate[], chosen: string[]): Duplicate[] {
+    const types = getChosenTypes(getTypes(duplicates.map(({item}) => item)), chosen);
+    return types.length > 0 ? duplicates.filter(({item}) => types.includes(item.type)) : duplicates;
 }
 
 export function groupItems<T extends ListedItem>(items: T[], sortBy: SortBy): Array<ItemGroup<T>> {
@@ -127,7 +134,7 @@ export function groupItems<T extends ListedItem>(items: T[], sortBy: SortBy): Ar
         let group = groups.get(key);
         if (!group) {
             group = sortBy === "game"
-                ? {key, title: game, appid, items: []}
+                ? {key, title: game, appid: appid > 0 && appid !== CommunityAppid ? appid : null, items: []}
                 : {key, title: typeName, appid: null, items: []};
             groups.set(key, group);
         }

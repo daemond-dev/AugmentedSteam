@@ -2,6 +2,7 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import MarketBids from "@Content/Modules/Market/MarketBids";
+import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import {isSameAccount, requireSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import Purchases, {type OrderProgress} from "@Content/Modules/Market/Purchases";
 import keepOrdersOfOthers, {OrdersLock} from "@Content/Modules/Market/keepOrdersOfOthers";
@@ -75,6 +76,7 @@ export default class BuyOrders {
 
     /** @param loadedAt Older than the last change: the list is only good for now, and loaded again the next time */
     private static async save(steamId: string, orders: TBuyOrder[], loadedAt: number): Promise<void> {
+        let before: TBuyOrder[] = [];
         await this.change(async () => {
             if (!await isSameAccount(steamId)) {
                 return; // this makes the account the current one
@@ -82,7 +84,7 @@ export default class BuyOrders {
             const changedAt = await LocalStorage.get("buy_orders_changed") ?? 0;
             await keepOrdersOfOthers(steamId);
             const saved = await LocalStorage.get("buy_orders");
-            const before = saved?.steamId === steamId ? saved.orders : (await LocalStorage.get("buy_orders_others"))?.[steamId]?.orders ?? [];
+            before = saved?.steamId === steamId ? saved.orders : (await LocalStorage.get("buy_orders_others"))?.[steamId]?.orders ?? [];
             await this.comparePurchases(steamId, before, orders, loadedAt);
             await LocalStorage.set("buy_orders", {
                 steamId,
@@ -91,6 +93,22 @@ export default class BuyOrders {
                 expiry: changedAt >= loadedAt ? 0 : loadedAt + MaxAge
             });
         });
+        await this.forgetBids(before, orders, loadedAt - 1); // a bid from the same moment is somebody else's
+    }
+
+    /**
+     * An order that was filled or cancelled could be the saved highest bid. The next one shouldn't be based on it,
+     * and it would look like somebody else's. Sends nothing.
+     * @param goneAt Bids loaded later stay
+     */
+    private static async forgetBids(before: TBuyOrder[], after: TBuyOrder[], goneAt: number): Promise<void> {
+        const getKey = ({appid, marketHash, price, currency}: TBuyOrder) => JSON.stringify([appid, marketHash, price, currency]);
+        const active = new Set(after.filter(({quantity}) => quantity > 0).map(getKey));
+        for (const order of before) {
+            if ((order.placedAt ?? 0) <= goneAt && !active.has(getKey(order))) {
+                await MarketBids.forgetOwn(order, goneAt).catch(e => console.error(e)); // the orders are saved already
+            }
+        }
     }
 
     /** The list works without it */
@@ -119,7 +137,11 @@ export default class BuyOrders {
         if (!await this.isOutdated(loadedAt)) {
             const before = (await this.getLatest(steamId))?.filter(order => order.appid === appid && order.marketHash === marketHash) ?? [];
             await this.comparePurchases(steamId, before, orders, loadedAt, marketHash);
-            await this.update(steamId, saved => this.replaceItem(saved, appid, marketHash, orders));
+            // The parts of a page aren't loaded at the same moment. The bids on this one are from after the order was gone.
+            const book = await MarketPageData.get<unknown>("orderbook", appid, marketHash);
+            await this.update(
+                steamId, saved => this.replaceItem(saved, appid, marketHash, orders), Math.min(loadedAt, book?.loadedAt ?? loadedAt) - 1
+            );
         }
     }
 
@@ -186,12 +208,20 @@ export default class BuyOrders {
     /**
      * Does nothing when there's no saved list, one order wouldn't make it complete. It's as old as it was before.
      * After another account was signed in, the list of this one is still with those of the others.
+     * @param changedAt When an order that's left out by this was gone
      */
-    private static async update(steamId: string, callback: (orders: TBuyOrder[]) => TBuyOrder[]): Promise<void> {
+    private static async update(steamId: string, callback: (orders: TBuyOrder[]) => TBuyOrder[], changedAt: number): Promise<void> {
+        let before: TBuyOrder[] = [];
+        let after: TBuyOrder[] = [];
+        const apply = (orders: TBuyOrder[]) => {
+            before = orders;
+            after = callback(orders).filter(({quantity}) => quantity > 0);
+            return after;
+        };
         await this.change(async () => {
             const saved = await LocalStorage.get("buy_orders");
             if (saved && saved.steamId === steamId) {
-                await LocalStorage.set("buy_orders", {...saved, orders: callback(saved.orders).filter(({quantity}) => quantity > 0)});
+                await LocalStorage.set("buy_orders", {...saved, orders: apply(saved.orders)});
                 return;
             }
             const others = await LocalStorage.get("buy_orders_others");
@@ -199,10 +229,11 @@ export default class BuyOrders {
             if (kept) {
                 await LocalStorage.set("buy_orders_others", {
                     ...others,
-                    [steamId]: {...kept, orders: callback(kept.orders).filter(({quantity}) => quantity > 0)}
+                    [steamId]: {...kept, orders: apply(kept.orders)}
                 });
             }
         });
+        await this.forgetBids(before, after, changedAt);
     }
 
     private static replaceItem(saved: TBuyOrder[], appid: number, marketHash: string, orders: TBuyOrder[]): TBuyOrder[] {
@@ -215,8 +246,9 @@ export default class BuyOrders {
 
     /** For what the user just did. A list that's being loaded meanwhile can miss it. */
     private static async applyAction(steamId: string, callback: (orders: TBuyOrder[]) => TBuyOrder[]): Promise<void> {
-        await LocalStorage.set("buy_orders_changed", Date.now());
-        await this.update(steamId, callback);
+        const changedAt = Date.now();
+        await LocalStorage.set("buy_orders_changed", changedAt);
+        await this.update(steamId, callback, changedAt);
     }
 
     /** Steam allows one order for each item */
@@ -243,15 +275,9 @@ export default class BuyOrders {
             : [];
     }
 
-    /** A bid of the user that's gone shouldn't be what the next one is based on */
     static async remove(steamId: string, id: string): Promise<void> {
-        const cancelledAt = Date.now();
-        const order = await this.find(steamId, id);
-        await Purchases.cancelOrder(steamId, id, order).catch(e => console.error(e));
+        await Purchases.cancelOrder(steamId, id, await this.find(steamId, id)).catch(e => console.error(e));
         await this.applyAction(steamId, saved => saved.filter(order => order.id !== id));
-        if (order) {
-            await MarketBids.forgetOwn(order, cancelledAt);
-        }
     }
 
     static async setProgress(steamId: string, id: string, progress: OrderProgress): Promise<void> {

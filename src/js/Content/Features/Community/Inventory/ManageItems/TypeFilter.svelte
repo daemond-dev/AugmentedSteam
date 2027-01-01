@@ -1,4 +1,5 @@
 <script lang="ts">
+    import {getChosenTypes} from "@Content/Features/Community/Inventory/ManageItems/itemList";
     import {onMount} from "svelte";
 
     interface Props {
@@ -12,14 +13,15 @@
     const id = $props.id();
     let list = $state() as HTMLDetailsElement;
 
-    const summary = $derived(selected.length === 0
+    const chosen = $derived(getChosenTypes(types, selected));
+    const summary = $derived(chosen.length === 0
         ? "All types"
-        : selected.length === 1
-            ? types.find(([type]) => type === selected[0])?.[1] ?? "1 type"
-            : `${selected.length} types`);
+        : chosen.length === 1
+            ? types.find(([type]) => type === chosen[0])![1]
+            : `${chosen.length} types`);
 
     function toggle(type: string): void {
-        selected = selected.includes(type) ? selected.filter(value => value !== type) : [...selected, type];
+        selected = chosen.includes(type) ? chosen.filter(value => value !== type) : [...chosen, type];
     }
 
     onMount(() => {
@@ -53,14 +55,14 @@
         <summary id="{id}-value" aria-labelledby="{id}-label {id}-value">{summary}</summary>
         <div class="list" role="group" aria-labelledby="{id}-label">
             <label>
-                <input type="checkbox" checked={selected.length === 0} onchange={e => {
+                <input type="checkbox" checked={chosen.length === 0} onchange={e => {
                     selected = [];
                     e.currentTarget.checked = true; // it can only be cleared by choosing a type
                 }}>
                 All types
             </label>
             {#each types as [type, name] (type)}
-                <label><input type="checkbox" checked={selected.includes(type)} onchange={() => toggle(type)}> {name}</label>
+                <label><input type="checkbox" checked={chosen.includes(type)} onchange={() => toggle(type)}> {name}</label>
             {/each}
         </div>
     </details>

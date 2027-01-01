@@ -51,10 +51,9 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 });
             }
         });
+        SavedPages.clearOld().catch(e => console.error(e));
         if (state) {
             this.#restore(state).catch(e => console.error(e)).finally(() => isRestoring = false);
-        } else {
-            SavedPages.clear().catch(e => console.error(e));
         }
     }
 

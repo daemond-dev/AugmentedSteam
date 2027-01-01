@@ -107,7 +107,9 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 return {name, marketHash: findCardListing(list, name, this.context.isFoil)?.strHash ?? null};
             }));
         const orders = CommunityUtils.userIsOwner(this.context.user)
-            ? new GameOrders(this.context.user.steamId, this.context.appid, this.context.isFoil, owned)
+            ? new GameOrders(this.context.user.steamId, this.context.appid, this.context.isFoil, owned, () => {
+                bids.refresh().catch(e => console.error(e));
+            })
             : null;
         const ordersLoaded = orders ? this.#loadOrders(orders, status) : Promise.resolve();
         const tasks = document.querySelector(".badge_detail_tasks");
