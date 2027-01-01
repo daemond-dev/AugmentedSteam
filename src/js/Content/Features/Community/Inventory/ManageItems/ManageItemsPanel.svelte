@@ -30,7 +30,7 @@
     import ItemTile from "@Content/Features/Community/Inventory/ManageItems/ItemTile.svelte";
     import TypeFilter from "@Content/Features/Community/Inventory/ManageItems/TypeFilter.svelte";
     import {
-        countForTotal, filterItems, findDuplicates, getOwnedCards, groupItems, limitGroups, type ItemFilter, type SortBy
+        countForTotal, filterItems, filterTypes, findDuplicates, getOwnedCards, getTypes, groupItems, limitGroups, type ItemFilter, type SortBy
     } from "@Content/Features/Community/Inventory/ManageItems/itemList";
     import compareWithGems from "@Content/Features/Community/Inventory/ManageItems/worthMoreAsGems";
     import Modal from "@Core/Modals/Contained/Modal.svelte";
@@ -69,6 +69,7 @@
 
     let sortBy: SortBy = $state("game");
     let duplicatesBy: "game"|"value" = $state("game");
+    let shownTypes: string[] = $state([]); // of duplicates, empty for all
     let filter: ItemFilter = $state({
         search: "",
         types: [],
@@ -93,7 +94,9 @@
     const listed = $derived(filterItems(items, filter, comparison.worthMore));
     const groups = $derived(groupItems(listed, sortBy));
 
-    const duplicates = $derived(findDuplicates(items, readAt, levels));
+    const allDuplicates = $derived(findDuplicates(items, readAt, levels));
+    const duplicateTypes = $derived(getTypes(allDuplicates.map(({item}) => item)));
+    const duplicates = $derived(filterTypes(allDuplicates, shownTypes));
     const duplicateValues = $derived(getDuplicateValues(canCompare ? duplicates : [], prices, market));
     const duplicateGroups = $derived.by(() => {
         const groups = groupItems(duplicates, "game");
@@ -118,7 +121,7 @@
 
     $effect(() => {
         // Start from the top whenever something else is listed
-        void [tab, sortBy, duplicatesBy, filter.search, filter.types, filter.foilOnly, filter.tradableOnly, filter.marketableOnly, filter.moreAsGemsOnly];
+        void [tab, sortBy, duplicatesBy, shownTypes, filter.search, filter.types, filter.foilOnly, filter.tradableOnly, filter.marketableOnly, filter.moreAsGemsOnly];
         limit = PageSize;
     });
 
@@ -173,10 +176,6 @@
 
     function select(changes: Array<[string, number]>): void {
         selection = withCopies(selection, changes);
-    }
-
-    function sumCopies(entries: Array<[string, number]>): string {
-        return entries.reduce((sum, [, copies]) => sum + copies, 0).toLocaleString("en-US");
     }
 
     async function dropExpiredPrices(): Promise<void> {
@@ -411,9 +410,9 @@
                     </div>
                 {/if}
 
-                <div class="summary"><DuplicateSummary values={duplicateValues} /></div>
-
                 {#if duplicates.length > 0}
+                    <div class="summary"><DuplicateSummary values={duplicateValues} {extraAfterOne} {extraAfterBadge} onselect={select} /></div>
+
                     <div class="filters extras">
                         {#if canCompare}
                             <label>Sort by
@@ -423,12 +422,7 @@
                                 </select>
                             </label>
                         {/if}
-                        <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterOne)}>
-                            <span>Select extra, keep 1 ({sumCopies(extraAfterOne)})</span>
-                        </button>
-                        <button type="button" class="btn_grey_grey btn_medium" onclick={() => select(extraAfterBadge)}>
-                            <span>Select extra, keep for badge ({sumCopies(extraAfterBadge)})</span>
-                        </button>
+                        {#if duplicateTypes.length > 1}<TypeFilter types={duplicateTypes} bind:selected={shownTypes} />{/if}
                     </div>
                 {/if}
 
