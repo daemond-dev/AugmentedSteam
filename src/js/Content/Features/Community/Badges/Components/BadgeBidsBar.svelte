@@ -1,6 +1,6 @@
 <script lang="ts">
     import {onMount} from "svelte";
-    import type {BidsSummary} from "@Content/Features/Community/Badges/FBadgeBids";
+    import type {BidsSummary, TimeRange} from "@Content/Features/Community/Badges/FBadgeBids";
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import BuyOrders from "@Content/Modules/Market/BuyOrders";
     import CardValues from "@Content/Modules/Market/CardValues";
@@ -21,8 +21,10 @@
 
     const CommunityAppid = 753;
     const MaxTimeout = 60 * 60 * 1000;
+    const Minute = 60 * 1000;
 
     let summary: BidsSummary|null = $state.raw(null);
+    let now: number = $state(Date.now()); // for the ages
     let progress: string|null = $state(null);
     let error: string|null = $state(null);
     let canStop: boolean = $state(true);
@@ -34,6 +36,7 @@
     let isOutdated = false;
 
     const unchecked = $derived.by(() => summary?.unchecked.filter(({marketHash}) => !useless.has(marketHash)) ?? []);
+    const incomparable = $derived.by(() => summary?.unchecked.filter(({marketHash}) => useless.has(marketHash)).length ?? 0);
     const nameBatches = $derived.by(() => CardValues.getBatches(summary?.unnamed ?? []));
     const priced = $derived.by(() => summary?.unpriced.length ? summary.unpriced : summary?.outdatedPrices ?? []);
     const priceBatches = $derived.by(() => CardValues.getBatches(priced));
@@ -58,6 +61,19 @@
             ? `Outbid on ${count(maybeOutbid)}, maybe for cards you don't need`
             : "No bids known to be outbid";
     }
+
+    /** The last load when everything is current. Otherwise the oldest one, which is why there's a button. */
+    function getAge({oldest, newest}: TimeRange, isCurrent: boolean): string {
+        const time = isCurrent ? newest : oldest;
+        return now - time < Minute ? "just now" : formatAge(time, now);
+    }
+
+    const timesText = $derived.by(() => {
+        const bids = summary?.isCurrent && summary.bidsAt && `bids checked ${getAge(summary.bidsAt, unchecked.length === 0)}`;
+        const costs = summary?.costsAt && `costs updated ${getAge(summary.costsAt, priced.length === 0)}`;
+        const text = [bids, costs].filter(part => part).join(", ");
+        return text.charAt(0).toUpperCase() + text.slice(1);
+    });
 
     function getItemsText({unmatched, outdated, itemsAt, areItemsTooMany}: BidsSummary): string {
         const badges = count(unmatched + outdated);
@@ -86,6 +102,7 @@
                 while (isOutdated) {
                     isOutdated = false;
                     summary = await refresh(useLatest);
+                    now = Date.now();
                 }
                 clearTimeout(timer);
                 if (summary && Number.isFinite(summary.changesAt)) {
@@ -196,10 +213,12 @@
             }
         };
         update();
+        const clock = setInterval(() => now = Date.now(), Minute / 2);
         onchange(() => update().then(onloaded));
         document.addEventListener("visibilitychange", onvisible); // other tabs save orders and bids too
         return () => {
             clearTimeout(timer);
+            clearInterval(clock);
             document.removeEventListener("visibilitychange", onvisible);
         };
     });
@@ -226,6 +245,12 @@
                 </span>
             {:else if summary.bids > 0}
                 <span>{getBidsText(summary)}</span>
+            {/if}
+            {#if timesText}
+                <span class="times">{timesText}</span>
+            {/if}
+            {#if incomparable > 0}
+                <span>Couldn't compare {incomparable} {incomparable === 1 ? "bid" : "bids"}. Steam gave another currency or doesn't know the card.</span>
             {/if}
             {#if hasUnmatched}
                 <span>{getItemsText(summary)}</span>
@@ -256,6 +281,10 @@
 <style>
     .bar {
         display: contents; /* .as-badge-bar has the layout */
+    }
+
+    .times {
+        color: #8f98a0;
     }
 
     [role="alert"] {

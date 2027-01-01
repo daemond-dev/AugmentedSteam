@@ -21,6 +21,7 @@ export interface BadgeBids {
     text: string,
     shortText: string, // for the binder view, where a badge is 160 pixels wide
     unchecked: TBuyOrder[], // the ones whose highest bid has to be loaded, only when that decides the state
+    checkedAt: number[], // when the bids that decide the state were loaded
     needsItems: "page"|"age"|null, // why it isn't certain which cards the user has: the page shows other ones, or what's saved is too old
     isMaybeOutbid: boolean, // on something that isn't a missing card for certain
     hasUnknownTypes: boolean, // some orders can be for a background or an emoticon
@@ -51,6 +52,16 @@ function getOutbid(orders: TBuyOrder[], bids: BadgeFacts["bids"]): Outbid[] {
     });
 }
 
+/** A bid that beat the user's can be gone again, so it's loaded again once it's old */
+function getTimes(outbid: Outbid[], now: number): Pick<BadgeBids, "checkedAt"|"changesAt"|"unchecked"> {
+    const times = outbid.map(({bid}) => bid.loadedAt);
+    return {
+        unchecked: outbid.filter(({bid}) => isOld(bid.loadedAt, now)).map(({order}) => order),
+        checkedAt: times,
+        changesAt: Math.min(Infinity, ...times.filter(time => !isOld(time, now)).map(time => time + FreshAge))
+    };
+}
+
 function getOutbidText(parts: string[], outbid: Outbid[], others: BadgeFacts["others"], now: number): string {
     const oldest = Math.min(...outbid.map(({bid}) => bid.loadedAt));
     if (isOld(oldest, now)) {
@@ -78,7 +89,7 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
     if (missing <= 0 || cards.length === 0) {
         return null;
     }
-    const result: BadgeBids = {state: null, text: "", shortText: "", unchecked: [], needsItems: null, isMaybeOutbid: false, hasUnknownTypes: false, changesAt: Infinity};
+    const result: BadgeBids = {state: null, text: "", shortText: "", unchecked: [], checkedAt: [], needsItems: null, isMaybeOutbid: false, hasUnknownTypes: false, changesAt: Infinity};
 
     const wanted = cards.filter(({order}) => isMissing(order.marketHash));
     const certain = wanted.filter(({isCertain}) => isCertain).map(({order}) => order);
@@ -88,12 +99,13 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
     }
 
     /** For orders that may not be for a missing card. No outline, but a bid that's known to be beaten is still said. */
-    const getUncertain = (list: typeof cards, note: string): Pick<BadgeBids, "isMaybeOutbid"|"shortText"|"text"> => {
+    const getUncertain = (list: typeof cards, note: string): Partial<BadgeBids> & Pick<BadgeBids, "isMaybeOutbid"|"shortText"|"text"> => {
         const isOne = list.length === 1;
         const what = `${list.every(({isCertain}) => isCertain) ? "card" : "item"}${isOne ? "" : "s"} of this game`;
         const outbid = getOutbid(list.map(({order}) => order), bids);
         if (outbid.length > 0) {
             return {
+                ...getTimes(outbid, now),
                 isMaybeOutbid: true,
                 shortText: isOne ? "Outbid, not matched" : `Outbid on ${outbid.length}, not matched`,
                 text: getOutbidText([`Outbid on ${isOne ? "1" : `${outbid.length} of ${list.length}`} ${what}`, note], outbid, others, now)
@@ -119,6 +131,7 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
         const bid = bids[order.marketHash] ?? null;
         return {order, bid, isFresh: bid !== null && !isOld(bid.loadedAt, now), check: checkOrder(order, {bid})};
     });
+    result.checkedAt = checked.flatMap(({bid}) => bid?.loadedAt ?? []);
     result.changesAt = Math.min(Infinity, ...checked.filter(({isFresh}) => isFresh).map(({bid}) => bid!.loadedAt + FreshAge));
 
     const outbid = getOutbid(certain, bids);
@@ -129,6 +142,7 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
         const parts = [missing === 1 ? "Outbid on the missing card" : `Outbid on ${outbid.length} of ${missing} cards`];
         return {
             ...result,
+            ...getTimes(outbid, now),
             state: "outbid",
             shortText: missing === 1 ? "Outbid" : `Outbid on ${outbid.length} of ${missing}`,
             text: getOutbidText(uncovered > 0 ? [...parts, `no bid on ${uncovered}`] : parts, outbid, others, now)
@@ -151,11 +165,15 @@ export default function checkBadge({orders, cards: {state, missing, isMissing}, 
             text: missing === 1 ? "Highest bid on the missing card" : `Highest bid on all ${missing} missing cards`
         };
     }
+    // The last that's known, when it was the highest bid on all of them
+    const lastChecked = checked.every(({check}) => check.isHighest) ? formatAge(Math.min(...result.checkedAt), now) : null;
     return {
         ...result,
         state: "unchecked",
-        shortText: missing === 1 ? "Bid not checked" : `${unchecked.length} of ${missing} not checked`,
-        text: missing === 1 ? "Bid on the missing card, not checked" : `Bids on all ${missing} missing cards, ${unchecked.length} not checked`,
+        shortText: lastChecked ? `Highest bid ${lastChecked}` : missing === 1 ? "Maybe outbid" : `Maybe outbid on ${unchecked.length}`,
+        text: lastChecked
+            ? `Highest bid on ${missing === 1 ? "the missing card" : `all ${missing} missing cards`}, checked ${lastChecked}`
+            : missing === 1 ? "Bid on the missing card, maybe outbid" : `Bids on all ${missing} missing cards, maybe outbid on ${unchecked.length}`,
         // Also a current bid in another currency, the wallet's can have changed since it was loaded
         unchecked: unchecked.map(({order}) => order)
     };
