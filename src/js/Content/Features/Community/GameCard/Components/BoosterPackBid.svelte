@@ -8,12 +8,12 @@
     import OtherAccountOrders from "@Content/Features/Community/GameCard/Components/OtherAccountOrders.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
-    import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import type {PackListing} from "@Content/Features/Community/GameCard/FCardMarketLinks";
 
     interface Props {
         bids: CardBids,
         orders: GameOrders|null,
-        pack: Promise<{bid: CardBid, forSale?: number}|null>,
+        pack: Promise<PackListing|null>,
         sales: Promise<Record<string, RecentSales>>, // the ones that are saved, by market hash
         isClosed: Promise<boolean>
     }
@@ -25,8 +25,8 @@
 {#await packPromise then item}
     {#if item}
         {@const {bid: pack} = item}
-        {@const forSale = pack.bid?.forSale ?? item.forSale}
-        {#if forSale !== undefined}
+        {@const forSale = pack.listing ? pack.listing.forSale : item.forSale ?? null}
+        {#if forSale !== null}
             <div>
                 <span>Booster packs for sale:</span>
                 <span>{forSale.toLocaleString("en-US")}</span>

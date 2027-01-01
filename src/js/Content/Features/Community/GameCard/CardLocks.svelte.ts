@@ -2,7 +2,7 @@ import {type InventoryItem, type InventorySummary, ItemType} from "@Background/M
 import {isTradeLocked} from "@Background/Modules/Inventory/tradeLock";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import BadgeVisits, {getPlainHash} from "@Content/Modules/Community/BadgeVisits";
-import {getItemRequests, getItemsError, OtherAccountMessage} from "@Content/Modules/Community/itemsLoad";
+import {getItemRequests, getItemsError} from "@Content/Modules/Community/itemsLoad";
 import {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
@@ -108,13 +108,8 @@ export default class CardLocks {
         this.loading = true;
         this.error = null;
         try {
-            const loaded = await InventoryApiFacade.getItems(true);
-            if (loaded.steamId === this.#steamId) {
-                this.summary = loaded;
-                await this.refresh();
-            } else {
-                this.error = OtherAccountMessage;
-            }
+            this.summary = await InventoryApiFacade.getItems(this.#steamId, true);
+            await this.refresh();
         } catch (e) {
             console.error(e);
             this.error = getItemsError(e);

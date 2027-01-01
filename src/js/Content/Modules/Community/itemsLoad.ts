@@ -1,13 +1,15 @@
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 import {getReloadMessage} from "@Content/Modules/Market/loadError";
+import OtherAccountError from "@Content/Modules/Market/OtherAccountError";
 import ErrorParser from "@Core/Errors/ErrorParser";
 
 const PageSize = 2000;
 
-export const OtherAccountMessage = "You signed in to another account since this page opened. Reload the page to see its cards.";
-
 /** The items are loaded in the background, only the text of its error gets here */
 export function getItemsError(e: unknown): string {
+    if (e instanceof OtherAccountError) {
+        return "You signed in to another account since this page opened. Reload the page to see its cards.";
+    }
     const {name, message} = ErrorParser.parse(e instanceof Error ? e.message : "");
     if (name?.endsWith("RateLimitError") && message) {
         return message;

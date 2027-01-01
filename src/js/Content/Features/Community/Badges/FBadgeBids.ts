@@ -8,17 +8,18 @@ import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
-import {getItemRequests, getItemsError, OtherAccountMessage} from "@Content/Modules/Community/itemsLoad";
+import {getItemRequests, getItemsError} from "@Content/Modules/Community/itemsLoad";
 import Feature from "@Content/Modules/Context/Feature";
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import CardNames from "@Content/Modules/Market/CardNames";
 import CardSets from "@Content/Modules/Market/CardSets";
-import CardValues, {type CardGame} from "@Content/Modules/Market/CardValues";
+import CardValues, {type CardGame, type PricedCard} from "@Content/Modules/Market/CardValues";
 import GameMarkets from "@Content/Modules/Market/GameMarkets";
-import MarketBids from "@Content/Modules/Market/MarketBids";
+import type {BookItem} from "@Content/Modules/Market/loadBooks";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import Purchases from "@Content/Modules/Market/Purchases";
 import {FreshAge, isOld} from "@Content/Modules/Market/age";
+import {getCurrentItems, type CurrentItems} from "@Content/Modules/Market/savedMarket";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
 import {mount} from "svelte";
@@ -40,7 +41,7 @@ export interface BidsSummary {
     ordersAt: number|null, // when the buy orders were loaded, null when they never were
     isCurrent: boolean, // false when they're too old to show anything with
     orderRequests: number|null, // null when it isn't known how many orders there are
-    unchecked: TBuyOrder[], // the ones without a current bid, on badges where that decides the outline
+    unchecked: BookItem[], // the ones without a current bid, on badges where that decides the outline
     bidsAt: TimeRange|null, // when the bids behind the outlines were loaded, null when none were
     costsAt: TimeRange|null,
     unnamed: CardGame[], // with an order that can be for a background
@@ -121,9 +122,9 @@ export default class FBadgeBids extends Feature<CBadges> {
         const {steamId} = this.context.user;
         const [latest, ordersAt] = await Promise.all([BuyOrders.getLatest(steamId), BuyOrders.getLoadedAt(steamId)]);
         const orders = useLatest ? latest : await BuyOrders.getSaved(steamId);
-        const [inventory, bids, names, markets, sales, others, prices, visits, purchases] = await Promise.all([
+        const [inventory, getItem, names, markets, sales, others, prices, visits, purchases] = await Promise.all([
             this.#getInventory(steamId),
-            MarketBids.getAllKept(CommunityAppid),
+            getCurrentItems(CommunityAppid),
             CardNames.getSaved(),
             GameMarkets.getSaved(),
             CardSets.getSaleEvents(),
@@ -191,12 +192,12 @@ export default class FBadgeBids extends Feature<CBadges> {
                     pageTimes
                 }, now);
                 if (gameOrders) {
-                    result = checkBadge({orders: gameOrders, cards, bids, isCard: hash => isCard(hash, badge.size), others}, now);
+                    result = checkBadge({orders: gameOrders, cards, getBid: hash => getItem(hash).bid, isCard: hash => isCard(hash, badge.size), others}, now);
                 }
                 // A finished badge without cards costs as much as the whole set, and nothing says the user wants it again
                 const isWanted = isUnfinished(row);
                 if (price && isWanted) {
-                    cost = getBadgeCost(cards, price, names[appid] ?? [], now);
+                    cost = getBadgeCost(cards, {...price, cards: this.#getListed(price, names[appid] ?? [], getItem)}, names[appid] ?? [], now);
                 }
                 if (result?.hasUnknownTypes && !names[appid]) {
                     summary.unnamed.push({appid, setSize: badge.size});
@@ -214,7 +215,7 @@ export default class FBadgeBids extends Feature<CBadges> {
                 summary.changesAt = Math.min(summary.changesAt, cost?.changesAt ?? Infinity, cards.changesAt);
             }
             if (result) {
-                summary.unchecked.push(...result.unchecked);
+                summary.unchecked.push(...result.unchecked.map(order => ({...order, newerThan: getItem(order.marketHash).outdatedBidAt ?? undefined})));
                 bidTimes.push(...result.checkedAt);
                 summary.bids++;
                 summary.outbid += Number(result.state === "outbid");
@@ -226,6 +227,14 @@ export default class FBadgeBids extends Feature<CBadges> {
         summary.bidsAt = this.#getRange(bidTimes);
         summary.costsAt = this.#getRange(costTimes);
         return summary;
+    }
+
+    /** The prices of the game's search, or what was loaded about one of its cards since then */
+    #getListed(price: {cards: PricedCard[], loadedAt: number}, names: string[], getItem: CurrentItems): PricedCard[] {
+        return Array.from(new Set([...price.cards.map(({hash}) => hash), ...names])).flatMap(hash => {
+            const {listing} = getItem(hash);
+            return listing?.price && listing.loadedAt && listing.loadedAt >= price.loadedAt ? [{hash, price: listing.price}] : [];
+        });
     }
 
     #getRange(times: number[]): TimeRange|null {
@@ -242,17 +251,12 @@ export default class FBadgeBids extends Feature<CBadges> {
      * @throws with a message for the user
      */
     async #loadItems(): Promise<void> {
-        let loaded: InventorySummary;
         try {
-            loaded = await InventoryApiFacade.getItems(true);
+            this.#loaded = await InventoryApiFacade.getItems(this.context.user.steamId, true);
         } catch (e) {
             console.error(e);
             throw new Error(getItemsError(e));
         }
-        if (loaded.steamId !== this.context.user.steamId) {
-            throw new Error(OtherAccountMessage);
-        }
-        this.#loaded = loaded;
     }
 
     async #getOthers(steamId: string) {

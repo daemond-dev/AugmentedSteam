@@ -2,7 +2,7 @@ import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types
 import getCardAverage, {getMiddle} from "@Content/Features/Community/BoosterCreator/cardAverage";
 import {countCopies} from "@Content/Features/Community/Inventory/ManageItems/itemList";
 import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
-import {isBidOutdated} from "@Content/Modules/Market/bidPrice";
+import {getCurrent} from "@Content/Modules/Market/bidPrice";
 import {getReceived} from "@Content/Modules/Market/profit";
 import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
 import {MinSales} from "@Content/Modules/Market/SoldCounts";
@@ -57,11 +57,8 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
     };
 
     const price = packs.get(appid);
-    const isSamePack = price?.hash === hash;
-    const kept = bids[hash];
-    const isOutdated = kept !== undefined && isSamePack && isBidOutdated(kept, price);
-    pack.outdatedBidAt = isOutdated ? kept.loadedAt : null;
-    const saved = isOutdated ? undefined : kept;
+    const {bid: saved, listing, outdatedBidAt} = getCurrent(bids[hash], price?.hash === hash ? price : undefined, null);
+    pack.outdatedBidAt = outdatedBidAt;
     if (saved) {
         const orders = ownOrders.get(hash) ?? [];
         pack.bid = saved.amount <= 0 ? null : {
@@ -74,10 +71,8 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
         };
     }
 
-    if (price && isSamePack && (!saved || (price.loadedAt ?? 0) > saved.loadedAt)) {
-        pack.listing = price.value === null ? null : {price: Math.round(price.value * 100), forSale: price.forSale, loadedAt: price.loadedAt ?? null};
-    } else if (saved) {
-        pack.listing = saved.lowestListing <= 0 ? null : {price: saved.lowestListing, forSale: saved.forSale ?? null, loadedAt: saved.loadedAt};
+    if (listing) {
+        pack.listing = listing.price === null ? null : {price: listing.price, forSale: listing.forSale, loadedAt: listing.loadedAt};
     }
 
     // Anybody can ask for a high price, so a listing alone only says what it brings at most

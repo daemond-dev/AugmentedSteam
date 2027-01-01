@@ -5,7 +5,7 @@ import {
 } from "@Content/Features/Community/Inventory/ManageItems/itemList";
 import {getReceivedFor} from "@Content/Features/Community/BoosterCreator/packList";
 import type {ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
-import {isBidOutdated} from "@Content/Modules/Market/bidPrice";
+import {getCurrent} from "@Content/Modules/Market/bidPrice";
 import {getReceived} from "@Content/Modules/Market/profit";
 import {MaxLevel} from "@Content/Modules/Community/BadgeLevels";
 import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
@@ -71,9 +71,7 @@ function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: It
     const afterBadge = typeof extraAfterBadge === "number" ? Math.min(extraAfterBadge, sellable) : null;
 
     const price = prices[hash];
-    const kept = market.bids[hash];
-    const keptPrice = market.prices[hash];
-    const saved = kept && keptPrice && isBidOutdated(kept, keptPrice) ? undefined : kept;
+    const {bid: saved, listing} = getCurrent(market.bids[hash], market.prices[hash], null);
     const cards = market.cards.get(appid)?.cards ?? [];
     const card = cards.find(card => card.hash === hash);
 
@@ -110,7 +108,7 @@ function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: It
         afterOne, afterBadge, bid, highRatio, isPaid, each,
         isBadgeUnknown: typeof extraAfterBadge === "string",
         needsPrice: sellable > 0 && price === undefined && each === null,
-        forSale: saved?.forSale ?? keptPrice?.forSale ?? card?.forSale ?? null
+        forSale: listing?.forSale ?? null
     };
 }
 

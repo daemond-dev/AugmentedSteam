@@ -82,7 +82,8 @@ export default class FHighlightMarketItems extends Feature<CMarket> {
         if (hashNamesMap.size === 0) { return; }
 
         const hashNames: string[] = Array.from(hashNamesMap.keys());
-        const counts = await InventoryApiFacade.getItemCounts(hashNames);
+        const {user} = this.context;
+        const counts = user.isSignedIn ? await InventoryApiFacade.getItemCounts(user.steamId, hashNames) : {};
 
         for (const [hashName, node] of hashNamesMap.entries()) {
             if (node.children.length === 0) { continue; }

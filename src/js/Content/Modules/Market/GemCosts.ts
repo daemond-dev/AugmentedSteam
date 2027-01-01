@@ -48,7 +48,7 @@ export default class GemCosts {
                     isWaiting = true;
                     throw new Error("The last request for the gem price failed, waiting before the next one");
                 }
-            });
+            }, {currency: null});
         } catch (e) {
             // Without a connection (TypeError) Steam wasn't asked
             if (!isWaiting && !(e instanceof RateLimitError) && !(e instanceof TypeError)) {

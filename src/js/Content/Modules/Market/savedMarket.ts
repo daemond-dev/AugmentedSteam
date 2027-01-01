@@ -1,4 +1,5 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import {getCurrent, type CurrentItem} from "@Content/Modules/Market/bidPrice";
 import CardValues, {type PricedCard} from "@Content/Modules/Market/CardValues";
 import ItemPrices, {type KeptPrice, type PackPrice} from "@Content/Modules/Market/ItemPrices";
 import MarketBids, {type KeptBid} from "@Content/Modules/Market/MarketBids";
@@ -19,6 +20,22 @@ export interface SavedMarket {
 }
 
 export const NothingSaved: SavedMarket = {bids: {}, prices: {}, packs: new Map(), cards: new Map(), recent: {}, missing: new Set(), ownOrders: new Map()};
+
+export type CurrentItems = (marketHash: string) => CurrentItem<KeptBid>;
+
+/**
+ * What's known about each item of a game now, by market hash. Sends nothing.
+ * An order can be in another currency than the user's, so a bid is given back in any. The listings are only in the user's.
+ */
+export async function getCurrentItems(appid: number): Promise<CurrentItems> {
+    const [bids, prices] = await Promise.all([MarketBids.getAllKept(appid), appid === CommunityAppid ? ItemPrices.getKept() : {}]);
+    const currency = CurrencyManager.storeCurrency;
+    return hash => {
+        const bid = bids[hash];
+        const item = getCurrent(bid, (prices as Record<string, KeptPrice>)[hash], currency);
+        return bid && bid.currency !== currency ? {...item, bid} : item;
+    };
+}
 
 /** Sends nothing. Everything is in the user's currency. */
 export default async function getSavedMarket(steamId: string): Promise<SavedMarket> {

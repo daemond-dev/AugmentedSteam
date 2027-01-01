@@ -3,6 +3,7 @@
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import {getCurrent, type CurrentItem} from "@Content/Modules/Market/bidPrice";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
@@ -26,6 +27,7 @@
     let pack = $state.raw<Pack|null>(null);
     let hash: string = $state("");
     let bid: TMarketBid|null = $state.raw(null);
+    let listing: CurrentItem["listing"] = $state.raw(null); // can be newer than the bid
     let sold: number|null = $state(null);
     let recent = $state.raw<RecentSales|null>(null); // only what the list loaded, this panel doesn't ask for it
     let isMissing: boolean = $state(false);
@@ -42,34 +44,38 @@
 
     function getSavedFor(selected: Pack, defaultHash: string) {
         return Promise.all([
-            ItemPrices.getKeptPacks(), MarketBids.getAllSaved(CommunityAppid),
+            ItemPrices.getKeptPacks(), MarketBids.getAllKept(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid), MarketStatus.getAllSaved(CommunityAppid),
             MarketBids.getAllMissing(CommunityAppid), GameMarkets.getSaved(), SoldCounts.getAllRecent(CommunityAppid)
         ]).then(([prices, bids, sold, isOpen, missing, games, recent]) => {
             const kept = prices.get(selected.appid);
             const hash = kept?.hash ?? defaultHash; // a renamed game's pack keeps its name for longer than a price is current
-            const price = kept && !isOld(kept.loadedAt, Date.now()) ? kept : undefined;
-            const bid = bids[hash]?.currency === currency ? bids[hash] : null;
-            const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
-            const isUnlisted = !isListed && (bid !== null || price?.value === null);
+            const now = Date.now();
+            const {bid, listing, outdatedBidAt} = getCurrent(
+                isOld(bids[hash]?.loadedAt, now) ? undefined : bids[hash], isOld(kept?.loadedAt, now) ? undefined : kept, currency
+            );
+            const isUnlisted = listing?.price === null;
+            const isListed = listing !== null && !isUnlisted;
             const canBeSold = isPackOpen(selected.appid, hash, {isOpen, games});
             return {
                 hash,
                 bid,
+                listing: bid || outdatedBidAt !== null ? listing : null, // without a bid it's loaded with the next one
+                outdatedBidAt,
                 sold: sold[hash] ?? null,
                 recent: recent[hash] ?? null,
                 isClosed: !isListed && canBeSold === false,
                 isMissing: missing.has(hash),
-                needsStatus: isUnlisted && canBeSold === undefined
+                needsStatus: isUnlisted && canBeSold === undefined && !(bid && bid.lowestListing > 0) // one was for sale an hour ago at most
             };
         });
     }
 
     /** One request has the lowest price, the highest bid and how many there are of both */
-    async function fetchBid(selected: Pack, signal: AbortSignal): Promise<TMarketBid> {
+    async function fetchBid(selected: Pack, outdatedBidAt: number|null, signal: AbortSignal): Promise<TMarketBid> {
         const options = {currency, rememberMissing: true, signal};
         try {
-            return await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, options);
+            return await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {...options, newerThan: outdatedBidAt ?? undefined});
         } catch (e) {
             if (!(e instanceof ItemNotFoundError)) {
                 throw e;
@@ -77,13 +83,13 @@
 
             // The pack of a renamed game keeps its old name, a search finds it if one is for sale
             await ItemPrices.loadPacks([{appid: selected.appid, hash}], undefined, signal);
-            const found = (await ItemPrices.getSavedPacks()).get(selected.appid);
+            const found = await getSavedFor(selected, hash);
             signal.throwIfAborted();
-            if (!found || found.hash === hash) {
+            if (found.hash === hash) {
                 throw e;
             }
             hash = found.hash;
-            return await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, options);
+            return await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {...options, newerThan: found.outdatedBidAt ?? undefined});
         }
     }
 
@@ -92,6 +98,12 @@
         const isOpen = await MarketStatus.getSavedOrFetch(CommunityAppid, hash, {signal});
         signal.throwIfAborted();
         isClosed = !isOpen;
+    }
+
+    function showPrices({isClosed, needsStatus, ...saved}: Awaited<ReturnType<typeof getSavedFor>>): void {
+        const isShown = !isClosed && !needsStatus;
+        bid = isShown ? saved.bid : null;
+        listing = isShown ? saved.listing : null;
     }
 
     async function loadAll(selected: Pack, delay: number, signal: AbortSignal): Promise<void> {
@@ -103,7 +115,7 @@
         isClosed = saved.isClosed;
         sold = saved.sold;
         recent = saved.recent;
-        bid = saved.isClosed || saved.needsStatus ? null : saved.bid;
+        showPrices(saved);
         if (isClosed || (bid && sold !== null)) {
             return;
         }
@@ -114,12 +126,13 @@
             await loadStatus(signal);
         }
         if (!bid && !isClosed) {
-            const loaded = await fetchBid(selected, signal);
+            const loaded = await fetchBid(selected, saved.outdatedBidAt, signal);
             signal.throwIfAborted();
             if (loaded.lowestListing <= 0 && !saved.needsStatus) {
                 await loadStatus(signal);
             }
             bid = isClosed ? null : loaded;
+            listing = bid && getCurrent(bid, undefined, null).listing;
         }
         if (sold === null && !isClosed) {
             const loaded = await SoldCounts.getSavedOrFetch(CommunityAppid, hash, country, {signal});
@@ -135,6 +148,7 @@
 
         pack = selected;
         bid = null;
+        listing = null;
         sold = null;
         recent = null;
         isMissing = false;
@@ -180,7 +194,7 @@
         hash = saved.hash;
         sold = saved.sold;
         recent = saved.recent;
-        bid = saved.isClosed || saved.needsStatus ? null : saved.bid;
+        showPrices(saved);
         if (isClosed || (bid && sold !== null)) {
             error = null;
         }
@@ -236,10 +250,10 @@
             <dl>
                 <dt>Lowest price</dt>
                 <dd>
-                    {#if bid}
-                        {bid.lowestListing > 0 ? format(bid.lowestListing, bid.currency) : "None for sale"}
-                        {#if bid.lowestListing > 0 && bid.forSale !== undefined}
-                            <span>{bid.forSale.toLocaleString("en-US")} for sale</span>
+                    {#if listing}
+                        {listing.price !== null ? format(listing.price, bid?.currency ?? currency) : "None for sale"}
+                        {#if listing.price !== null && listing.forSale !== null}
+                            <span>{listing.forSale.toLocaleString("en-US")} for sale</span>
                         {/if}
                     {:else if isLoading}
                         Loading…

@@ -4,6 +4,7 @@ import {SackHash} from "@Content/Modules/Market/GemCosts";
 import GemItems from "@Content/Modules/Market/GemItems";
 import GemTypeValues, {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import MarketBids, {type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import {getCurrentItems} from "@Content/Modules/Market/savedMarket";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
 import {getGemsCost, getReceived, hasKnownFees} from "@Content/Modules/Market/profit";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
@@ -63,7 +64,8 @@ export default function checkOrder(
 export interface CheckedOrder {
     order: TBuyOrder,
     check: OrderCheck,
-    bid: KeptBid|null,
+    bid: KeptBid|null, // also null when a later listing rules it out
+    outdatedBidAt: number|null, // when that one was loaded
     isOtherAccount: boolean, // the highest bid can be the one of another account of the user
     owned: number // copies of a card the user has
 }
@@ -89,7 +91,7 @@ export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise
         OwnAccounts.getOrders(steamId),
         LocalStorage.get("inventory")
     ]);
-    const bids = new Map(await Promise.all(appids.map(async appid => [appid, await MarketBids.getAllKept(appid)] as const)));
+    const current = new Map(await Promise.all(appids.map(async appid => [appid, await getCurrentItems(appid)] as const)));
     const statuses = new Map(await Promise.all(appids.map(async appid => [appid, await MarketStatus.getAllSaved(appid)] as const)));
     const sack = await MarketBids.getSaved(CommunityAppid, SackHash);
 
@@ -102,11 +104,12 @@ export async function checkOrders(steamId: string, orders: TBuyOrder[]): Promise
         const {appid, marketHash} = order;
         const isSteam = appid === CommunityAppid;
         const game = parseInt(marketHash);
-        const bid = bids.get(appid)?.[marketHash] ?? null;
+        const {bid, outdatedBidAt} = current.get(appid)!(marketHash);
         const expected = isSteam ? sales[marketHash]?.expected : null;
         return {
             order,
             bid,
+            outdatedBidAt,
             isOtherAccount: isSteam && bid !== null && (own.get(marketHash) ?? []).some(other =>
                 other.steamId !== steamId && other.currency === bid.currency && other.price === bid.amount
             ),

@@ -203,11 +203,11 @@
     function checkBids(): Promise<void> {
         const orders = unchecked;
         return run(async signal => {
-            for (const [i, {marketHash, currency}] of orders.entries()) {
+            for (const [i, {marketHash, currency, newerThan}] of orders.entries()) {
                 signal.throwIfAborted();
                 progress = `Checking bids, request ${i + 1} of ${orders.length}`;
                 try {
-                    const bid = await MarketBids.getSavedOrFetch(CommunityAppid, marketHash, undefined, {currency, delay: BulkDelay, signal});
+                    const bid = await MarketBids.getSavedOrFetch(CommunityAppid, marketHash, undefined, {currency, newerThan, delay: BulkDelay, signal});
                     if (bid.currency !== currency) {
                         useless = new Set([...useless, marketHash]);
                     }

@@ -89,7 +89,7 @@ export default class FGemCost extends FBuyColumnLine<Props> {
         if (this.context.item?.marketable === false) {
             return null; // Steam keeps the old bids
         }
-        return await MarketBids.getFromPage(753, marketHash) ?? await MarketBids.getSaved(753, marketHash);
+        return await MarketBids.getLatest(753, marketHash, null);
     }
 
     /** The lowest listing against what people paid. Both come with the page, so this sends nothing. */

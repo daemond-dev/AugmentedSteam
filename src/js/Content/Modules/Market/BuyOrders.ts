@@ -2,9 +2,9 @@ import RequestData from "@Content/Modules/Data/RequestData";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import MarketBids from "@Content/Modules/Market/MarketBids";
-import {requireSameAccount} from "@Content/Modules/Market/OtherAccountError";
+import {isSameAccount, requireSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import Purchases, {type OrderProgress} from "@Content/Modules/Market/Purchases";
-import keepOrdersOfOthers from "@Content/Modules/Market/keepOrdersOfOthers";
+import keepOrdersOfOthers, {OrdersLock} from "@Content/Modules/Market/keepOrdersOfOthers";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 export interface TBuyOrder {
@@ -76,6 +76,9 @@ export default class BuyOrders {
     /** @param loadedAt Older than the last change: the list is only good for now, and loaded again the next time */
     private static async save(steamId: string, orders: TBuyOrder[], loadedAt: number): Promise<void> {
         await this.change(async () => {
+            if (!await isSameAccount(steamId)) {
+                return; // this makes the account the current one
+            }
             const changedAt = await LocalStorage.get("buy_orders_changed") ?? 0;
             await keepOrdersOfOthers(steamId);
             const saved = await LocalStorage.get("buy_orders");
@@ -168,7 +171,7 @@ export default class BuyOrders {
     }
 
     private static async change(callback: () => Promise<void>): Promise<void> {
-        await navigator.locks.request("as_buy_orders", callback);
+        await navigator.locks.request(OrdersLock, callback);
     }
 
     /** Steam doesn't say when an order was placed */

@@ -25,7 +25,7 @@
         foils: FoilGems|null, // on the page of the foil badge
         isMissing: boolean,
         isOwned: boolean, // neither for a card the page calls owned without having a copy, like all cards of a finished badge
-        onprice: (price: Price) => void
+        onprice: (price: Price|null) => void // null when none are for sale
     }
 
     let {
@@ -44,10 +44,15 @@
 
     let promise: Promise<void> = $state(new Promise(() => {}));
 
-    let price: Price|null = $state(null);
+    let searched: Price|null = $state(null);
     let uriPath: string|null = $state(null);
     let listed: number|undefined = $state();
     let card: CardBid|null = $state(null);
+    // From the same source as the number for sale
+    const price = $derived.by(() => card?.listing
+        ? card.listing.price === null ? null : new Price(card.listing.price / 100)
+        : searched);
+    const forSale = $derived.by(() => card?.listing ? card.listing.forSale : listed ?? null);
     let isFound: boolean = $state(false); // the listings are loaded, whether this card has one or not
     const order = $derived.by(() => isFound && orders ? orders.getCard(card?.marketHash ?? null, cardName, foil) : null);
 
@@ -61,15 +66,18 @@
             if (asset) {
                 uriPath = encodeURIComponent(asset.strHash);
                 listed = asset.cSellOrders;
-                price = Price.parseFromString(asset.strMinSellSubtotal);
-                if (price) {
-                    onprice(price);
-                }
+                searched = Price.parseFromString(asset.strMinSellSubtotal);
                 card = bids.add(asset.strHash, isMissing ? "missing" : isOwned ? "owned" : null);
             }
             isFound = true;
         })();
-    })
+    });
+
+    $effect(() => {
+        if (card) {
+            onprice(price);
+        }
+    });
 </script>
 
 
@@ -90,9 +98,8 @@
     {/await}
 </span>
 {#if card}
-    {@const forSale = card.bid?.forSale ?? listed}
     <CardHighestBid {bids} {card} />
-    {#if forSale !== undefined}
+    {#if forSale !== null}
         <span class="for-sale"><span>For sale:</span> {forSale.toLocaleString("en-US")}</span>
     {/if}
     {#if card.bid?.wanted !== undefined}

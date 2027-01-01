@@ -3,6 +3,7 @@ import CacheApiFacade from "@Content/Facades/CacheApiFacade";
 import type UserInterface from "@Content/Modules/User/UserInterface";
 import DynamicStore from "@Content/Modules/Data/DynamicStore";
 import LocalStorage from "@Core/Storage/LocalStorage";
+import {OrdersLock} from "@Content/Modules/Market/keepOrdersOfOthers";
 import {mount} from "svelte";
 import SelectorMap from "@Content/SelectorMap";
 
@@ -41,8 +42,11 @@ export default class AugmentedSteam {
         if (cachedUser !== userId) {
             console.log(`Clear cache, old: ${cachedUser}, new: ${userId}`);
             // What's saved as `login` can still be the last account, React pages don't change it
-            await CacheApiFacade.clearCache(false, this.#user.isSignedIn ? this.#user.steamId : null);
-            await LocalStorage.set("cachedUser", userId);
+            // A tab of the last account can be about to save its buy orders
+            await navigator.locks.request(OrdersLock, async () => {
+                await CacheApiFacade.clearCache(false, this.#user.isSignedIn ? this.#user.steamId : null);
+                await LocalStorage.set("cachedUser", userId);
+            });
         }
     }
 

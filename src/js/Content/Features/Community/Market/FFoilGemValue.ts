@@ -73,8 +73,8 @@ export default class FFoilGemValue extends FBuyColumnLine<Props> {
         const value = getGemsCost(gems, sack.lowestListing);
 
         // What a buyer pays already includes the fees
-        const item = await MarketBids.getFromPage(753, marketHash) ?? await MarketBids.getSaved(753, marketHash);
-        const gain = item && item.lowestListing > 0 && item.currency === currency ? value - item.lowestListing : 0;
+        const item = await MarketBids.getLatest(753, marketHash, currency);
+        const gain = item && item.lowestListing > 0 ? value - item.lowestListing : 0;
         const smallest = CurrencyManager.getCurrencyInfo(currency).format.places === 0 ? 100 : 1;
 
         return {
