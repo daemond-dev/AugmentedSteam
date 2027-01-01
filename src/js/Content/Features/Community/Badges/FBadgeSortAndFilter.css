@@ -3,6 +3,10 @@
     display: none !important;
 }
 
+.as-hide-finished .badge_row.as-finished-badge {
+    display: none !important;
+}
+
 .as_binder_view {
     & .badges_sheet {
         overflow: hidden;

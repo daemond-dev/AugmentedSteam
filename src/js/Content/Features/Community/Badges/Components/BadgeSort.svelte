@@ -15,7 +15,7 @@
     }
 
     const OutbidText = "Outbid first (this page)";
-    const CostText = "Lowest cost first (this page)";
+    const CostText = "Lowest cost first (unfinished)";
 
     let {
         isOwnProfile,

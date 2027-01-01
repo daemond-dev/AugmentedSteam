@@ -8,7 +8,7 @@ import BadgeViewOptions from "@Content/Features/Community/Badges/Components/Badg
 import "./FBadgeSortAndFilter.css";
 import AlertDialog from "@Core/Modals/AlertDialog";
 import Settings from "@Core/Storage/Settings.svelte";
-import {getCollected} from "@Content/Features/Community/Badges/badgeRows";
+import {getCollected, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 
 export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
@@ -60,8 +60,8 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                     this.#sortPage();
                 },
                 oncost: () => {
-                    this.#sortPage = () => this.#sortBadgeRows(1, node => Number(node.dataset.asCost ?? Number.MAX_SAFE_INTEGER));
-                    this.#sortPage();
+                    this.#sortPage = () => this.#sortCost();
+                    this.#loadPages(true).then(() => this.#sortPage?.());
                 },
                 ondrops: () => this.#sortAllPages(-1, (node: HTMLElement) => {
                     const dropCount = node.querySelector(".progress_info_bold");
@@ -82,6 +82,18 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         this.context.bidsUpdateEvent.subscribe(() => this.#sortPage?.());
     }
 
+    /** Finished badges without cards have nothing to buy, they're hidden in this order */
+    #sortCost(): void {
+        for (const row of document.querySelectorAll<HTMLElement>(".badge_row")) {
+            row.classList.toggle("as-finished-badge", !isUnfinished(row));
+        }
+        this.#sortBadgeRows(1, node => {
+            const cards = getCollected(node);
+            return cards && cards.collected >= cards.size ? 0 : Number(node.dataset.asCost ?? Number.MAX_SAFE_INTEGER);
+        });
+        document.body.classList.add("as-hide-finished");
+    }
+
     /** Only the badges that are on the page now, the others aren't worth a request for each page */
     #sortOutbid(): void {
         this.#sortBadgeRows(-1, node => Number(node.classList.contains("as-bids-outbid")));
@@ -89,13 +101,12 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     async #sortAllPages(direction: -1|1, nodeValue: (node: HTMLElement) => number): Promise<void> {
         this.#sortPage = null;
-        if (this.context.hasUnloadedPages) {
-            await this.#loadAllPages();
-        }
+        await this.#loadPages();
         this.#sortBadgeRows(direction, nodeValue);
     }
 
     #sortBadgeRows(direction: -1|1, nodeValue: (node: HTMLElement) => number): void {
+        document.body.classList.remove("as-hide-finished");
         const sheetNode = document.querySelector<HTMLElement>(".badges_sheet");
         if (!sheetNode) {
             return;
@@ -133,9 +144,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                     }
                 },
                 ondrops: async () => {
-                    if (this.context.hasUnloadedPages) {
-                        await this.#loadAllPages();
-                    }
+                    await this.#loadPages();
 
                     for (const node of document.querySelectorAll<HTMLElement>(".badge_row")) {
                         const stats = node.querySelector<HTMLElement>(".progress_info_bold");
@@ -160,49 +169,21 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             }
         });
 
+        this.context.pageUpdateEvent.subscribe(() => {
+            if (this.#isBinderView) {
+                this.#addBinderLines();
+            }
+        });
         window.addEventListener("hashchange", () => { this.#toggleBinderView(); });
         this.#toggleBinderView();
     }
 
-    async #loadAllPages(): Promise<void> {
-        if (!this.context.hasUnloadedPages) {
-            return;
-        }
-
-        const sheetNode = document.querySelector(".badges_sheet");
-        if (!sheetNode) {
-            return;
-        }
-
-        const pages: DocumentFragment[] = [];
+    async #loadPages(onlyUnfinished: boolean = false): Promise<void> {
         try {
-            for await (const dom of this.context.eachBadgePage()) {
-                pages.push(dom);
-            }
+            await this.context.addPages(onlyUnfinished);
         } catch (e) {
-            // Keep the page links, the other badges can't be reached without them
             console.error(e);
             await new AlertDialog("Couldn't load all badges", (e as Error).message).show();
-            return;
-        }
-
-        for (const dom of pages) {
-            sheetNode.append(...(dom.querySelector(".badges_sheet")?.children ?? []));
-        }
-        if (this.#isBinderView) {
-            this.#addBinderLines();
-        }
-
-        for (const node of document.querySelectorAll<HTMLElement>(".profile_paging")) {
-            node.style.display = "none";
-            this.context.hasUnloadedPages = false;
-        }
-        this.context.triggerPageUpdatedEvent(); // once, everything reads the whole list again
-
-        const nodes = sheetNode.querySelectorAll<HTMLImageElement>("[data-delayed-image]");
-        for (const img of nodes) {
-            img.loading = "lazy";
-            img.src = img.dataset.delayedImage!;
         }
     }
 

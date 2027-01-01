@@ -3,7 +3,7 @@ import BadgeBidsBar from "@Content/Features/Community/Badges/Components/BadgeBid
 import findCards, {type BadgeRow} from "@Content/Features/Community/Badges/badgeCards";
 import getBadgeCost, {type BadgeCost} from "@Content/Features/Community/Badges/badgeCost";
 import checkBadge, {isCardName, isNormalCard, type BadgeBids} from "@Content/Features/Community/Badges/badgeBids";
-import {eachGameRow, getBadgeBar, getBadgeName, getCollected, isSaleName} from "@Content/Features/Community/Badges/badgeRows";
+import {eachGameRow, getBadgeBar, getBadgeName, getCollected, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
@@ -55,6 +55,7 @@ export interface BidsSummary {
     itemsAt: number|null, // when the user's items were loaded, null when there are none
     itemRequests: number|null, // for loading them again, null when that isn't known
     areItemsTooMany: boolean, // they were loaded before, but there were too many to save
+    hasOtherPages: boolean, // that can have unfinished badges and aren't loaded
     changesAt: number // when an outline can be outdated, because something it's based on gets too old
 }
 
@@ -78,6 +79,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             anchor: bar.firstChild ?? undefined,
             props: {
                 steamId: this.context.user.steamId,
+                loadPages: () => this.context.addPages(true),
                 refresh: (useLatest: boolean) => this.#refresh(useLatest),
                 loadItems: () => this.#loadItems(),
                 onchange: (handler: () => void) => {
@@ -161,6 +163,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             outdatedPrices: [],
             itemsAt: inventory?.loadedAt ?? null,
             itemRequests: inventory && getItemRequests(inventory, (await LocalStorage.get("listed_items"))?.[steamId]?.items ?? {}),
+            hasOtherPages: this.context.hasUnloadedUnfinished,
             areItemsTooMany: !inventory && (await LocalStorage.get("inventory_counts"))?.steamId === steamId,
             changesAt: orders && ordersAt ? ordersAt + FreshAge : Infinity
         };
@@ -190,19 +193,21 @@ export default class FBadgeBids extends Feature<CBadges> {
                 if (gameOrders) {
                     result = checkBadge({orders: gameOrders, cards, bids, isCard: hash => isCard(hash, badge.size), others}, now);
                 }
-                if (price) {
+                // A finished badge without cards costs as much as the whole set, and nothing says the user wants it again
+                const isWanted = isUnfinished(row);
+                if (price && isWanted) {
                     cost = getBadgeCost(cards, price, names[appid] ?? [], now);
                 }
                 if (result?.hasUnknownTypes && !names[appid]) {
                     summary.unnamed.push({appid, setSize: badge.size});
                 }
-                if (cards.state === "certain" && cards.missing > 0 && (!price || isOld(price.loadedAt, now))) {
+                if (isWanted && cards.state === "certain" && cards.missing > 0 && (!price || isOld(price.loadedAt, now))) {
                     summary[price ? "outdatedPrices" : "unpriced"].push({appid, setSize: badge.size});
                 }
-                if (cards.state === "certain" && cards.missing > 0 && price) {
+                if (isWanted && cards.state === "certain" && cards.missing > 0 && price) {
                     costTimes.push(price.loadedAt);
                 }
-                const need = result?.needsItems ?? (cards.state !== "certain" ? cards.state : null);
+                const need = result?.needsItems ?? (isWanted && cards.state !== "certain" ? cards.state : null);
                 summary.unmatched += Number(need === "page");
                 summary.unmatchedByAge += Number(need === "page" && (inventory?.loadedAt ?? 0) > pageTimes[0]!);
                 summary.outdated += Number(need === "age");

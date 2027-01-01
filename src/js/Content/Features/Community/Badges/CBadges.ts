@@ -16,6 +16,7 @@ import {getLoadError} from "@Content/Modules/Market/loadError";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeBids from "@Content/Features/Community/Badges/FBadgeBids";
+import {isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 import FBadgeCalculations from "@Content/Features/Community/Badges/FBadgeCalculations";
 
 export default class CBadges extends Context {
@@ -23,10 +24,12 @@ export default class CBadges extends Context {
     readonly myProfile: boolean;
 
     hasUnloadedPages: boolean;
+    hasUnloadedUnfinished: boolean; // false as well when only pages with finished badges are left
     readonly pageUpdateEvent: ASEventHandler<void>
     readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
     readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids, or more badges
     readonly #pages: Map<number, {text: string, loadedAt: number}> = new Map(); // for as long as this page is open
+    readonly #addedPages: Set<number> = new Set(); // their badges are in the list already
     readonly #rowTimes: WeakMap<Element, number> = new WeakMap();
 
     constructor(params: ContextParams) {
@@ -34,6 +37,8 @@ export default class CBadges extends Context {
 
         this.myProfile = CommunityUtils.userIsOwner(this.user);
         this.hasUnloadedPages = document.querySelector(".profile_paging") !== null;
+
+        this.hasUnloadedUnfinished = this.hasUnloadedPages;
 
         this.pageUpdateEvent = new ASEventHandler();
         this.marketsUpdateEvent = new ASEventHandler();
@@ -70,23 +75,76 @@ export default class CBadges extends Context {
         return page;
     }
 
+    /** Steam's default order has the unfinished badges first */
+    get #isUnfinishedFirst(): boolean {
+        const link = document.querySelector<HTMLAnchorElement>(".profile_badges_sortoptions a.active");
+        return link !== null && new URL(link.href).searchParams.get("sort") === "p";
+    }
+
+    get #currentPage(): number {
+        return Number(new URLSearchParams(window.location.search).get("p") ?? 1);
+    }
+
+    /**
+     * Adds the badges of the other pages to the list
+     * @param onlyUnfinished Stops at the first page that only has finished badges, when the order allows it
+     * @throws when a page can't load, with a message for the user. Nothing is added then, and the page links stay.
+     */
+    async addPages(onlyUnfinished: boolean): Promise<void> {
+        const sheet = document.querySelector(".badges_sheet");
+        if (!sheet || !(onlyUnfinished ? this.hasUnloadedUnfinished : this.hasUnloadedPages)) {
+            return;
+        }
+        const canStop = onlyUnfinished && this.#isUnfinishedFirst;
+        const added: Array<[number, DocumentFragment]> = [];
+        let isComplete = true;
+        for await (const [p, dom] of this.#eachPage()) {
+            added.push([p, dom]);
+            if (canStop && !Array.from(dom.querySelectorAll<HTMLElement>(".badge_row")).some(isUnfinished)) {
+                isComplete = false;
+                break;
+            }
+        }
+        for (const [p, dom] of added) {
+            this.#addedPages.add(p);
+            sheet.append(...(dom.querySelector(".badges_sheet")?.children ?? []));
+        }
+        this.hasUnloadedPages = !isComplete;
+        this.hasUnloadedUnfinished = false;
+        for (const node of document.querySelectorAll<HTMLElement>(".profile_paging")) {
+            node.style.display = "none";
+        }
+        this.triggerPageUpdatedEvent(); // once, everything reads the whole list again
+
+        for (const img of sheet.querySelectorAll<HTMLImageElement>("[data-delayed-image]")) {
+            img.loading = "lazy";
+            img.src = img.dataset.delayedImage!;
+        }
+    }
+
+    /** The pages whose badges aren't in the list */
+    async *eachBadgePage(): AsyncGenerator<DocumentFragment> {
+        for await (const [, dom] of this.#eachPage()) {
+            yield dom;
+        }
+    }
+
     /**
      * Each page is only asked for once, also when the one after it failed
      * @throws when a page can't load, with a message for the user
      */
-    async *eachBadgePage(): AsyncGenerator<DocumentFragment> {
+    async *#eachPage(): AsyncGenerator<[number, DocumentFragment]> {
 
-        let loaded: number = 1;
+        let loaded: number = 1 + this.#addedPages.size;
         let pages: number = 0;
 
         const url = new URL(window.location.origin + window.location.pathname);
-        const params = new URLSearchParams(window.location.search);
-        const sort = params.get("sort");
+        const sort = new URLSearchParams(window.location.search).get("sort");
         if (sort) {
             url.searchParams.set("sort", sort);
         }
 
-        const skip = Number(params.get("p") ?? 1);
+        const skip = this.#currentPage;
         const lastPageNode = DOMHelper.selectLastNode(document, ".pagelink");
         if (!lastPageNode) {
             console.error("Couldn't find .pagelink");
@@ -102,7 +160,7 @@ export default class CBadges extends Context {
 
         try {
             for (let p = 1; p <= pages; p++) {
-                if (p === skip) { continue; }
+                if (p === skip || this.#addedPages.has(p)) { continue; }
 
                 url.searchParams.set("p", String(p));
 
@@ -112,7 +170,7 @@ export default class CBadges extends Context {
                     for (const row of dom.querySelectorAll(".badge_row")) {
                         this.#rowTimes.set(row, loadedAt);
                     }
-                    yield dom;
+                    yield [p, dom];
                 } catch (err) {
                     // Without this page, the list and the totals would only look complete
                     console.error(`Failed to request ${url.toString()}: ${err}`);

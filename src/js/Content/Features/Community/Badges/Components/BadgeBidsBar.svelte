@@ -3,7 +3,7 @@
     import type {BidsSummary, TimeRange} from "@Content/Features/Community/Badges/FBadgeBids";
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import BuyOrders from "@Content/Modules/Market/BuyOrders";
-    import CardValues from "@Content/Modules/Market/CardValues";
+    import CardValues, {type CardGame} from "@Content/Modules/Market/CardValues";
     import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
@@ -12,12 +12,13 @@
     interface Props {
         steamId: string,
         refresh: (useLatest: boolean) => Promise<BidsSummary>,
+        loadPages: () => Promise<void>, // the ones with unfinished badges, throws with a message for the user
         loadItems: () => Promise<void>, // throws with a message for the user
         onchange: (handler: () => void) => void, // more badges on the page, or other ones that are closed
         onloaded: () => void // after a click, or once the rows that were added have their costs and outlines
     }
 
-    let {steamId, refresh, loadItems, onchange, onloaded}: Props = $props();
+    let {steamId, refresh, loadPages, loadItems, onchange, onloaded}: Props = $props();
 
     const CommunityAppid = 753;
     const MaxTimeout = 60 * 60 * 1000;
@@ -91,8 +92,12 @@
     const hasUnmatched = $derived.by(() => summary !== null && summary.unmatched + summary.outdated > 0);
 
     function getCostsText(): string {
-        return getButtonText(`${summary?.unpriced.length ? "Load" : "Update"} costs for ${count(priced.length)}`, priceBatches.length);
+        const place = summary?.hasOtherPages ? " on this page" : "";
+        return getButtonText(`${summary?.unpriced.length ? "Load" : "Update"} costs for ${count(priced.length)}${place}`, priceBatches.length);
     }
+
+    // How many is only known once the other pages are loaded: one for each page, then one for about 12 badges. The progress counts them.
+    const AllCostsText = "Load costs for all unfinished badges (many requests)";
 
     /** One at a time. What changes during one is in the next, however many times it was asked for. */
     function update(useLatest: boolean = false): Promise<void> {
@@ -167,16 +172,32 @@
     }
 
     /** The lowest listings of the cards, for about 100 cards at once */
+    async function loadBatches(batches: CardGame[][], signal: AbortSignal): Promise<void> {
+        for (const [i, games] of batches.entries()) {
+            signal.throwIfAborted();
+            progress = `Loading costs, request ${i + 1} of ${batches.length}`;
+            await CardValues.load(games, {delay: BulkDelay, signal});
+            await update();
+        }
+    }
+
+    const CostsError = "Couldn't load all costs. Wait a minute, then try again.";
+
     function loadCosts(): Promise<void> {
         const batches = priceBatches;
+        return run(signal => loadBatches(batches, signal), e => getLoadError(e, CostsError));
+    }
+
+    /** Also for the badges on the other pages */
+    function loadAllCosts(): Promise<void> {
+        let arePagesLoaded = false;
+        progress = "Loading the other pages";
         return run(async signal => {
-            for (const [i, games] of batches.entries()) {
-                signal.throwIfAborted();
-                progress = `Loading costs, request ${i + 1} of ${batches.length}`;
-                await CardValues.load(games, {delay: BulkDelay, signal});
-                await update();
-            }
-        }, e => getLoadError(e, "Couldn't load all costs. Wait a minute, then try again."));
+            await loadPages();
+            arePagesLoaded = true;
+            await update();
+            await loadBatches(priceBatches, signal);
+        }, e => arePagesLoaded ? getLoadError(e, CostsError) : (e as Error).message);
     }
 
     function checkBids(): Promise<void> {
@@ -266,6 +287,9 @@
             {/if}
             {#if priceBatches.length > 0}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadCosts}><span>{getCostsText()}</span></button>
+            {/if}
+            {#if summary.hasOtherPages}
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllCosts}><span>{AllCostsText}</span></button>
             {/if}
             {#if hasUnmatched && canLoadItems}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllItems}><span>{getLoadItemsText(summary.itemRequests)}</span></button>
