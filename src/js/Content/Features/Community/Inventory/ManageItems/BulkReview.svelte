@@ -5,6 +5,8 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import ItemActions, {GemDelay, SellDelay} from "@Content/Modules/Market/ItemActions";
+    import {isOld} from "@Content/Modules/Market/age";
+    import {getCurrent} from "@Content/Modules/Market/bidPrice";
     import GemValues, {getGemRequests, resolveGemValues, type GemSource} from "@Content/Modules/Market/GemValues";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -12,7 +14,6 @@
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import SignedOutError from "@Content/Modules/Market/SignedOutError";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
-    import {isBidOutdated} from "@Content/Modules/Market/bidPrice";
     import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {
@@ -268,17 +269,17 @@
 
     async function readSaved(): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
-        const [saved, kept, keptPrices, missing, orders] = await Promise.all([
-            MarketBids.getAllSaved(753), MarketBids.getAllKept(753), ItemPrices.getKept(), MarketBids.getAllMissing(753), OwnAccounts.getOrders(user.steamId)
+        const [kept, keptPrices, missing, orders] = await Promise.all([
+            MarketBids.getAllKept(753), ItemPrices.getKept(), MarketBids.getAllMissing(753), OwnAccounts.getOrders(user.steamId)
         ]);
         ownOrders = orders;
-        outdatedBids = Object.fromEntries(Object.entries(kept)
-            .filter(([hash, bid]) => keptPrices[hash] && isBidOutdated(bid, keptPrices[hash]))
-            .map(([hash, {loadedAt}]) => [hash, loadedAt]));
+        const now = Date.now();
+        const known = Object.entries(kept).map(([hash, bid]) => ({hash, ...getCurrent(bid, keptPrices[hash], currency)}));
+        outdatedBids = Object.fromEntries(known.flatMap(({hash, outdatedBidAt}) => outdatedBidAt === null ? [] : [[hash, outdatedBidAt]]));
         bids = {
             // Steam has no market page with these names, so nobody bids on them
             ...Object.fromEntries(Array.from(missing, hash => [hash, {amount: 0, lowestListing: 0, currency}])),
-            ...Object.fromEntries(Object.entries(saved).filter(([hash, bid]) => bid.currency === currency && !(hash in outdatedBids)))
+            ...Object.fromEntries(known.flatMap(({hash, bid}) => bid && !isOld(bid.loadedAt, now) ? [[hash, bid]] : []))
         };
         ({saved: gemValues, listGems, cardGems} = await GemValues.getSaved());
     }

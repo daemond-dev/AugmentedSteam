@@ -31,7 +31,7 @@ export function getBidPrice({amount, currency}: TMarketBid, type: BidType): numb
  * @param bid In hundredths, without the time when it was just loaded
  * @param listing The lowest one, its value isn't in hundredths
  */
-export function isBidOutdated(
+function isBidOutdated(
     bid: {amount: number, loadedAt?: number},
     listing: {value: number|null, loadedAt?: number}
 ): boolean {
@@ -43,8 +43,8 @@ export function isBidOutdated(
 type Bid = TMarketBid & {loadedAt?: number};
 
 /** What's known about one item now, in hundredths */
-export interface CurrentItem {
-    bid: Bid|null, // also null when a later listing rules it out
+export interface CurrentItem<T extends Bid = Bid> {
+    bid: T|null, // also null when a later listing rules it out
     listing: { // the newest answer, null when nothing was loaded
         price: number|null, // null when none are for sale
         forSale: number|null,
@@ -60,11 +60,11 @@ export interface CurrentItem {
  * @param price Without a time it isn't newer than a bid
  * @param currency Leaves out a bid in another one, null for any. The price has to be in it already.
  */
-export function getCurrent(
-    bid: Bid|undefined,
+export function getCurrent<T extends Bid>(
+    bid: T|undefined,
     price: {value: number|null, forSale: number|null, loadedAt?: number}|undefined,
     currency: string|null
-): CurrentItem {
+): CurrentItem<T> {
     const known = bid && (currency === null || bid.currency === currency) ? bid : null;
     if (known && (price?.loadedAt ?? 0) <= (known.loadedAt ?? Infinity)) {
         return {
