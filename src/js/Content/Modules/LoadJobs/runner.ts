@@ -267,6 +267,7 @@ async function runOne(job: LoadJob, task: LoadTask, tasks: LoadTask[], holder: s
         }
         job.pages = result.isDone ? null : result.pages ?? null;
         job.more = result.isDone ? 0 : result.more ?? 1;
+        job.hash = result.isDone ? undefined : result.hash;
         job.start = result.isDone ? 0 : result.start ?? 0;
         if (job.games) {
             job.games.left = countGames(tasks.slice(done)) + (result.isDone ? 0 : result.left ?? countGames([task]));

@@ -25,7 +25,7 @@
     .as-dropdown {
         position: relative;
 
-        &:hover ul {
+        &:hover ul, &:has(:focus-visible) ul {
             opacity: 1;
             pointer-events: auto;
         }
@@ -74,6 +74,21 @@
         z-index: 200;
         pointer-events: none;
         transition: opacity 200ms;
+    }
+
+    /* As wide as the screen when it has to be, wherever its button is */
+    @media (max-width: 600px) {
+        .as-dropdown {
+            position: static;
+        }
+
+        ul {
+            right: 8px;
+            left: 8px;
+            box-sizing: border-box;
+            width: fit-content;
+            margin-left: auto;
+        }
     }
 
     ul :global(li) {

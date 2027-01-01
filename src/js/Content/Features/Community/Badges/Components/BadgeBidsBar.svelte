@@ -1,6 +1,8 @@
 <script lang="ts">
     import {onMount} from "svelte";
+    import type {BadgeLoads} from "@Content/Features/Community/Badges/badgeLoads.svelte";
     import type {BidsSummary, TimeRange} from "@Content/Features/Community/Badges/FBadgeBids";
+    import HoverDropdown from "@Content/Modules/Widgets/HoverDropdown.svelte";
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
     import {getEndText} from "@Content/Modules/LoadJobs/texts";
@@ -14,6 +16,7 @@
 
     interface Props {
         steamId: string,
+        loads: BadgeLoads, // what other features have for the button
         refresh: (useLatest: boolean) => Promise<BidsSummary>,
         loadPages: () => Promise<void>, // the ones with unfinished badges, throws with a message for the user
         loadItems: () => Promise<void>, // throws with a message for the user
@@ -21,7 +24,7 @@
         onloaded: () => void // after a click, or once the rows that were added have their costs and outlines
     }
 
-    let {steamId, refresh, loadPages, loadItems, onchange, onloaded}: Props = $props();
+    let {steamId, loads, refresh, loadPages, loadItems, onchange, onloaded}: Props = $props();
 
     const CommunityAppid = 753;
     const MaxTimeout = 60 * 60 * 1000;
@@ -36,9 +39,10 @@
     let timer: ReturnType<typeof setTimeout>|undefined;
     let running: Promise<void>|null = null;
     let isOutdated = false;
+    let isStopped = false; // the rest of an update doesn't start then
 
     const follower = new JobFollower({
-        sources: ["badgeBids", "badgeNames", "badgeCosts"],
+        sources: ["badgeUpdate", "badgeBids", "badgeNames", "badgeCosts", "closedMarkets"],
         onchange: () => update(),
         onend: () => onloaded(),
         getFailure: (e, job) => job ? getEndText(job) : getLoadError(e, "Couldn't start loading. Wait a minute, then try again.")
@@ -54,6 +58,8 @@
     const priceBatches = $derived.by(() => CardValues.getBatches(priced));
     // Items loaded after a badge can have cards it doesn't count yet. Loading them again changes nothing.
     const canLoadItems = $derived.by(() => summary !== null && (summary.outdated > 0 || summary.unmatched > summary.unmatchedByAge));
+
+    const hasUnmatched = $derived.by(() => summary !== null && summary.unmatched + summary.outdated > 0);
 
     function getButtonText(what: string, requests: number): string {
         const minutes = Math.round(requests * BulkDelay / 60_000);
@@ -86,31 +92,32 @@
         const costs = allCosts && areAllCurrent
             ? `costs for all unfinished badges updated ${getAge(allCosts)}`
             : summary?.costsAt && `costs updated ${getAge(summary.costsAt)}`;
-        // The button for newer orders comes after a day, with its own line
-        const orders = summary?.isCurrent && summary.ordersAt && isOld(summary.ordersAt, now) ? `buy orders loaded ${formatAge(summary.ordersAt, now)}` : null;
-        const text = [bids, costs, orders].filter(part => part).join(", ");
+        const orders = summary?.ordersAt && isOld(summary.ordersAt, now) ? `buy orders loaded ${formatAge(summary.ordersAt, now)}` : null;
+        const items = hasUnmatched && canLoadItems && summary?.itemsAt
+            ? `inventory loaded ${formatAge(summary.itemsAt, now)}, ${count(summary.unmatched + summary.outdated)} changed since`
+            : null;
+        const text = [bids, costs, orders, items].filter(part => part).join(", ");
         return text.charAt(0).toUpperCase() + text.slice(1);
     });
 
-    function getItemsText({unmatched, outdated, itemsAt, areItemsTooMany}: BidsSummary): string {
-        const badges = count(unmatched + outdated);
+    /** What the button for it can't solve, or not for long */
+    const itemsText = $derived.by(() => {
+        if (!summary || !hasUnmatched) {
+            return null;
+        }
+        const badges = count(summary.unmatched + summary.outdated);
         if (!canLoadItems) {
             return `Reload this page to match ${badges} with your inventory.`;
         }
-        if (itemsAt !== null) {
-            return `Update your inventory from ${formatAge(itemsAt, Date.now())} to see the bids and costs of ${badges}.`;
-        }
-        return areItemsTooMany
+        return summary.itemsAt === null && summary.areItemsTooMany
             ? `Your inventory was too big to save. Load it to see the bids and costs of ${badges} until you leave this page.`
-            : `Load your inventory to see the bids and costs of ${badges}.`;
-    }
+            : null;
+    });
 
     const uncheckedText = $derived.by(() => {
         const old = unchecked.filter(({newerThan}) => newerThan !== undefined).length;
-        return old === 0 ? "Check new bids" : old === unchecked.length ? "Check old bids" : "Check new and old bids";
+        return old === 0 || unchecked.length === 0 ? "Check new bids" : old === unchecked.length ? "Check old bids" : "Check new and old bids";
     });
-
-    const hasUnmatched = $derived.by(() => summary !== null && summary.unmatched + summary.outdated > 0);
 
     function getCostsText(): string {
         const place = summary?.hasOtherPages ? " on this page" : "";
@@ -119,8 +126,7 @@
 
     // How many is only known once the other pages are loaded: one for each page, then one for about 12 badges. The progress counts them.
     const allCostsText = $derived.by(() => {
-        const requests = areAllCurrent && allCosts?.canShow ? "" : " (many requests)";
-        return `${areAllCurrent ? "Show" : allCosts ? "Update costs for" : "Load costs for"} all unfinished badges${requests}`;
+        return `${allCosts ? "Update" : "Load"} costs for all unfinished badges (many requests)`;
     });
 
     /** One at a time. What changes during one is in the next, however many times it was asked for. */
@@ -151,6 +157,7 @@
         const controller = new AbortController();
         const {signal} = controller;
         abort = controller;
+        isStopped = false;
         error = null;
         follower.error = null;
         follower.limit = null;
@@ -187,11 +194,6 @@
 
     const toCardTasks = (batches: CardGame[][]): LoadTask[] => batches.map(games => ({type: "cards", games}));
 
-    function loadNames(): Promise<void> {
-        error = null;
-        return follower.start({source: "badgeNames", what: "card names"}, () => toCardTasks(nameBatches));
-    }
-
     /** The lowest listings of the cards, for about 100 cards at once */
     function loadCosts(): Promise<void> {
         error = null;
@@ -212,16 +214,94 @@
         }
     }
 
+    /** Orders can be for a background with a name like a card. Which ones are cards comes last, that can't hold up the bids. */
+    const getBidTasks = (orders: BookItem[]): LoadTask[] => [
+        ...orders.map(({marketHash, currency, newerThan}): LoadTask => (
+            {type: "bid", appid: CommunityAppid, hash: marketHash, currency, newerThan}
+        )),
+        ...toCardTasks(nameBatches)
+    ];
+
     function checkBids(orders: BookItem[]): Promise<void> {
         error = null;
-        return follower.start({source: "badgeBids", what: "bids", verb: "check"}, () => orders.map(({marketHash, currency, newerThan}) => (
-            {type: "bid", appid: CommunityAppid, hash: marketHash, currency, newerThan}
-        )));
+        return follower.start({source: "badgeBids", what: "bids", verb: "check"}, () => getBidTasks(orders));
     }
+
+    function checkMarkets(): Promise<void> {
+        error = null;
+        return follower.start({source: "closedMarkets", what: "markets", verb: "check"}, () => loads.markets?.tasks ?? []);
+    }
+
+    /** Everything that's missing or too old. The orders and items say which bids and costs that are. */
+    async function loadDue(): Promise<void> {
+        if (!summary?.isCurrent) {
+            await loadOrders();
+        }
+        if (!error && !isStopped && hasUnmatched && canLoadItems) {
+            await loadAllItems();
+        }
+        if (!error && !isStopped) {
+            await follower.start(
+                {source: "badgeUpdate", what: "bids and costs", ...summary?.toRecord && priceBatches.length > 0 ? {allCosts: summary.toRecord} : {}},
+                () => [...getBidTasks(unchecked), ...toCardTasks(priceBatches), ...loads.markets?.tasks ?? []]
+            );
+        }
+    }
+
+    interface Load {
+        text: string,
+        requests: number,
+        run: () => Promise<void>
+    }
+
+    const due: Load[] = $derived.by(() => {
+        if (!summary) {
+            return [];
+        }
+        const list: Load[] = [];
+        const add = (text: string, requests: number, run: () => Promise<void>) => {
+            if (requests > 0) {
+                list.push({text, requests, run});
+            }
+        };
+        if (!summary.isCurrent) {
+            const requests = summary.orderRequests ?? 1;
+            add(getButtonText("Load buy orders", requests), requests, loadOrders);
+        }
+        const bids = nameBatches.length + unchecked.length;
+        add(getButtonText(uncheckedText, bids), bids, () => checkBids(unchecked));
+        add(getCostsText(), priceBatches.length, loadCosts);
+        if (hasUnmatched && canLoadItems) {
+            add(getLoadItemsText(summary.itemRequests), summary.itemRequests ?? 1, loadAllItems);
+        }
+        const markets = loads.markets?.tasks.length ?? 0;
+        add(getButtonText(loads.markets?.text ?? "", markets), markets, checkMarkets);
+        return list;
+    });
+
+    /** Only worth it now and then */
+    const optional: Load[] = $derived.by(() => {
+        const list: Load[] = [];
+        if (allBids.length > unchecked.length) {
+            list.push({text: getButtonText("Check all bids", allBids.length), requests: allBids.length, run: () => checkBids(allBids)});
+        }
+        if (summary?.hasOtherPages && !areAllCurrent) {
+            list.push({text: allCostsText, requests: 0, run: loadAllCosts});
+        }
+        return list;
+    });
+
+    const dueText = $derived.by(() => {
+        const requests = due.reduce((sum, load) => sum + load.requests, 0);
+        const isRough = !summary?.isCurrent || (hasUnmatched && canLoadItems); // what those need after it isn't known yet
+        return getButtonText("Update bids and costs", requests).replace("(", isRough ? "(about " : "(");
+    });
+    const menu = $derived(due.length > 1 ? [...due, ...optional] : optional);
 
     function stop(): void {
         if (abort) {
             abort.abort();
+            isStopped = true;
             progress = "Stopping";
         } else {
             follower.stop();
@@ -255,16 +335,8 @@
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={stop}><span>Stop</span></button>
             {/if}
         {:else}
-            {#if !summary.isCurrent}
-                <span>
-                    {#if summary.ordersAt && !isOld(summary.ordersAt, now)}
-                        Your buy orders changed while they loaded. Load them again.
-                    {:else if summary.ordersAt}
-                        Your buy orders are from {formatAge(summary.ordersAt, Date.now())}.
-                    {:else}
-                        Your buy orders show how your bids stand.
-                    {/if}
-                </span>
+            {#if !summary.isCurrent && summary.ordersAt && !isOld(summary.ordersAt, now)}
+                <span>Your buy orders changed while they loaded. Load them again.</span>
             {/if}
             {#if summary.bids > 0}
                 <span>{getBidsText(summary)}</span>
@@ -275,29 +347,18 @@
             {#if incomparable > 0}
                 <span>Couldn't compare {incomparable} {incomparable === 1 ? "bid" : "bids"}. Steam gave another currency or doesn't know the card.</span>
             {/if}
-            {#if hasUnmatched}
-                <span>{getItemsText(summary)}</span>
+            {#if itemsText}
+                <span>{itemsText}</span>
             {/if}
-            {#if !summary.isCurrent}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadOrders}><span>{getButtonText("Load buy orders", summary.orderRequests ?? 1)}</span></button>
+            {#if due.length > 0}
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={due.length > 1 ? loadDue : due[0]!.run}><span>{due.length > 1 ? dueText : due[0]!.text}</span></button>
             {/if}
-            {#if unchecked.length > 0 && unchecked.length < allBids.length}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={() => checkBids(unchecked)}><span>{getButtonText(uncheckedText, unchecked.length)}</span></button>
-            {/if}
-            {#if allBids.length > 0}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={() => checkBids(allBids)}><span>{getButtonText("Check all bids", allBids.length)}</span></button>
-            {/if}
-            {#if nameBatches.length > 0}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadNames}><span>{getButtonText("Find bids for cards", nameBatches.length)}</span></button>
-            {/if}
-            {#if priceBatches.length > 0}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadCosts}><span>{getCostsText()}</span></button>
-            {/if}
-            {#if summary.hasOtherPages}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllCosts}><span>{allCostsText}</span></button>
-            {/if}
-            {#if hasUnmatched && canLoadItems}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllItems}><span>{getLoadItemsText(summary.itemRequests)}</span></button>
+            {#if menu.length > 0}
+                <HoverDropdown activeText="More">
+                    {#each menu as {text, run} (text)}
+                        <li><button type="button" onclick={run}>{text}</button></li>
+                    {/each}
+                </HoverDropdown>
             {/if}
         {/if}
         {#if shownError}

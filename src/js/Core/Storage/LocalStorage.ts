@@ -156,6 +156,7 @@ export interface LocalStorageSchema extends StorageSchema {
         expiry: number // an hour after it was loaded. It stays saved for a day, see ItemPrices.getKeptPacks.
     }>,
     show_closed_badges: boolean, // on the page with all badges, hidden by default
+    hide_covered_badges: boolean, // the same, for those with the highest bid on every missing card. Shown by default.
     game_markets: Record<string, CacheEntry<boolean>>, // by app id, false when its cards can no longer be bought or sold, whatever the expiry
     market_status: Record<string, CacheEntry<boolean>>, // false when it can no longer be bought or sold, whatever the expiry
     missing_items: Record<string, number>, // expiry of market items Steam doesn't know, a day after the answer

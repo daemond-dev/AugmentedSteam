@@ -1,8 +1,12 @@
 import {getMaxPrice} from "@Content/Features/Community/BoosterCreator/gemList";
 import {recordPackResults} from "@Content/Features/Community/BoosterCreator/packResults";
 import type {LoadJob, LoadTask} from "@Content/Modules/LoadJobs/types";
+import {getCardName} from "@Content/Modules/Community/MissingCards";
+import RequestData from "@Content/Modules/Data/RequestData";
+import HTML from "@Core/Html/Html";
 import {isOld} from "@Content/Modules/Market/age";
 import CardValues, {type CardPages} from "@Content/Modules/Market/CardValues";
+import CardNames from "@Content/Modules/Market/CardNames";
 import GemItems from "@Content/Modules/Market/GemItems";
 import {SackHash} from "@Content/Modules/Market/sackHash";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
@@ -11,7 +15,7 @@ import {MaxResultsPerPage} from "@Content/Modules/Market/MarketSearch";
 import MarketHistory, {EventsPerPage} from "@Content/Modules/Market/MarketHistory";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
 import SoldCounts from "@Content/Modules/Market/SoldCounts";
-import type {QueueOptions} from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 
 const CommunityAppid = 753;
 const MaxMisses = 5; // in a row, by then something else could be wrong
@@ -22,6 +26,7 @@ export interface TaskResult {
     isPartial?: boolean, // ended before everything was loaded, so nothing says that it was
     isUseless?: boolean, // see LoadJob.useless
     pages?: CardPages|null,
+    hash?: string, // see LoadJob.hash
     start?: number,
     more?: number, // requests, 1 unless it says so
     left?: number // games of this task
@@ -47,12 +52,17 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
         case "cards":
             return getSearchResult(await CardValues.loadPage(task.games, job.pages, options));
         case "status":
-            await MarketStatus.getSavedOrFetch(CommunityAppid, task.hash, options).catch(e => {
-                if (!(e instanceof ItemNotFoundError)) { // renamed games' packs keep their old name
-                    throw e;
-                }
-            });
+            await loadStatus(task.hash, options);
             return {isDone: true};
+        case "cardStatus": {
+            const hash = job.hash ?? (await CardNames.getSaved())[task.appid]?.[0];
+            if (!hash) {
+                const found = await loadCardHash(task, options);
+                return found ? {isDone: false, hash: found} : {isDone: true};
+            }
+            await loadStatus(hash, options);
+            return {isDone: true};
+        }
         case "prices":
             return getSearchResult(await ItemPrices.loadPage(task.search, job.pages, options));
         case "ownSack":
@@ -78,6 +88,24 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
         case "bid": return loadBid(task, job, options);
         default: throw new Error("This kind of load isn't known"); // from another version
     }
+}
+
+async function loadStatus(hash: string, options: RunOptions): Promise<void> {
+    await MarketStatus.getSavedOrFetch(CommunityAppid, hash, options).catch(e => {
+        if (!(e instanceof ItemNotFoundError)) { // renamed games' packs keep their old name
+            throw e;
+        }
+    });
+}
+
+/** The name of a card on its badge page. Steam's link to buy the missing ones has exact names, the cards themselves are in the user's language. */
+async function loadCardHash({appid, url}: LoadTask & {type: "cardStatus"}, options: RunOptions): Promise<string|null> {
+    const dom = HTML.toDom(await SteamQueue.run(() => RequestData.getText(new URL(url)), options));
+    const link = dom.querySelector<HTMLAnchorElement>('a[href*="/market/multibuy"]');
+    const exact = link && new URL(link.href).searchParams.get("items[]");
+    const card = dom.querySelector(".badge_card_set_card");
+    const name = card && getCardName(card);
+    return exact || (name ? `${appid}-${name}` : null);
 }
 
 function getSearchResult(pages: CardPages|null): TaskResult {

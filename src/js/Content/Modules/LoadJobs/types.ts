@@ -4,7 +4,7 @@ import type {GemItemKind} from "@Content/Modules/Market/GemItems";
 import type {PriceSearch} from "@Content/Modules/Market/ItemPrices";
 
 /** The list that started it. Each one has at most one unfinished job. */
-export type LoadSource = "packs"|"ownPacks"|"badgeBids"|"badgeNames"|"badgeCosts"|"closedMarkets"|"orders"|"listings"|"itemPrices"|"gemItems"|"history";
+export type LoadSource = "packs"|"ownPacks"|"badgeUpdate"|"badgeBids"|"badgeNames"|"badgeCosts"|"closedMarkets"|"orders"|"listings"|"itemPrices"|"gemItems"|"history";
 
 /**
  * One step of a job, with everything it takes to do it on another page. Each one only reads from Steam.
@@ -27,6 +27,10 @@ export type LoadTask = {
 }|{
     type: "status", // whether it can be sold
     hash: string
+}|{
+    type: "cardStatus", // the same for a game, when the name of its pack isn't known. A card on its badge page answers it.
+    appid: number,
+    url: string
 }|{
     type: "sales",
     hash: string
@@ -82,6 +86,7 @@ export interface LoadJob {
     skipped: string[], // the same, while others didn't fail
     useless: string[], // keys of items that Steam has no bid for in the right currency, asking again changes nothing
     pages: CardPages|null, // of a search that takes more than one request
+    hash?: string, // what the current task found to ask about
     start: number, // where the next one starts, for a search that only keeps the cheapest ones
     games?: {left: number, total: number}, // for the progress, when nobody knows how many requests it takes
     allCosts?: AllCosts, // saved at the end

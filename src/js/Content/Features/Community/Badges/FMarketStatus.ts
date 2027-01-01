@@ -9,7 +9,8 @@ import "./FMarketStatus.css";
 
 export interface BadgeGame {
     appid: number,
-    name: string
+    name: string,
+    url: string // of its badge page
 }
 
 /** Hides or marks badges whose cards can no longer be bought or sold */
@@ -27,9 +28,9 @@ export default class FMarketStatus extends Feature<CBadges> {
         mount(MarketStatusBar, {
             target: bar,
             props: {
+                loads: this.context.myProfile ? this.context.loads : null,
                 getGames: () => this.#getGames(),
-                onmark: (closed: Set<number>) => this.#mark(closed),
-                onhide: (isHidden: boolean) => document.body.classList.toggle("as-hide-closed", isHidden),
+                onmark: (markets: Map<number, boolean>) => this.#mark(markets),
                 onpage: (handler: () => void) => this.context.pageUpdateEvent.subscribe(handler)
             }
         });
@@ -44,19 +45,19 @@ export default class FMarketStatus extends Feature<CBadges> {
             }
             const name = getBadgeName(row);
             if (!isSaleName(name)) {
-                games.set(appid, {appid, name});
+                games.set(appid, {appid, name, url: row.querySelector<HTMLAnchorElement>("a.badge_row_overlay")!.href});
             }
         }
         return Array.from(games.values());
     }
 
     /** Returns the number of badges it marked */
-    #mark(closed: Set<number>): number {
+    #mark(markets: Map<number, boolean>): number {
         let count = 0;
         let hasChanged = false;
         for (const [row, appid] of eachGameRow()) {
             const label = row.querySelector(".as-closed-market");
-            const isClosed = closed.has(appid) || isPastSale(appid, getBadgeName(row));
+            const isClosed = !(markets.get(appid) ?? !isPastSale(appid, getBadgeName(row)));
             hasChanged ||= row.classList.contains("as-closed-badge") !== isClosed;
             row.classList.toggle("as-closed-badge", isClosed);
             count += Number(isClosed);
