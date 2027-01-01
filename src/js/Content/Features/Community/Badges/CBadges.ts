@@ -12,11 +12,12 @@ import BlockingWaitDialog from "@Core/Modals/BlockingWaitDialog";
 import {L} from "@Core/Localization/Localization";
 import {__loading} from "@Strings/_strings";
 import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
+import {isOld} from "@Content/Modules/Market/age";
 import {getLoadError} from "@Content/Modules/Market/loadError";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeBids from "@Content/Features/Community/Badges/FBadgeBids";
-import {type BadgeListState, getBadgeKey, type LoadedPage, SavedPages} from "@Content/Features/Community/Badges/badgeListState";
+import {type BadgeCostsLoad, type BadgeListState, getBadgeKey, type LoadedPage, SavedPages} from "@Content/Features/Community/Badges/badgeListState";
 import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
 import AppId from "@Content/Modules/GameId/AppId";
 import {getCollected, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
@@ -65,9 +66,11 @@ export default class CBadges extends Context {
         return this.#rowTimes.get(row) ?? null;
     }
 
-    async #loadPage(p: number, url: URL): Promise<LoadedPage> {
-        let page = this.#pages.get(p);
-        if (!page) {
+    async #loadPage(p: number, url: URL, useSaved: boolean): Promise<LoadedPage> {
+        let page = this.#pages.get(p) ?? (useSaved ? await this.#getSavedPage(url) : null);
+        if (page) {
+            this.#pages.set(p, page);
+        } else {
             page = await SteamQueue.run(async () => {
                 const loadedAt = Date.now();
                 return {text: await RequestData.getText(url), loadedAt};
@@ -79,10 +82,37 @@ export default class CBadges extends Context {
         return page;
     }
 
+    /** From the last hour, unless the user made one of its badges since */
+    async #getSavedPage(url: URL): Promise<LoadedPage|null> {
+        try {
+            const page = await SavedPages.get(url.href);
+            return page && !isOld(page.loadedAt, Date.now()) && !await this.#isOutdated([this.#parse(page)], []) ? page : null;
+        } catch (e) {
+            console.error(e);
+            return null;
+        }
+    }
+
+    /** What to save when the costs of every unfinished badge are known. Null while there are pages that can have more of them. */
+    get listPages(): Pick<BadgeCostsLoad, "sort"|"page"|"pages">|null {
+        return this.hasUnloadedUnfinished || this.#addedPages.size === 0
+            ? null
+            : {sort: this.#sort, page: this.#currentPage, pages: this.addedPages};
+    }
+
+    /** Whether the list of that load can be shown without asking Steam for a page */
+    async canShowSaved({sort, page, pages}: BadgeCostsLoad): Promise<boolean> {
+        return sort === this.#sort && page === this.#currentPage && SavedPages.areFresh(pages.map(p => this.#getPageUrl(p).href));
+    }
+
     /** Steam's default order has the unfinished badges first */
     get #isUnfinishedFirst(): boolean {
         const link = document.querySelector<HTMLAnchorElement>(".profile_badges_sortoptions a.active");
         return link !== null && new URL(link.href).searchParams.get("sort") === "p";
+    }
+
+    get #sort(): string|null {
+        return new URLSearchParams(window.location.search).get("sort");
     }
 
     get #currentPage(): number {
@@ -92,9 +122,10 @@ export default class CBadges extends Context {
     /**
      * Adds the badges of the other pages to the list
      * @param onlyUnfinished Stops at the first page that only has finished badges, when the order allows it
+     * @param useSaved Doesn't ask Steam for the ones that were loaded in the last hour
      * @throws when a page can't load, with a message for the user. Nothing is added then, and the page links stay.
      */
-    async addPages(onlyUnfinished: boolean): Promise<void> {
+    async addPages(onlyUnfinished: boolean, useSaved: boolean = false): Promise<void> {
         const sheet = document.querySelector(".badges_sheet");
         if (!sheet || !(onlyUnfinished ? this.hasUnloadedUnfinished : this.hasUnloadedPages)) {
             return;
@@ -102,7 +133,7 @@ export default class CBadges extends Context {
         const canStop = onlyUnfinished && this.#isUnfinishedFirst;
         const added: Array<[number, DocumentFragment]> = [];
         let isComplete = true;
-        for await (const [p, dom] of this.#eachPage()) {
+        for await (const [p, dom] of this.#eachPage(useSaved)) {
             added.push([p, dom]);
             if (canStop && !Array.from(dom.querySelectorAll<HTMLElement>(".badge_row")).some(isUnfinished)) {
                 isComplete = false;
@@ -167,9 +198,8 @@ export default class CBadges extends Context {
 
     #getPageUrl(p: number): URL {
         const url = new URL(window.location.origin + window.location.pathname);
-        const sort = new URLSearchParams(window.location.search).get("sort");
-        if (sort) {
-            url.searchParams.set("sort", sort);
+        if (this.#sort) {
+            url.searchParams.set("sort", this.#sort);
         }
         url.searchParams.set("p", String(p));
         return url;
@@ -213,7 +243,7 @@ export default class CBadges extends Context {
      * Each page is only asked for once, also when the one after it failed
      * @throws when a page can't load, with a message for the user
      */
-    async *#eachPage(): AsyncGenerator<[number, DocumentFragment]> {
+    async *#eachPage(useSaved: boolean = false): AsyncGenerator<[number, DocumentFragment]> {
 
         let loaded: number = 1 + this.#addedPages.size;
         let pages: number = 0;
@@ -238,7 +268,7 @@ export default class CBadges extends Context {
 
                 const url = this.#getPageUrl(p);
                 try {
-                    yield [p, this.#parse(await this.#loadPage(p, url))];
+                    yield [p, this.#parse(await this.#loadPage(p, url, useSaved))];
                 } catch (err) {
                     // Without this page, the list and the totals would only look complete
                     console.error(`Failed to request ${url.toString()}: ${err}`);

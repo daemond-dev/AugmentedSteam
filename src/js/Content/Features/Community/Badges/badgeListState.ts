@@ -1,4 +1,5 @@
 import {isFromHistory} from "@Content/Modules/Community/pageTime";
+import {isOld} from "@Content/Modules/Market/age";
 
 const MaxAge = 24 * 60 * 60 * 1000;
 const KeepTime = 5000; // what's shown on the badges comes in after the page
@@ -16,6 +17,15 @@ export interface BadgeListState {
     isComplete: boolean, // false when pages with only finished badges were left out
     badges: string[],
     top: {badge: string, offset: number}|null // the first one on the screen
+}
+
+/** The other pages of the list, when the costs of all unfinished badges on them were known */
+export interface BadgeCostsLoad {
+    oldest: number, // when the costs were loaded
+    newest: number,
+    sort: string|null, // the order Steam sent the pages in
+    page: number, // the one that was open
+    pages: number[] // the ones that were added to it
 }
 
 export interface LoadedPage {
@@ -117,6 +127,13 @@ export class SavedPages {
         const response = await (await caches.open(CacheName)).match(url);
         const loadedAt = Number(response?.headers.get(TimeHeader));
         return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt} : null;
+    }
+
+    /** Whether get() has all of them, from the last hour */
+    static async areFresh(urls: string[]): Promise<boolean> {
+        const cache = await caches.open(CacheName);
+        const pages = await Promise.all(urls.map(url => cache.match(url)));
+        return pages.every(page => page && !isOld(Number(page.headers.get(TimeHeader)), Date.now()));
     }
 
     /** The ones get() doesn't use anymore. The others can still be needed to go back to a list, also in another tab. */
