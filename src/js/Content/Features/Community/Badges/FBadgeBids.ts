@@ -1,13 +1,15 @@
 import {saveAllCosts, type AllCosts} from "@Content/Features/Community/Badges/allCosts";
-import type {InventoryItem, InventorySummary} from "@Background/Modules/Inventory/_types";
+import {type InventoryItem, type InventorySummary, ItemType} from "@Background/Modules/Inventory/_types";
 import BadgeBidsBar from "@Content/Features/Community/Badges/Components/BadgeBidsBar.svelte";
 import findCards, {canPrice, type BadgeRow} from "@Content/Features/Community/Badges/badgeCards";
 import getBadgeCost, {type BadgeCost} from "@Content/Features/Community/Badges/badgeCost";
+import getDuplicates, {type BadgeDuplicates} from "@Content/Features/Community/Badges/badgeDuplicates";
 import checkBadge, {isCardName, isNormalCard, type BadgeBids} from "@Content/Features/Community/Badges/badgeBids";
-import {eachGameRow, getBadgeBar, getBadgeName, getCollected, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
+import {eachGameRow, getBadgeBar, getBadgeName, getCollected, isFoilBadge, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import {SavedPages} from "@Content/Features/Community/Badges/badgeListState";
+import BadgeLevels, {getBadgeKey} from "@Content/Modules/Community/BadgeLevels";
 import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
 import {getItemRequests, getItemsError} from "@Content/Modules/Community/itemsLoad";
@@ -35,6 +37,7 @@ const CommunityAppid = 753;
 const LinesClass = "as-badge-lines";
 const StatusClass = "as-bids-status";
 const CostClass = "as-badge-cost";
+const DuplicatesClass = "as-badge-duplicates";
 const Classes = {highest: "as-bids-highest", unchecked: "as-bids-unchecked", outbid: "as-bids-outbid"};
 
 export interface TimeRange {
@@ -72,7 +75,7 @@ export interface BidsSummary {
     changesAt: number // when an outline can be outdated, because something it's based on gets too old
 }
 
-/** Shows on each badge what its missing cards cost, and how the user's bids on them stand */
+/** Shows on each badge what its missing cards cost, how the user's bids on them stand, and how many duplicates there are */
 export default class FBadgeBids extends Feature<CBadges> {
 
     readonly #pageTimes: number[] = getPageTimes(); // the first one first
@@ -107,8 +110,7 @@ export default class FBadgeBids extends Feature<CBadges> {
     /** Null for foil badges, and for those that are finished */
     #read(row: HTMLElement, appid: number): BadgeRow|null {
         const cards = getCollected(row);
-        const url = row.querySelector<HTMLAnchorElement>("a.badge_row_overlay")!.href;
-        if (!cards || cards.collected >= cards.size || new URL(url).searchParams.get("border") === "1") {
+        if (!cards || cards.collected >= cards.size || isFoilBadge(row)) {
             return null;
         }
         const getIcons = (type: string) => Array.from(row.querySelectorAll<HTMLImageElement>(`.badge_progress_card.${type} img`))
@@ -134,7 +136,9 @@ export default class FBadgeBids extends Feature<CBadges> {
         const {steamId} = this.context.user;
         const [latest, ordersAt] = await Promise.all([BuyOrders.getLatest(steamId), BuyOrders.getLoadedAt(steamId)]);
         const isCurrent = useLatest ? latest !== null : await BuyOrders.getSaved(steamId, ListAge) !== null;
-        const [inventory, getItem, names, markets, sales, others, prices, visits, purchases, getStaleAge] = await Promise.all([
+        await this.context.levelsSaved; // the ones on this page tell which badges were made since the items were loaded
+        const [levels, inventory, getItem, names, markets, sales, others, prices, visits, purchases, getStaleAge] = await Promise.all([
+            BadgeLevels.getSaved(steamId),
             this.#getInventory(steamId),
             getCurrentItems(CommunityAppid),
             CardNames.getSaved(),
@@ -147,6 +151,8 @@ export default class FBadgeBids extends Feature<CBadges> {
             getStaleAges(CommunityAppid)
         ]);
         const items = inventory && this.#groupByGame(inventory.items.filter(isNormalCard), ({hash}) => parseInt(hash));
+        const allCards = inventory && this.#groupByGame(inventory.items.filter(({type}) => type === ItemType.TradingCard), ({hash}) => parseInt(hash));
+        const itemsAt = inventory?.startedAt ?? inventory?.loadedAt ?? 0;
         const isCard = (hash: string, size: number): boolean|null => {
             const cards = names[parseInt(hash)];
             return isCardName(hash) ?? (cards?.includes(hash) || (cards && cards.length >= size ? false : null));
@@ -194,6 +200,23 @@ export default class FBadgeBids extends Feature<CBadges> {
         for (const [row, appid] of eachGameRow()) {
             let result: BadgeBids|null = null;
             let cost: BadgeCost|null = null;
+            let duplicates: BadgeDuplicates|null = null;
+            const ownCards = allCards?.get(appid);
+            if (ownCards) {
+                const isFoil = isFoilBadge(row);
+                const collected = getCollected(row);
+                const items = ownCards.filter(item => item.isFoil === isFoil);
+                const owned = new Set(items.map(({hash}) => hash));
+                duplicates = getDuplicates({
+                    items,
+                    itemsAt,
+                    purchases: purchasesByGame.get(appid)?.filter(({marketHash}) =>
+                        owned.has(marketHash) || (!isFoil && isCard(marketHash, collected?.size ?? Infinity) === true)) ?? [],
+                    collected: collected?.collected ?? null,
+                    pageAt: this.context.getRowTime(row) ?? this.#pageTimes[0]!,
+                    craftedAt: levels[getBadgeKey(appid, isFoil)]?.changedAt ?? 0
+                }, now);
+            }
             const badge = markets.get(appid) === false || sales.has(appid) || isSaleName(getBadgeName(row)) ? null : this.#read(row, appid);
             if (badge) {
                 summary.hasBadges = true;
@@ -203,7 +226,7 @@ export default class FBadgeBids extends Feature<CBadges> {
                 const price = prices.get(appid);
                 const cards = findCards(badge, {
                     items: items && (items.get(appid) ?? []),
-                    itemsAt: inventory?.startedAt ?? inventory?.loadedAt ?? 0,
+                    itemsAt,
                     visit: visits.get(appid) ?? null,
                     // What isn't a card for certain only counts when the page agrees with it, like an order that's gone
                     purchases: purchasesByGame.get(appid)?.flatMap(purchase => {
@@ -256,7 +279,7 @@ export default class FBadgeBids extends Feature<CBadges> {
                 summary.maybeOutbid += Number(result.isMaybeOutbid);
                 summary.changesAt = Math.min(summary.changesAt, result.changesAt);
             }
-            this.#mark(row, result, cost);
+            this.#mark(row, result, cost, duplicates);
         }
         const bids = this.#sortBids(all, getItem, getStaleAge, now);
         const toCheck = new Set(unchecked.map(({marketHash}) => marketHash));
@@ -341,7 +364,7 @@ export default class FBadgeBids extends Feature<CBadges> {
         return new Map(Array.from(orders, ([hash, list]) => [hash, list.filter(order => order.steamId !== steamId)] as const));
     }
 
-    #mark(row: HTMLElement, bids: BadgeBids|null, cost: BadgeCost|null): void {
+    #mark(row: HTMLElement, bids: BadgeBids|null, cost: BadgeCost|null, duplicates: BadgeDuplicates|null): void {
         for (const [state, name] of Object.entries(Classes)) {
             row.classList.toggle(name, bids?.state === state);
         }
@@ -356,7 +379,7 @@ export default class FBadgeBids extends Feature<CBadges> {
         // Steam's link covers the whole badge, a title on anything under it never shows
         const link = row.querySelector<HTMLElement>("a.badge_row_overlay");
         let lines = row.querySelector<HTMLElement>(`.${LinesClass}`);
-        if (!bids && !cost) {
+        if (!bids && !cost && !duplicates) {
             if (lines) {
                 lines.remove();
                 link?.removeAttribute("title");
@@ -364,7 +387,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             return;
         }
         // Set again only when it changed, the list can have more than a thousand badges
-        const title = [cost?.text, bids?.text].filter(text => text).join("\n");
+        const title = [cost?.text, bids?.text, duplicates?.text].filter(text => text).join("\n");
         if (lines && link?.title === title) {
             return;
         }
@@ -376,9 +399,10 @@ export default class FBadgeBids extends Feature<CBadges> {
         link?.setAttribute("title", title);
         lines.replaceChildren(...[
             cost && this.#createLine(CostClass, cost.text, cost.shortTexts),
-            bids && this.#createLine(StatusClass, bids.text, [bids.shortText])
+            bids && this.#createLine(StatusClass, bids.text, [bids.shortText]),
+            duplicates && this.#createLine(DuplicatesClass, duplicates.text, [duplicates.shortText])
         ].filter(line => line !== null));
-        lines.dataset.short = String((cost?.shortTexts.length ?? 0) + Number(bids !== null)); // for the height in the binder view
+        lines.dataset.short = String((cost?.shortTexts.length ?? 0) + Number(bids !== null) + Number(duplicates !== null)); // for the height in the binder view
     }
 
     #createLine(className: string, text: string, shortTexts: string[]): HTMLElement {

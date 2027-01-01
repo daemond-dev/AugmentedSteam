@@ -115,17 +115,20 @@
             {@const isLoaded = game.unloaded.length === 0}
             <tr>
                 <td>
-                    <label>
-                        <input type="checkbox" checked={isLoaded || ticked.has(game.appid)} disabled={isLoaded || follower.isLoading}
-                               onchange={() => toggle(game)}>
-                        {game.game}
-                    </label>
+                    {#if isLoaded}
+                        <div class="loaded">{game.game}</div>
+                    {:else}
+                        <label>
+                            <input type="checkbox" checked={ticked.has(game.appid)} disabled={follower.isLoading} onchange={() => toggle(game)}>
+                            {game.game}
+                        </label>
+                    {/if}
                 </td>
                 <td class="number">{game.copies.toLocaleString("en-US")}</td>
                 <td class="number">
                     {#if game.unknown < game.items.length}
                         {new Price(game.value).toString()}{#if game.unknown > 0}<span>, {game.unknown} not loaded</span>{/if}
-                        {#if game.loadedAt !== null && isOld(game.loadedAt, now)}<span class="age">{formatAge(game.loadedAt, now)}</span>{/if}
+                        {#if isLoaded}<span class="age">up to date</span>{:else if game.loadedAt !== null && isOld(game.loadedAt, now)}<span class="age">{formatAge(game.loadedAt, now)}</span>{/if}
                     {/if}
                 </td>
             </tr>

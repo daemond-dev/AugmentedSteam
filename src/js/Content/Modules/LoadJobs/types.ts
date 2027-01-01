@@ -76,6 +76,7 @@ export interface LoadJob {
     more: number, // requests the current task still needs, as far as that's known
     isSending: boolean,
     lost: number, // requests in a row that never got an answer because the page was gone
+    retries?: number, // in a row without a connection
     misses: number, // names Steam didn't know, in a row
     failed: string[], // items whose sales or gems failed in a row
     skipped: string[], // the same, while others didn't fail

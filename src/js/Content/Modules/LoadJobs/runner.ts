@@ -17,6 +17,7 @@ const RenewAfter = 30 * 1000;
 const StuckAfter = 150 * 1000; // timers in a hidden tab run once a minute
 const MaxFailures = 3; // in a row
 const MaxLost = 3;
+const RetryWaits = [5, 10, 20, 30, 30, 30, 30, 30, 30, 30]; // seconds, about 4 minutes together
 const RecordEvery = 50; // bids, another page can replace the gem price they belong to
 
 export const SignedOut = "0"; // the market can be checked without an account
@@ -70,17 +71,27 @@ async function getNext(holder: string|null): Promise<{job: LoadJob, at: number}|
     }
 }
 
+/** Its answer never came, so it's sent again */
+function takeBack(job: LoadJob): void {
+    job.isSending = false;
+    job.sentInTask--;
+    if (job.sentInTask > 0) {
+        job.extra--;
+        job.more++;
+    }
+}
+
+/** What fetch throws when the request never reached Steam */
+function isOffline(e: unknown): boolean {
+    return e instanceof TypeError && e.message === "Failed to fetch";
+}
+
 /** The page before this one was closed or left during a request, so the answer is lost and it's sent again */
 async function repeatLost(job: LoadJob, holder: string): Promise<void> {
     const isOwnTab = sessionStorage.getItem(LeftKey) === job.id;
     sessionStorage.removeItem(LeftKey);
     await mutate(job.id, holder, job => {
-        job.isSending = false;
-        job.sentInTask--;
-        if (job.sentInTask > 0) {
-            job.extra--;
-            job.more++;
-        }
+        takeBack(job);
         job.lost += isOwnTab ? 0 : 1; // going to another page is fine any number of times
         if (job.lost >= MaxLost) {
             job.end = getEnd("failed", "The answers never came");
@@ -187,6 +198,18 @@ async function runOne(job: LoadJob, task: LoadTask, tasks: LoadTask[], holder: s
         if (isLeaving || before !== timesLeft) {
             return; // still marked, the next page sends it again
         }
+        // Only a load that had a connection before waits for it to come back
+        const retries = job.retries ?? 0;
+        if (isOffline(e) && (job.next > 0 || job.sentInTask > 0) && retries < RetryWaits.length) {
+            const isGoingOn = await mutate(job.id, holder, job => {
+                takeBack(job);
+                job.retries = retries + 1;
+            }) !== null;
+            if (isGoingOn) {
+                await sleep(RetryWaits[retries]! * 1000);
+            }
+            return;
+        }
         console.error(e);
         failure = e;
     } finally {
@@ -210,6 +233,7 @@ async function runOne(job: LoadJob, task: LoadTask, tasks: LoadTask[], holder: s
     await mutate(job.id, holder, job => {
         job.isSending = false;
         job.lost = 0;
+        job.retries = 0;
         const cause = failure instanceof Error ? failure.message : String(failure);
         if (failure && skippable === null) {
             job.end = getEnd("failed", cause);
