@@ -13,11 +13,11 @@
 
 
 {#if each}
-    <span class="note">{each.isSure ? "" : "Up to "}{format(each.received)} each if you sell it{forSale ? `, ${count(forSale)} for sale` : ""}</span>
+    <span class="note">Put up for sale: {each.isSure ? "" : "up to "}{format(each.received)}{forSale ? ` · ${count(forSale)} for sale` : ""}</span>
 {/if}
 {#if bid}
     <span class="note">
-        {format(bid.received)} each from the highest bid{bid.wanted === null ? "" : `, ${count(bid.wanted)} wanted`}{isOld(bid.loadedAt, now) ? `, loaded ${formatAge(bid.loadedAt, now)}` : ""}{bid.isOwn ? ". It may be your own buy order." : ""}
+        Sell to highest bid: {format(bid.received)}{bid.wanted === null ? "" : ` · ${count(bid.wanted)} wanted`}{isOld(bid.loadedAt, now) ? ` · ${formatAge(bid.loadedAt, now)}` : ""}{bid.isOwn ? " · may be your own" : ""}
     </span>
 {/if}
 {#if highRatio !== null}

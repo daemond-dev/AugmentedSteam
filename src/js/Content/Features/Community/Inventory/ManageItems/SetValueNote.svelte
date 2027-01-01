@@ -13,18 +13,17 @@
 
 
 <p>
-    One of each card ({value.cards}) brings {value.isSure ? "" : "up to "}{format(value.received)} after fees.
-    {#if value.missing === 0}
-        No cards are missing for the badge.
-    {:else}
-        {#if value.missingListed > 0}
-            {value.missingListed} missing {value.missingListed === 1 ? "card costs" : "cards cost"} {formatCardsPrice(value.missingCost / 100, value.missingListed)}.
-        {/if}
-        {#if unlisted > 0}
-            {unlisted} missing {unlisted === 1 ? "card isn't" : "cards aren't"} for sale.
-        {/if}
+    {#if value.missing > 0}
+        <span>
+            {#if value.missingListed > 0}
+                {value.missingListed} missing {value.missingListed === 1 ? "card" : "cards"}: {formatCardsPrice(value.missingCost / 100, value.missingListed)}{unlisted > 0 ? ` · ${unlisted} not for sale` : ""}
+            {:else}
+                {unlisted} missing {unlisted === 1 ? "card isn't" : "cards aren't"} for sale.
+            {/if}
+        </span>
     {/if}
-    {#if isOld(value.loadedAt, now)}Card prices loaded {formatAge(value.loadedAt, now)}.{/if}
+    <span>One of each you have: {value.isSure ? "" : "up to "}{format(value.received)} after fees</span>
+    {#if isOld(value.loadedAt, now)}<span>Card prices from {formatAge(value.loadedAt, now)}</span>{/if}
 </p>
 
 
@@ -32,5 +31,9 @@
     p {
         margin: 0 0 8px;
         color: var(--quiet, #acb2b8);
+    }
+
+    span {
+        display: block;
     }
 </style>

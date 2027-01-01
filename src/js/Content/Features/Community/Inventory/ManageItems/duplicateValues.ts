@@ -137,17 +137,24 @@ export function sortByValue(groups: Array<ItemGroup<Duplicate>>, values: Readonl
 export interface DuplicateTotals {
     afterOne: number,
     afterBadge: number|null, // null when it isn't known for any item
+    unpricedOne: number, // copies these two leave out, because they have no price
+    unpricedBadge: number,
+    pricedBadge: number, // copies
     withoutBadge: number, // different items with a price that afterBadge leaves out, because their count isn't known
     isSure: boolean,
-    needsPrice: number, // different items
-    bidCopies: number,
-    bids: number // for the copies after one whose bids are saved
+    needsPrice: number // different items
 }
 
 export function getTotals(values: Iterable<DuplicateValue>): DuplicateTotals {
-    const totals: DuplicateTotals = {afterOne: 0, afterBadge: null, withoutBadge: 0, isSure: true, needsPrice: 0, bidCopies: 0, bids: 0};
-    for (const {each, needsPrice, afterOne, afterBadge, isBadgeUnknown, bid} of values) {
+    const totals: DuplicateTotals = {afterOne: 0, afterBadge: null, unpricedOne: 0, unpricedBadge: 0, pricedBadge: 0, withoutBadge: 0, isSure: true, needsPrice: 0};
+    for (const {each, needsPrice, afterOne, afterBadge, isBadgeUnknown} of values) {
         totals.needsPrice += Number(needsPrice);
+        if (each) {
+            totals.pricedBadge += afterBadge ?? 0;
+        } else {
+            totals.unpricedOne += afterOne;
+            totals.unpricedBadge += afterBadge ?? 0;
+        }
         if (each && (afterOne > 0 || afterBadge)) {
             totals.afterOne += each.received * afterOne;
             if (afterBadge !== null) {
@@ -155,10 +162,6 @@ export function getTotals(values: Iterable<DuplicateValue>): DuplicateTotals {
             }
             totals.withoutBadge += Number(isBadgeUnknown);
             totals.isSure &&= each.isSure;
-        }
-        if (bid && !bid.isOwn && bid.afterOne !== null) {
-            totals.bids += bid.afterOne;
-            totals.bidCopies += afterOne;
         }
     }
     return totals;

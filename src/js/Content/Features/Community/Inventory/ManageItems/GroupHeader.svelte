@@ -48,6 +48,9 @@
 
 <header>
     <h3>{title}</h3>
+    {#if appid !== null}
+        <a href="{user.profileUrl.replace(/\/$/, "")}/gamecards/{appid}/" target="_blank">Badge page</a>
+    {/if}
     {#if appid !== null && owned.length > 0}
         <span>
             You have {owned.length}{setSize ? ` of ${setSize}` : ""} {(setSize ?? owned.length) === 1 ? "card" : "cards"}{level === undefined ? "" : `, badge level ${level}`}

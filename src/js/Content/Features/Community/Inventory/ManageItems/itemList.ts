@@ -95,6 +95,18 @@ export function findDuplicates(items: InventoryItem[], loadedAt: number, levels:
     return result;
 }
 
+/** The types among these, for the list to choose from */
+export function getTypes(items: InventoryItem[]): Array<[type: string, name: string]> {
+    return Array.from(new Map(items.map(({type, typeName}) => [type, typeName] as const)))
+        .sort((a, b) => a[1].localeCompare(b[1]));
+}
+
+/** @param types Empty for all types. Ones that nothing has anymore don't count. */
+export function filterTypes(duplicates: Duplicate[], types: string[]): Duplicate[] {
+    const shown = duplicates.filter(({item}) => types.includes(item.type));
+    return shown.length > 0 ? shown : duplicates;
+}
+
 export function groupItems<T extends ListedItem>(items: T[], sortBy: SortBy): Array<ItemGroup<T>> {
     const byName = (a: T, b: T) => a.item.name.localeCompare(b.item.name);
 
