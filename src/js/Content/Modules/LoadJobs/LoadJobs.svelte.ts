@@ -1,6 +1,7 @@
 import type {LoadEnd, LoadJob, LoadRow, LoadSource, LoadTask, NewLoadJob} from "@Content/Modules/LoadJobs/types";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import {getReloadMessage} from "@Content/Modules/Market/loadError";
+import {requireSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import LocalStorage from "@Core/Storage/LocalStorage";
 
 const LockName = "as_load_jobs";
@@ -9,7 +10,7 @@ const ChannelName = "as_load_jobs";
 /** A load that stood still for longer doesn't go on by itself. Long enough for a visit to the store, nothing starts again hours later. */
 export const MaxPause = 10 * 60 * 1000;
 
-/** What's saved, without anything that's too old. Read it in a component to follow a load. */
+/** What's saved for the account of this page, without anything that's too old. Read it in a component to follow a load. */
 export const loads: {row: LoadRow|null, isBroken: boolean} = $state({row: null, isBroken: false}); // broken until the page is reloaded
 
 const listeners: Set<() => void> = new Set();
@@ -71,6 +72,7 @@ export async function startLoadJob({source, what, verb = "load", keepSack = fals
     if (tasks.length === 0) {
         return;
     }
+    await requireSameAccount(owner); // nothing would go on with it
     const job: LoadJob = {
         id: crypto.randomUUID(), source, verb, what, keepSack,
         page: window.location.href,
@@ -81,12 +83,13 @@ export async function startLoadJob({source, what, verb = "load", keepSack = fals
         ...games ? {games} : {},
         ...allCosts ? {allCosts} : {}
     };
+    const isSame = (other: LoadJob) => other.source === source && other.steamId === job.steamId;
     await change(row => {
         const isFirst = getActiveIds(row).length === 0;
-        if (row.jobs.some(other => other.source === source && !other.end)) {
+        if (row.jobs.some(other => isSame(other) && !other.end)) {
             return;
         }
-        row.jobs = [...row.jobs.filter(other => other.source !== source), job];
+        row.jobs = [...row.jobs.filter(other => !isSame(other)), job];
         row.at = Date.now();
         row.holder = isFirst ? null : row.holder;
     }, {[job.id]: tasks});
@@ -173,7 +176,7 @@ export async function refresh(): Promise<void> {
     const number = ++refreshes;
     const row = await readRow();
     if (number === refreshes) { // the last one that was asked for has the newest
-        loads.row = row;
+        loads.row = {...row, jobs: row.jobs.filter(({steamId}) => steamId === owner)};
     }
 }
 

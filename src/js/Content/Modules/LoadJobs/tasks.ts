@@ -19,6 +19,7 @@ const MaxMisses = 5; // in a row, by then something else could be wrong
 export interface TaskResult {
     isDone: boolean,
     misses?: number,
+    isPartial?: boolean, // ended before everything was loaded, so nothing says that it was
     isUseless?: boolean, // see LoadJob.useless
     pages?: CardPages|null,
     start?: number,
@@ -67,9 +68,11 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
         case "history": {
             let left = 0; // at most, it ends at what an earlier load found
             const totals = await MarketHistory.loadPage(job.steamId, options, (loaded, available) => left = available - loaded);
+            const remaining = (task.maxPages ?? Infinity) - job.sentInTask - 1;
             return {
-                isDone: totals !== null || job.sentInTask + 1 >= (task.maxPages ?? Infinity),
-                more: Math.max(1, Math.ceil(left / EventsPerPage))
+                isDone: totals !== null || remaining <= 0,
+                isPartial: totals === null,
+                more: Math.min(remaining, Math.max(1, Math.ceil(left / EventsPerPage)))
             };
         }
         case "bid": return loadBid(task, job, options);

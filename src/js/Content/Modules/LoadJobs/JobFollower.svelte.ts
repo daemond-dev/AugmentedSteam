@@ -2,6 +2,7 @@ import {closeEnd, getJob, loads, registerControl, startLoadJob, stopLoadJob} fro
 import {getProgress, isFirst} from "@Content/Modules/LoadJobs/texts";
 import type {LoadJob, LoadSource, LoadTask, NewLoadJob} from "@Content/Modules/LoadJobs/types";
 import {getReloadMessage} from "@Content/Modules/Market/loadError";
+import OtherAccountError from "@Content/Modules/Market/OtherAccountError";
 import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
 import {onDestroy, onMount, tick, untrack} from "svelte";
 
@@ -102,7 +103,7 @@ export default class JobFollower {
                 this.limit = e.message;
             } else if (!signal.aborted) {
                 console.error(e);
-                this.error = getReloadMessage() ?? this.#options.getFailure(e, null);
+                this.error = getReloadMessage() ?? (e instanceof OtherAccountError ? e.message : this.#options.getFailure(e, null));
             }
         }
         this.#abort = null;
@@ -131,6 +132,10 @@ export default class JobFollower {
 
         const current = this.#active;
         if (current) {
+            if (current.id !== this.#followed) { // can be from another tab
+                this.error = null;
+                this.limit = null;
+            }
             this.#followed = current.id;
             this.isLoading = true;
             this.progress = isFirst(loads.row, current) ? getProgress(current) : "Starts after the other load.";

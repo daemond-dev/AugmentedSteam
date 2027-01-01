@@ -25,7 +25,8 @@ export default function showLoadJobBar(): void {
     if (host || !getOwner()) {
         return;
     }
-    const node = host = document.createElement("div");
+    // Not a div: to go back to where a page was scrolled, browsers count the divs before it
+    const node = host = document.createElement("aside");
     mount(LoadJobBar, {target: node, props: {isWide: document.querySelector(SelectorMap.global.isReact) !== null}});
     place(node);
     setInterval(() => {

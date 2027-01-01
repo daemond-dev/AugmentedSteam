@@ -188,11 +188,13 @@
     const toCardTasks = (batches: CardGame[][]): LoadTask[] => batches.map(games => ({type: "cards", games}));
 
     function loadNames(): Promise<void> {
+        error = null;
         return follower.start({source: "badgeNames", what: "card names"}, () => toCardTasks(nameBatches));
     }
 
     /** The lowest listings of the cards, for about 100 cards at once */
     function loadCosts(): Promise<void> {
+        error = null;
         return follower.start({source: "badgeCosts", what: "costs", ...summary?.toRecord ? {allCosts: summary.toRecord} : {}}, () => toCardTasks(priceBatches));
     }
 
@@ -211,6 +213,7 @@
     }
 
     function checkBids(orders: BookItem[]): Promise<void> {
+        error = null;
         return follower.start({source: "badgeBids", what: "bids", verb: "check"}, () => orders.map(({marketHash, currency, newerThan}) => (
             {type: "bid", appid: CommunityAppid, hash: marketHash, currency, newerThan}
         )));

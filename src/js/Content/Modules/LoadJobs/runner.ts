@@ -53,7 +53,8 @@ async function getVerdict(job: LoadJob): Promise<Verdict> {
 async function getNext(holder: string|null): Promise<{job: LoadJob, at: number}|null> {
     for (;;) {
         const row = await readRow();
-        const job = row.jobs.find(({end}) => !end);
+        const jobs = row.jobs.filter(({end}) => !end);
+        const job = jobs.find(({steamId}) => steamId === getOwner()) ?? jobs[0]; // one of another account doesn't hold it up
         if (!job || isLeaving || (holder && row.holder !== holder)) {
             return null;
         }
@@ -139,9 +140,13 @@ async function runAll(): Promise<void> {
     }
 }
 
-/** A failed one is left out, or it would stop the others every time. Several in a row mean that something else is wrong. */
+/** About a single item. A failed one is left out, or it would stop the others every time. Several in a row mean that something else is wrong. */
+function isAboutOne(task: LoadTask): task is LoadTask & {type: "sales"|"gems"} {
+    return task.type === "sales" || task.type === "gems";
+}
+
 function getSkippable(task: LoadTask, e: unknown): string|null {
-    return task.type === "sales" || (task.type === "gems" && GemItems.canSkip(e)) ? task.hash : null;
+    return isAboutOne(task) && (task.type === "sales" || GemItems.canSkip(e)) ? task.hash : null;
 }
 
 const countGames = (tasks: LoadTask[]) => tasks.reduce((sum, task) => sum + (task.type === "cheapest" ? task.games.length : 0), 0);
@@ -216,7 +221,7 @@ async function runOne(job: LoadJob, task: LoadTask, tasks: LoadTask[], holder: s
                 job.end = getEnd("failed", cause);
                 return;
             }
-        } else if (job.failed.length > 0) {
+        } else if (isAboutOne(task) && job.failed.length > 0) {
             job.skipped = [...job.skipped, ...job.failed];
             job.failed = [];
         }
@@ -238,6 +243,7 @@ async function runOne(job: LoadJob, task: LoadTask, tasks: LoadTask[], holder: s
         if (job.next >= job.count) {
             job.end = job.failed.length > 0 ? getEnd("failed", cause) : getEnd("done");
             job.skipped = [...job.skipped, ...job.failed];
+            job.end.isSeen ||= result.isPartial ?? false;
         }
     });
 }
