@@ -24,15 +24,13 @@ export interface CardLock {
 }
 
 export interface CardStatus {
-    locks: CardLock[], // the earliest first
+    locks: CardLock[], // the earliest first. Never more copies than the page has.
     unchecked: number, // copies on the page that aren't in the saved items and weren't bought here. Nothing says if they can be traded.
     listed: number, // up for sale when the items were loaded, the page may count these too
     locked: number, // copies on the page that are locked for certain
-    isMinimum: boolean, // there can be more of them
-    gone: { // some known copies are locked and the page has fewer copies, nobody knows which ones are left
-        known: number,
-        hasBought: boolean // some of them were bought after the items were loaded
-    }|null
+    possible: number, // the most that can be locked
+    isLatest: boolean, // they have different dates from Steam and nobody knows which ones are left, the lock has the last one
+    isUnsure: boolean // the page has fewer copies than are known, and loading the items again tells more
 }
 
 interface Lock {
@@ -215,9 +213,12 @@ export default class CardLocks {
         const itemCopies = assets.reduce((sum, asset) => sum + asset.amount, 0);
         const bought = this.#getBoughtLocks(purchases, copies, itemCopies, isReset ? missingAt : loadedAt);
         const saved = itemCopies + bought.reduce((sum, lock) => sum + lock.copies, 0);
+        const missing = Math.max(0, saved - copies);
+        const unchecked = Math.max(0, copies - saved);
         const locked: Lock[] = [
             ...assets.filter(asset => isTradeLocked(asset, this.#now)).map(({amount, tradableAt}) => ({copies: amount, until: tradableAt ?? null, isBought: false})),
-            ...bought
+            // When copies are gone, one whose estimated time is over can't be counted on
+            ...bought.filter(({until}) => missing === 0 || until === null || until > this.#now)
         ];
         const lockedCopies = locked.reduce((sum, lock) => sum + lock.copies, 0);
         // Together by day, that's all that is shown
@@ -227,16 +228,20 @@ export default class CardLocks {
             const lock = locks.get(key);
             locks.set(key, {until, copies: (lock?.copies ?? 0) + copies, isBought});
         }
-        const missing = Math.max(0, saved - copies);
-        const unchecked = Math.max(0, copies - saved);
+        const sorted = Array.from(locks.values()).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity));
         const certain = Math.max(0, lockedCopies - missing); // the missing ones can all be locked ones, made into a badge or gems
+        const possible = Math.min(copies, lockedCopies);
+        const isGone = missing > 0 && possible > 0;
+        const hasBought = sorted.some(({isBought}) => isBought); // its date is an estimate, so the last date is one too
         return {
-            locks: Array.from(locks.values()).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity)),
+            // Which copies are left isn't known, so the ones on the page are one group, until the last date
+            locks: isGone ? [{...sorted[sorted.length - 1]!, copies: possible, isBought: hasBought}] : sorted,
             unchecked,
             listed: unchecked > 0 ? this.#getListed(name) : 0,
             locked: certain,
-            isMinimum: certain < Math.min(copies, lockedCopies),
-            gone: missing > 0 && lockedCopies > 0 ? {known: saved, hasBought: bought.length > 0} : null
+            possible,
+            isLatest: isGone && sorted.length > 1 && !hasBought && sorted.every(({until}) => until !== null),
+            isUnsure: isGone && (certain < possible || sorted.length > 1)
         };
     }
 
@@ -247,11 +252,10 @@ export default class CardLocks {
         return {
             isPending: known.length < statuses.length,
             locked: known.reduce((sum, {locked}) => sum + locked, 0),
-            isMinimum: known.some(({isMinimum}) => isMinimum),
+            possible: known.reduce((sum, {possible}) => sum + possible, 0),
             // Without saved items only purchases are known
             unchecked: known.reduce((sum, {unchecked}) => sum + unchecked, 0),
-            hasGone: known.some(({gone}) => gone !== null),
-            hasBoughtGone: known.some(({gone}) => gone?.hasBought),
+            isUnsure: known.some(({isUnsure}) => isUnsure),
             hasDates: locks.some(({until, isBought}) => until !== null && !isBought),
             hasBoughtDates: locks.some(({until, isBought}) => until !== null && isBought),
             // Saved by an older version, the date comes with the next load
