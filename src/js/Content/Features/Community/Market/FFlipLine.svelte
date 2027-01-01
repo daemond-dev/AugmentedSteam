@@ -1,7 +1,7 @@
 <script lang="ts">
     import {formatAge} from "@Content/Modules/Market/age";
 
-    interface Props {
+    interface FlipLine {
         buy: string|null, // one step over the highest bid, or that bid when it can be the user's own. Null when there are no bids.
         bid: string|null, // the highest one
         isOwnBid: boolean,
@@ -18,7 +18,18 @@
         own: {copies: number, loadedAt: number}|null // what the user had for sale
     }
 
-    let { buy, bid, isOwnBid, usual, sell, listing, profit, count, longCount, isTooFew, perDay, forSale, wanted, own }: Props = $props();
+    interface Props {
+        line: FlipLine
+    }
+
+    let { line }: Props = $props();
+
+    let newer: FlipLine|null = $state.raw(null); // what came after it was mounted
+    const { buy, bid, isOwnBid, usual, sell, listing, profit, count, longCount, isTooFew, perDay, forSale, wanted, own } = $derived(newer ?? line);
+
+    export function update(next: FlipLine): void {
+        newer = next;
+    }
 
     let node = $state() as HTMLElement;
 

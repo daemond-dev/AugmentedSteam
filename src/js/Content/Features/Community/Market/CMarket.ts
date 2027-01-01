@@ -68,6 +68,7 @@ export default class CMarket extends Context {
     appid: number = 0;
     marketHash: string = "";
     item: TCEconItem_Description|null = null;
+    readonly #descriptions: Map<string, Promise<TCEconItem_Description|null>> = new Map(); // of the items this page moved to
     itemClass: string|null = null;
 
     constructor(params: ContextParams) {
@@ -91,15 +92,25 @@ export default class CMarket extends Context {
     }
 
     async #fetchItemDescription(appid: number, marketHash: string): Promise<TCEconItem_Description|null> {
-        const page = await MarketPageData.get<TCEconItem_Description>("description", appid, decodeURIComponent(marketHash));
+        const name = decodeURIComponent(marketHash);
+        const page = await MarketPageData.get<TCEconItem_Description>("description", appid, name);
         if (page?.data.tags) {
             return page.data;
         }
+        if (appid !== 753) {
+            return null; // everything that uses it is about Steam's own items
+        }
 
-        const response = await SteamQueue.run(() => RequestData.getJson<{data: TCEconItem_Description}>(
-            `https://steamcommunity.com/market/actions?q=QueryDescription&qp=[${appid},"${marketHash}"]`
-        ));
-        return response?.data ?? null;
+        const key = `${appid}/${name}`;
+        let description = this.#descriptions.get(key);
+        if (!description) {
+            description = SteamQueue.run(() => RequestData.getJson<{data: TCEconItem_Description}>(
+                `https://steamcommunity.com/market/actions?q=QueryDescription&qp=${encodeURIComponent(JSON.stringify([appid, name]))}`
+            )).then(response => response?.data ?? null);
+            this.#descriptions.set(key, description);
+            description.catch(() => this.#descriptions.delete(key)); // asked for again the next time
+        }
+        return description;
     }
 
     async #handlePageNav(): Promise<void> {

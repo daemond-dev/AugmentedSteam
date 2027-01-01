@@ -3,6 +3,7 @@ import self_ from "./FFlipLine.svelte";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Price from "@Content/Modules/Currency/Price";
 import FBuyColumnLine, {type Line} from "@Content/Features/Community/Market/FBuyColumnLine";
+import {BidsChanged, OrdersChanged} from "@Content/Features/Community/Market/FBuyOrders";
 import {EItemClass, MarketPage} from "@Content/Features/Community/Market/CMarket";
 import {getBidPrice} from "@Content/Modules/Market/bidPrice";
 import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -13,7 +14,7 @@ import {formatPackPrice} from "@Content/Modules/Market/packPrice";
 import {formatProfit, getReceived, hasKnownFees} from "@Content/Modules/Market/profit";
 import SoldCounts, {MinSales} from "@Content/Modules/Market/SoldCounts";
 
-type Props = ComponentProps<typeof self_>;
+type Props = ComponentProps<typeof self_>["line"];
 
 const Classes: string[] = [EItemClass.Card, EItemClass.Background, EItemClass.Emoticon, EItemClass.BoosterPack];
 const SalesDays = 30;
@@ -21,8 +22,15 @@ const SalesDays = 30;
 /** Whether buying at the highest bid and selling again leaves anything. Everything comes with the page, this sends nothing. */
 export default class FFlipLine extends FBuyColumnLine<Props> {
 
-    protected override mountLine(target: HTMLElement, props: Props): Line {
-        return mount(self_, {target, props}) as unknown as Line;
+    override async apply(): Promise<void> {
+        await super.apply();
+        // Steam's page loads the bids again every few seconds, and an order of the user can be the highest one
+        window.addEventListener(BidsChanged, () => this.refresh());
+        window.addEventListener(OrdersChanged, () => this.refresh());
+    }
+
+    protected override mountLine(target: HTMLElement, line: Props): Line {
+        return mount(self_, {target, props: {line}}) as unknown as Line;
     }
 
     protected override isSupported(): boolean {
@@ -73,12 +81,16 @@ export default class FFlipLine extends FBuyColumnLine<Props> {
         };
     }
 
-    /** Whether the highest bid can be an order of the user, on this account or another one. This page has the current ones of this account. */
+    /**
+     * Whether the highest bid can be an order of the user, on this account or another one.
+     * The saved list of this account has what the page came with, and what changed on it since. Without one there's only the page.
+     */
     async #isOwnBid(steamId: string, marketHash: string, {amount, currency}: TMarketBid): Promise<boolean> {
         const page = await MarketPageData.getItemBuyOrders();
-        const current = page?.appid === 753 && page.marketHash === marketHash ? page.orders.map(order => BuyOrders.parse(order)) : null;
+        const latest = await BuyOrders.getLatest(steamId);
+        const current = page?.appid === 753 && page.marketHash === marketHash ? page.orders.map(order => BuyOrders.parse(order)) : [];
         const saved = (await OwnAccounts.getOrders(steamId)).get(marketHash) ?? [];
-        return [...current ?? [], ...saved.filter(order => !current || order.steamId !== steamId)]
+        return [...current.filter(({id}) => !latest || latest.some(order => order.id === id)), ...saved]
             .some(order => order.price === amount && order.currency === currency);
     }
 }

@@ -40,12 +40,20 @@
 
     let selling: boolean = $state(false);
     let status: string|null = $state(null);
+    let isRenewed: boolean = $state(false);
 
     let qs_node = $state() as HTMLElement;
     let is_node = $state() as HTMLElement;
 
     async function clickHandler(e: MouseEvent, price: number): Promise<void> {
         e.preventDefault();
+
+        // The page can stay open for hours, and the bid is what this sells for
+        if (shown.isOld) {
+            renew();
+            return;
+        }
+        isRenewed = false;
 
         const item = marketInfo; // another one can be selected while this one is being sold
         selling = true;
@@ -56,11 +64,11 @@
             throw new Error("Invalid sell price");
         }
 
-        let response: Response|null = null;
+        let result: {success?: boolean, message?: string, requires_confirmation?: number}|null = null;
         try {
             // https://github.com/SteamDatabase/SteamTracking/blob/13e4e0c8f8772ef316f73881af8c546218cf7117/steamcommunity.com/public/javascript/economy_v2.js#L4268
             // In the queue, so it isn't sent while Steam is limiting requests, and the queue hears about a new limit
-            response = await SteamQueue.run(async () => {
+            const response = await SteamQueue.run(async () => {
                 const response = await RequestData.post("https://steamcommunity.com/market/sellitem/", {
                     sessionid: item.sessionId,
                     appid: String(item.globalId),
@@ -74,6 +82,7 @@
                 }
                 return response;
             });
+            result = await response.json(); // fails when it's Steam's error page
         } catch(e) {
             console.error(e);
             if (e instanceof RateLimitError) {
@@ -83,12 +92,13 @@
             }
         }
 
-        const result = await response?.json();
         if (!result?.success) {
             selling = false;
             status = result?.message ?? L(__error);
             return;
         }
+
+        marketPrices.delete(`${item.appid}_${item.hashName}`); // the bid can be filled now
 
         const {globalId, contextId, assetId} = item;
         if (globalId === 753) {
@@ -105,8 +115,6 @@
 
         selling = false;
         status = "This item is up for sale."; // the buttons would sell it again
-
-        marketPrices.delete(`${item.appid}_${item.hashName}`);
         document.getElementById(`${globalId}_${contextId}_${assetId}`)?.classList.add("btn_disabled");
     }
 
@@ -114,7 +122,7 @@
         const key = `${marketInfo.appid}_${marketInfo.hashName}`;
 
         let prices = marketPrices.get(key);
-        if (!prices) {
+        if (!prices || prices.isOld) {
             prices = new MarketPrices(marketInfo);
             marketPrices.set(key, prices);
             // A failed one is asked for again the next time the item is selected
@@ -130,8 +138,15 @@
 
     // Read once: the panel is made again for every selected item
     const selected = untrack(() => marketInfo);
-    const shown = prices(selected);
-    shown.users++;
+    let shown = $state.raw(prices(selected));
+    untrack(() => shown.users++);
+
+    function renew(): void {
+        shown.users--;
+        shown = prices(selected);
+        shown.users++;
+        isRenewed = true;
+    }
 
     onDestroy(() => {
         // Its request would hold up the item that's selected now, and a sale. A later selection asks again.
@@ -163,6 +178,9 @@
             {:else if status}
                 {status}
             {:else}
+                {#if isRenewed}
+                    <div role="status">The prices were over 5 minutes old. Check the new ones before you sell.</div>
+                {/if}
                 <div class="es_qsell_ctn">
                     {#if price.high > 0 && price.high > price.low}
                         <button id="as_qsell" class="as-inv-btn"

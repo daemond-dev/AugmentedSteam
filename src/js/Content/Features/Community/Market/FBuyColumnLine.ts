@@ -6,7 +6,8 @@ import type CMarket from "@Content/Features/Community/Market/CMarket";
 import Settings from "@Core/Storage/Settings.svelte";
 
 export interface Line {
-    isConnected: () => boolean
+    isConnected: () => boolean,
+    update?: (props: any) => void // for lines that are refreshed, it keeps its place in the column
 }
 
 /** Something about the item, shown below Steam's buy button. Loaded once per item and put back when React replaces the column. */
@@ -16,6 +17,7 @@ export default abstract class FBuyColumnLine<Props extends Record<string, any>> 
     #item: string|null = null;
     #load: symbol|null = null;
     #props: Props|null = null;
+    #loading: Promise<void> = Promise.resolve();
 
     protected abstract mountLine(target: HTMLElement, props: Props): Line;
 
@@ -65,7 +67,10 @@ export default abstract class FBuyColumnLine<Props extends Record<string, any>> 
         this.#item = marketHash;
         const load = this.#load = Symbol(marketHash);
         const isCurrent = () => this.#load === load;
+        await (this.#loading = this.#loadFirst(marketHash, isCurrent));
+    }
 
+    async #loadFirst(marketHash: string, isCurrent: () => boolean): Promise<void> {
         try {
             // Don't send any requests if there's no place to show the result
             await dynamicNode({selector: () => this.#getBuyColumn(), timeout: 10000});
@@ -92,6 +97,24 @@ export default abstract class FBuyColumnLine<Props extends Record<string, any>> 
         }
         this.#props = props;
         this.#mount();
+    }
+
+    /** Shows what changed since the line was loaded. Only for a load() that sends nothing. */
+    protected refresh(): void {
+        const load = this.#load;
+        const {marketHash} = this.context;
+        const isCurrent = () => load !== null && this.#load === load;
+        this.#loading = this.#loading.then(async () => {
+            if (!isCurrent() || this.#item !== marketHash) {
+                return;
+            }
+            const props = await this.load(decodeURIComponent(marketHash), isCurrent);
+            if (isCurrent() && props) {
+                this.#props = props;
+                this.#mounted?.update?.(props);
+                this.#mount();
+            }
+        }).catch(e => console.error(e));
     }
 
     /** The item is known before its description, which onPageNav waits for. React can also replace the column later. */

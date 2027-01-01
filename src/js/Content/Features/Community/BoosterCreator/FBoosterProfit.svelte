@@ -465,7 +465,7 @@
         let total = missing.length;
         let request = 0;
         let misses = 0;
-        for (const [i, {hash, needsStatus}] of missing.entries()) {
+        for (const [i, {hash, needsStatus, outdatedBidAt}] of missing.entries()) {
             signal.throwIfAborted();
             // A long load outlasts the hour of the gem price. The costs need a current one, and so do the results that are saved.
             if (sack && isOld(sack.loadedAt, Date.now())) {
@@ -492,7 +492,7 @@
                     report(`Loading ${label}, request ${++request} of ${++total}`);
                 }
                 bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
-                    currency, rememberMissing: true, delay: RequestDelay, signal
+                    currency, newerThan: outdatedBidAt ?? undefined, rememberMissing: true, delay: RequestDelay, signal
                 });
                 if (bid.lowestListing <= 0 && !isOpen[hash]) {
                     report(`Loading ${label}, request ${++request} of ${++total}`);
@@ -630,14 +630,14 @@
     }
 
     /** For one pack. The list only loads the bids of packs that could make a profit when crafted, a buy order can pay for others too. */
-    async function loadBid({appid, hash, needsStatus}: PackRow): Promise<void> {
+    async function loadBid({appid, hash, needsStatus, outdatedBidAt}: PackRow): Promise<void> {
         bidding = appid;
         bidNote = null;
         try {
             // Steam keeps the old bids of a pack that can't be sold anymore
             const canBeSold = !needsStatus || await MarketStatus.getSavedOrFetch(CommunityAppid, hash);
             if (canBeSold) {
-                const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, rememberMissing: true});
+                const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, newerThan: outdatedBidAt ?? undefined, rememberMissing: true});
                 if (bid.currency !== currency) {
                     throw new Error(`The bid isn't in ${currency}`);
                 }

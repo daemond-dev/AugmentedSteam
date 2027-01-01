@@ -42,12 +42,13 @@
 
     function getSavedFor(selected: Pack, defaultHash: string) {
         return Promise.all([
-            ItemPrices.getSavedPacks(), MarketBids.getAllSaved(CommunityAppid),
+            ItemPrices.getKeptPacks(), MarketBids.getAllSaved(CommunityAppid),
             SoldCounts.getAllSaved(CommunityAppid), MarketStatus.getAllSaved(CommunityAppid),
             MarketBids.getAllMissing(CommunityAppid), GameMarkets.getSaved(), SoldCounts.getAllRecent(CommunityAppid)
         ]).then(([prices, bids, sold, isOpen, missing, games, recent]) => {
-            const price = prices.get(selected.appid);
-            const hash = price?.hash ?? defaultHash;
+            const kept = prices.get(selected.appid);
+            const hash = kept?.hash ?? defaultHash; // a renamed game's pack keeps its name for longer than a price is current
+            const price = kept && !isOld(kept.loadedAt, Date.now()) ? kept : undefined;
             const bid = bids[hash]?.currency === currency ? bids[hash] : null;
             const isListed = bid ? bid.lowestListing > 0 : typeof price?.value === "number";
             const isUnlisted = !isListed && (bid !== null || price?.value === null);

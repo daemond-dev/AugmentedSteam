@@ -26,6 +26,8 @@ export default class CBadges extends Context {
     readonly pageUpdateEvent: ASEventHandler<void>
     readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
     readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids
+    readonly #pages: Map<number, {text: string, loadedAt: number}> = new Map(); // for as long as this page is open
+    readonly #rowTimes: WeakMap<Element, number> = new WeakMap();
 
     constructor(params: ContextParams) {
         super(params);
@@ -50,16 +52,32 @@ export default class CBadges extends Context {
         this.pageUpdateEvent.dispatch();
     }
 
-    /** @throws when a page can't load, with a message for the user */
+    /** When the page this badge came with was loaded. Null for the badges that were on this page from the start. */
+    getRowTime(row: Element): number|null {
+        return this.#rowTimes.get(row) ?? null;
+    }
+
+    async #loadPage(p: number, url: URL): Promise<{text: string, loadedAt: number}> {
+        let page = this.#pages.get(p);
+        if (!page) {
+            page = await SteamQueue.run(async () => {
+                const loadedAt = Date.now();
+                return {text: await RequestData.getText(url), loadedAt};
+            }, {delay: BulkDelay});
+            this.#pages.set(p, page);
+            this.saveLevels(HTML.toDom(page.text));
+        }
+        return page;
+    }
+
+    /**
+     * Each page is only asked for once, also when the one after it failed
+     * @throws when a page can't load, with a message for the user
+     */
     async *eachBadgePage(): AsyncGenerator<DocumentFragment> {
 
         let loaded: number = 1;
         let pages: number = 0;
-
-        const dialog = new BlockingWaitDialog(
-            L(__loading),
-            () => `${loaded}/${pages}`
-        );
 
         const url = new URL(window.location.origin + window.location.pathname);
         const params = new URLSearchParams(window.location.search);
@@ -75,6 +93,11 @@ export default class CBadges extends Context {
             return;
         }
         pages = Number(lastPageNode.textContent);
+
+        const dialog = new BlockingWaitDialog(
+            L(__loading),
+            () => `${loaded}/${pages}`
+        );
         dialog.update();
 
         try {
@@ -84,9 +107,11 @@ export default class CBadges extends Context {
                 url.searchParams.set("p", String(p));
 
                 try {
-                    const response = await SteamQueue.run(() => RequestData.getText(url), {delay: BulkDelay});
-                    const dom = HTML.toDom(response);
-                    this.saveLevels(dom);
+                    const {text, loadedAt} = await this.#loadPage(p, new URL(url));
+                    const dom = HTML.toDom(text);
+                    for (const row of dom.querySelectorAll(".badge_row")) {
+                        this.#rowTimes.set(row, loadedAt);
+                    }
                     yield dom;
                 } catch (err) {
                     // Without this page, the list and the totals would only look complete

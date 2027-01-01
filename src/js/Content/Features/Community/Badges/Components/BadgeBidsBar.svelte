@@ -37,9 +37,8 @@
     const nameBatches = $derived.by(() => CardValues.getBatches(summary?.unnamed ?? []));
     const priced = $derived.by(() => summary?.unpriced.length ? summary.unpriced : summary?.outdatedPrices ?? []);
     const priceBatches = $derived.by(() => CardValues.getBatches(priced));
-    // Items loaded after this page can have cards it doesn't count yet. Loading them again changes nothing.
-    const isPageOlder = $derived.by(() => (summary?.itemsAt ?? 0) > performance.timeOrigin);
-    const canLoadItems = $derived.by(() => summary !== null && (summary.outdated > 0 || (summary.unmatched > 0 && !isPageOlder)));
+    // Items loaded after a badge can have cards it doesn't count yet. Loading them again changes nothing.
+    const canLoadItems = $derived.by(() => summary !== null && (summary.outdated > 0 || summary.unmatched > summary.unmatchedByAge));
 
     function getButtonText(what: string, requests: number): string {
         const minutes = Math.round(requests * BulkDelay / 60_000);

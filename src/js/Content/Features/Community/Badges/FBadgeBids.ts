@@ -41,6 +41,7 @@ export interface BidsSummary {
     outbid: number,
     maybeOutbid: number, // badges where that bid may not be for a missing card
     unmatched: number, // badges whose cards don't agree with what's saved
+    unmatchedByAge: number, // the ones of those that are older than the user's items. Loading the items again doesn't help there.
     outdated: number, // badges that need newer items, because they don't show all their cards
     unpriced: CardGame[], // no prices were loaded in the last day. Only where it's known which cards are missing, here and below.
     outdatedPrices: CardGame[], // loaded more than an hour ago
@@ -53,7 +54,7 @@ export interface BidsSummary {
 /** Shows on each badge what its missing cards cost, and how the user's bids on them stand */
 export default class FBadgeBids extends Feature<CBadges> {
 
-    readonly #pageTimes: number[] = getPageTimes();
+    readonly #pageTimes: number[] = getPageTimes(); // the first one first
     #loaded: InventorySummary|null = null; // on this page, they can be too many to save
 
     override async isEnabled(): Promise<boolean> {
@@ -145,6 +146,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             outbid: 0,
             maybeOutbid: 0,
             unmatched: 0,
+            unmatchedByAge: 0,
             outdated: 0,
             unpriced: [],
             outdatedPrices: [],
@@ -159,6 +161,8 @@ export default class FBadgeBids extends Feature<CBadges> {
             const badge = markets.get(appid) === false || sales.has(appid) || isSaleName(getBadgeName(row)) ? null : this.#read(row, appid);
             if (badge) {
                 summary.hasBadges = true;
+                const rowTime = this.context.getRowTime(row);
+                const pageTimes = rowTime === null ? this.#pageTimes : [rowTime];
                 const gameOrders = ordersByGame.get(appid);
                 const price = prices.get(appid);
                 const cards = findCards(badge, {
@@ -170,7 +174,7 @@ export default class FBadgeBids extends Feature<CBadges> {
                         const isKnown = isCard(purchase.marketHash, badge.size);
                         return isKnown === false ? [] : [{...purchase, isCertain: purchase.isCertain && isKnown === true}];
                     }) ?? [],
-                    pageTimes: this.#pageTimes
+                    pageTimes
                 }, now);
                 if (gameOrders) {
                     result = checkBadge({orders: gameOrders, cards, bids, isCard: hash => isCard(hash, badge.size), others}, now);
@@ -186,6 +190,7 @@ export default class FBadgeBids extends Feature<CBadges> {
                 }
                 const need = result?.needsItems ?? (cards.state !== "certain" ? cards.state : null);
                 summary.unmatched += Number(need === "page");
+                summary.unmatchedByAge += Number(need === "page" && (inventory?.loadedAt ?? 0) > pageTimes[0]!);
                 summary.outdated += Number(need === "age");
                 summary.changesAt = Math.min(summary.changesAt, cost?.changesAt ?? Infinity, cards.changesAt);
             }

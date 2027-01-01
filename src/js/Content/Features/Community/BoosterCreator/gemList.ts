@@ -46,11 +46,16 @@ export function getMaxPrice(gems: number, sack: TMarketBid): number {
 /** Cheapest gems first */
 export default function getGemRows(
     packs: Pack[],
-    {items, gems, sack}: {items: Map<number, GemItem>, gems: Record<string, number>, sack: TMarketBid|null}
+    {items, gems, gameGems, sack}: {
+        items: Map<number, GemItem>,
+        gems: Record<string, number>,
+        gameGems: Record<string, number>, // of items that say what the others of their game give, also by market hash
+        sack: TMarketBid|null
+    }
 ): GemRow[] {
     // An item that can't be turned into gems says nothing about the others of its game
     const byGame: Map<number, number> = new Map();
-    for (const [hash, value] of Object.entries(gems)) {
+    for (const [hash, value] of Object.entries(gameGems)) {
         const appid = parseInt(hash);
         byGame.set(appid, Math.max(byGame.get(appid) ?? 0, value));
     }

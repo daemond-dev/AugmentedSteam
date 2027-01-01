@@ -77,17 +77,26 @@ export default class CardBids {
         await this.#queue;
     }
 
-    async loadMissing(): Promise<void> {
-        await Promise.all(this.missing.map(card => this.load(card)));
+    /** The ones without a bid from the last hour */
+    get missingToLoad(): CardBid[] {
+        return this.missing.filter(({bid, isOld}) => !bid || isOld);
     }
 
-    /** The ones without a bid from the last hour */
+    /** The same for the cards the user has */
     get ownedToLoad(): CardBid[] {
         return this.owned.filter(({bid, isOld}) => !bid || isOld);
     }
 
-    async loadOwned(): Promise<void> {
-        for (const card of this.ownedToLoad) {
+    loadMissing(): Promise<void> {
+        return this.#loadAll(this.missingToLoad);
+    }
+
+    loadOwned(): Promise<void> {
+        return this.#loadAll(this.ownedToLoad);
+    }
+
+    async #loadAll(cards: CardBid[]): Promise<void> {
+        for (const card of cards) {
             this.load(card, true); // takes one that another tab saved meanwhile
         }
         await this.idle();

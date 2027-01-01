@@ -189,13 +189,13 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
         for (const dom of pages) {
             sheetNode.append(...(dom.querySelector(".badges_sheet")?.children ?? []));
-            this.context.triggerPageUpdatedEvent();
         }
 
         for (const node of document.querySelectorAll<HTMLElement>(".profile_paging")) {
             node.style.display = "none";
             this.context.hasUnloadedPages = false;
         }
+        this.context.triggerPageUpdatedEvent(); // once, everything reads the whole list again
 
         const nodes = sheetNode.querySelectorAll<HTMLImageElement>("[data-delayed-image]");
         for (const img of nodes) {
