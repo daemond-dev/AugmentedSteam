@@ -14,7 +14,7 @@
     const totals = $derived(locks.totals);
     // Items loaded later can have copies this page doesn't count yet, or miss ones it still counts. Loading them again changes nothing.
     const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > pageTime);
-    const canLoad = $derived((!locks.summary && totals.unchecked > 0) || ((totals.unchecked > 0 || totals.hasGone) && !isPageOlder) || totals.hasUnread);
+    const canLoad = $derived((!locks.summary && totals.unchecked > 0) || ((totals.unchecked > 0 || totals.isUnsure) && !isPageOlder) || totals.hasUnread);
 </script>
 
 
@@ -23,8 +23,10 @@
         {#if !totals.isPending}
             <div>
                 {#if totals.locked > 0}
-                    {totals.isMinimum ? "At least " : ""}{totals.locked.toLocaleString("en-US")} {totals.locked === 1 ? "card" : "cards"} trade locked.
-                {:else if locks.summary && totals.unchecked === 0 && !totals.hasGone}
+                    {totals.locked < totals.possible ? "At least " : ""}{totals.locked.toLocaleString("en-US")} {totals.locked === 1 ? "card" : "cards"} trade locked.
+                {:else if totals.possible > 0}
+                    {totals.possible.toLocaleString("en-US")} {totals.possible === 1 ? "card" : "cards"} may be trade locked.
+                {:else if locks.summary && totals.unchecked === 0}
                     None of your saved copies are trade locked.
                 {/if}
                 {#if totals.hasBoughtDates}
@@ -37,12 +39,9 @@
                 {:else if totals.unchecked > 0}
                     {totals.unchecked.toLocaleString("en-US")} {totals.unchecked === 1 ? "card" : "cards"} not checked{totals.locked > 0 ? "" : " for trade locks"}.
                 {/if}
-                {#if totals.hasGone}
-                    Some {totals.hasBoughtGone ? "saved or bought" : "saved"} copies aren't on this page.
-                {/if}
             </div>
             <div class="about">
-                {#if isPageOlder && (totals.unchecked > 0 || totals.hasGone)}
+                {#if isPageOlder && (totals.unchecked > 0 || totals.isUnsure)}
                     Reload this page to update.
                 {/if}
                 {#if totals.hasUnread}
