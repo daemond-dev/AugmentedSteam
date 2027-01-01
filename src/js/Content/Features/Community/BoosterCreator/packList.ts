@@ -76,6 +76,7 @@ export interface PackRow extends Pack {
     lastCheck: PackCheck|null,
     openBid: number|null, // the highest bid when it's loaded, 0 for none. Null when it isn't.
     openBidLimit: number|null, // the most a buy order can pay and still leave something after three average cards are sold
+    openBidMost: number|null, // that limit if the unchecked cards sell for their listings. Null when nothing is unchecked, or when it's too low for an order.
     canBidToOpen: boolean, // a bid one step over the highest is within that
     crafters: number, // accounts that can craft it today
     bidSteps: PriceStep[]|null, // what's wanted at the best prices, without the user's own buy orders. Null when it isn't known.
@@ -243,7 +244,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         pastBidProfits: checks.filter(isBidProfit).length,
         pastFlips: checks.filter(isFlipProfit).length,
         lastCheck: checks[checks.length - 1] ?? null,
-        openBid: null, openBidLimit: null, canBidToOpen: false,
+        openBid: null, openBidLimit: null, openBidMost: null, canBidToOpen: false,
         crafters: Number(pack.isMine && pack.availableAt === null) + pack.others.filter(({availableAt}) => availableAt === null).length,
         bidSteps: null, ownOrders: [], wantedByOthers: null, ownBids: [], otherBid: null, otherProfit: null, ownListings: ownListings?.get(hash) ?? [],
         topCopies: null, profitForAll: null, nextBid: null,
@@ -329,16 +330,20 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         }
         // A buy order is a third way to a pack. One step under what the cards bring, so that something is left.
         const step = getStep(sack.currency);
-        const limit = Math.floor(row.cards.average * CardsPerBooster / step) * step - step;
-        if (limit >= getBidPrice({...sack, amount: 0}, "lowest")) { // Steam takes no orders under that
-            row.openBidLimit = limit;
-        }
+        const getLimit = (average: number) => {
+            const limit = Math.floor(average * CardsPerBooster / step) * step - step;
+            return limit >= getBidPrice({...sack, amount: 0}, "lowest") ? limit : null; // Steam takes no orders under that
+        };
+        row.openBidLimit = getLimit(row.cards.average);
+        row.openBidMost = row.cards.unchecked.length > 0 ? getLimit(row.cards.highest) : null;
     }
     if (bid && !isUnsure) {
         row.openBid = bid.amount;
-        row.canBidToOpen = row.openBidLimit !== null && getBidPrice(bid, "above") <= row.openBidLimit;
-        if (row.canBidToOpen && row.cards) {
-            row.cardsToCheck = row.cards.unchecked; // the limit rests on their listings, also when crafting and buying can't pay
+        const price = getBidPrice(bid, "above");
+        row.canBidToOpen = row.openBidLimit !== null && price <= row.openBidLimit;
+        // Their sales can put the limit over or under the bid, also when crafting and buying can't pay
+        if (row.cards && row.openBidMost !== null && price <= row.openBidMost) {
+            row.cardsToCheck = row.cards.unchecked;
         }
     }
 
