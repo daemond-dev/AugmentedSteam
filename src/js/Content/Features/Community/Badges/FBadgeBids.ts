@@ -153,6 +153,7 @@ export default class FBadgeBids extends Feature<CBadges> {
         const items = inventory && this.#groupByGame(inventory.items.filter(isNormalCard), ({hash}) => parseInt(hash));
         const allCards = inventory && this.#groupByGame(inventory.items.filter(({type}) => type === ItemType.TradingCard), ({hash}) => parseInt(hash));
         const itemsAt = inventory?.startedAt ?? inventory?.loadedAt ?? 0;
+        const changedAt = (await LocalStorage.get("items_changed"))?.[steamId] ?? 0;
         const isCard = (hash: string, size: number): boolean|null => {
             const cards = names[parseInt(hash)];
             return isCardName(hash) ?? (cards?.includes(hash) || (cards && cards.length >= size ? false : null));
@@ -210,6 +211,8 @@ export default class FBadgeBids extends Feature<CBadges> {
                 duplicates = getDuplicates({
                     items,
                     itemsAt,
+                    itemsEndAt: inventory?.loadedAt ?? 0,
+                    changedAt,
                     purchases: purchasesByGame.get(appid)?.filter(({marketHash}) =>
                         owned.has(marketHash) || (!isFoil && isCard(marketHash, collected?.size ?? Infinity) === true)) ?? [],
                     collected: collected?.collected ?? null,

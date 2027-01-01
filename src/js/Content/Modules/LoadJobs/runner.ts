@@ -86,6 +86,18 @@ function isOffline(e: unknown): boolean {
     return e instanceof TypeError && e.message === "Failed to fetch";
 }
 
+/** Ends early when the job does, or the next one would have to wait as well */
+async function waitForConnection(id: string, holder: string, ms: number): Promise<void> {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !isLeaving) {
+        await sleep(Math.min(1000, end - Date.now()));
+        const row = await readRow();
+        if (row.holder !== holder || !row.jobs.some(job => job.id === id && !job.end)) {
+            return;
+        }
+    }
+}
+
 /** The page before this one was closed or left during a request, so the answer is lost and it's sent again */
 async function repeatLost(job: LoadJob, holder: string): Promise<void> {
     const isOwnTab = sessionStorage.getItem(LeftKey) === job.id;
@@ -157,7 +169,7 @@ function isAboutOne(task: LoadTask): task is LoadTask & {type: "sales"|"gems"} {
 }
 
 function getSkippable(task: LoadTask, e: unknown): string|null {
-    return isAboutOne(task) && (task.type === "sales" || GemItems.canSkip(e)) ? task.hash : null;
+    return isAboutOne(task) && !isOffline(e) && (task.type === "sales" || GemItems.canSkip(e)) ? task.hash : null;
 }
 
 const countGames = (tasks: LoadTask[]) => tasks.reduce((sum, task) => sum + (task.type === "cheapest" ? task.games.length : 0), 0);
@@ -206,7 +218,7 @@ async function runOne(job: LoadJob, task: LoadTask, tasks: LoadTask[], holder: s
                 job.retries = retries + 1;
             }) !== null;
             if (isGoingOn) {
-                await sleep(RetryWaits[retries]! * 1000);
+                await waitForConnection(job.id, holder, RetryWaits[retries]! * 1000);
             }
             return;
         }

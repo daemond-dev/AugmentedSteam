@@ -13,6 +13,7 @@ export interface Purchase {
     marketHash: string,
     copies: number,
     at: number,
+    since?: number, // when Steam last said that these weren't bought yet, missing when that isn't known
     isCertain: boolean // false when an order was only seen to be gone, it can also be cancelled elsewhere. "at" is when that was seen then.
 }
 
@@ -91,7 +92,7 @@ export default class Purchases {
             }
             copies = Math.min(left, copies);
             if (copies > 0) {
-                order.buys.push({at: now, copies, isCertain: true});
+                order.buys.push({at: now, copies, isCertain: true, ...orders[id] && {since: order.changedAt}});
             }
             order.left = isClosed ? 0 : Math.min(left, remaining ?? left - Math.max(0, copies));
             order.changedAt = now;
