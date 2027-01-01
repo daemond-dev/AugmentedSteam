@@ -45,6 +45,14 @@ export function getCollected(row: HTMLElement): {collected: number, size: number
     return numbers?.length === 2 ? {collected: Math.min(...numbers), size: Math.max(...numbers)} : null;
 }
 
+/** With a set to collect: a badge that was never made, or one with cards for the next level */
+export function isUnfinished(row: HTMLElement): boolean {
+    const link = row.querySelector<HTMLAnchorElement>("a.badge_row_overlay");
+    return link !== null
+        && Boolean(AppId.fromGameCardUrl(link.href))
+        && (row.querySelector(".badge_empty") !== null || (getCollected(row)?.collected ?? 0) > 0);
+}
+
 /** Above the list, shared by everything that has something to say about it */
 export function getBadgeBar(): HTMLElement|null {
     const header = document.querySelector(".profile_badges_header");
