@@ -24,3 +24,9 @@ export async function isSameAccount(steamId: string): Promise<boolean> {
     const current = await LocalStorage.get("cachedUser");
     return !current || current === "0" || current === steamId;
 }
+
+/** `login` alone can still be the account from before, only Steam's older pages change it */
+export async function getCurrentAccount(): Promise<string|null> {
+    const current = await LocalStorage.get("cachedUser");
+    return current && current !== "0" ? current : (await LocalStorage.get("login"))?.steamId ?? null;
+}

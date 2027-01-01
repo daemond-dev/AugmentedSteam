@@ -8,6 +8,7 @@
     import GemValues, {resolveGemValues, type SavedGems} from "@Content/Modules/Market/GemValues";
     import ItemActions from "@Content/Modules/Market/ItemActions";
     import {getReloadMessage} from "@Content/Modules/Market/loadError";
+    import OtherAccountError from "@Content/Modules/Market/OtherAccountError";
     import MarketBids from "@Content/Modules/Market/MarketBids";
     import getSavedMarket, {NothingSaved, type SavedMarket} from "@Content/Modules/Market/savedMarket";
     import {hasKnownFees} from "@Content/Modules/Market/profit";
@@ -190,22 +191,21 @@
     // Items can be traded or used for a badge on other pages. The list was saved before this one opened, or before the user came back.
     let returnedAt = Date.now();
 
-    class OtherAccountError extends Error {}
-
     async function loadItems(refresh: boolean): Promise<void> {
         const old = items;
-        const loaded = await InventoryApiFacade.getItems(refresh);
-        if (loaded.steamId !== user.steamId) {
-            // The prices, fees and badge levels here are of the account the page was opened with
-            const e = new OtherAccountError();
-            summary = null;
-            selection = new Map();
-            action = null; // an open review goes away with its own message, so it's shown here
-            isBusy = false;
-            error = getErrorMessage(e);
+        try {
+            summary = await InventoryApiFacade.getItems(user.steamId, refresh);
+        } catch (e) {
+            if (e instanceof OtherAccountError) {
+                // The prices, fees and badge levels here are of the account the page was opened with
+                summary = null;
+                selection = new Map();
+                action = null; // an open review goes away with its own message, so it's shown here
+                isBusy = false;
+                error = getErrorMessage(e);
+            }
             throw e;
         }
-        summary = loaded;
         selection = withoutMissing(selection, old, summary.items);
     }
 

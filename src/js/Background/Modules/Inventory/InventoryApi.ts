@@ -12,6 +12,7 @@ import {
 import {EAction} from "@Background/EAction";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Errors from "@Core/Errors/Errors";
+import {getCurrentAccount} from "@Content/Modules/Market/OtherAccountError";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import summarizeInventory, {getListedItems} from "@Background/Modules/Inventory/summarizeInventory";
 import checkLockTimes from "@Background/Modules/Inventory/checkLockTimes";
@@ -83,7 +84,7 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
     }
 
     private async isSignedIn(steamId: string): Promise<boolean> {
-        return (await LocalStorage.get("login"))?.steamId === steamId;
+        return await getCurrentAccount() === steamId;
     }
 
     /** Only what's saved for each account apart. The rest is about the one that's signed in now. */
@@ -190,20 +191,20 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
      * unless they're being loaded right now
      */
     private async getItems(refresh: boolean): Promise<InventorySummary> {
-        const login = await LocalStorage.get("login");
-        if (!login?.steamId) {
+        const steamId = await getCurrentAccount();
+        if (!steamId) {
             throw new Errors.LoginError("community");
         }
 
         if (!refresh) {
             const saved = await LocalStorage.get("inventory");
-            if (saved?.steamId === login.steamId) {
-                return this.loading?.steamId === login.steamId
+            if (saved?.steamId === steamId) {
+                return this.loading?.steamId === steamId
                     ? this.loading.summary.catch(() => saved)
                     : saved;
             }
         }
-        return this.loadOnce(login.steamId);
+        return this.loadOnce(steamId);
     }
 
     /** @param hash Of the item's market page. Without it the counts stay as they are when the items were too many to save. */
@@ -240,23 +241,23 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
      * Sales and gems made here keep the counts current, trades and market buys only show after the next load.
      */
     private async getItemCounts(hashes: string[]): Promise<ItemCountsResponse> {
-        const login = await LocalStorage.get("login");
+        const steamId = await getCurrentAccount();
         const saved = await LocalStorage.get("inventory_counts");
 
-        if (!login?.steamId) {
+        if (!steamId) {
             console.warn("Must be signed in to access Inventory");
             await IndexedDB.clear("inv");
             return {};
         }
 
-        if (saved?.steamId !== login.steamId) {
+        if (saved?.steamId !== steamId) {
             return {}; // none saved, or another account's
         }
 
         // An older version let the counts expire after an hour, which empties them. The saved items have the same numbers.
         if (await IndexedDB.isStoreExpired("inv")) {
             const items = await LocalStorage.get("inventory");
-            if (items?.steamId !== login.steamId) {
+            if (items?.steamId !== steamId) {
                 return {};
             }
             await navigator.locks.request(LockName, () => this.saveCounts(items));

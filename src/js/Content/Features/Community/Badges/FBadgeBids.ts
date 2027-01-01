@@ -8,7 +8,7 @@ import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
-import {getItemRequests, getItemsError, OtherAccountMessage} from "@Content/Modules/Community/itemsLoad";
+import {getItemRequests, getItemsError} from "@Content/Modules/Community/itemsLoad";
 import Feature from "@Content/Modules/Context/Feature";
 import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import CardNames from "@Content/Modules/Market/CardNames";
@@ -242,17 +242,12 @@ export default class FBadgeBids extends Feature<CBadges> {
      * @throws with a message for the user
      */
     async #loadItems(): Promise<void> {
-        let loaded: InventorySummary;
         try {
-            loaded = await InventoryApiFacade.getItems(true);
+            this.#loaded = await InventoryApiFacade.getItems(this.context.user.steamId, true);
         } catch (e) {
             console.error(e);
             throw new Error(getItemsError(e));
         }
-        if (loaded.steamId !== this.context.user.steamId) {
-            throw new Error(OtherAccountMessage);
-        }
-        this.#loaded = loaded;
     }
 
     async #getOthers(steamId: string) {
