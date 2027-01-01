@@ -5,6 +5,7 @@ import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import type {TBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import type {SeenListing} from "@Content/Modules/Market/SellListings";
 import type {OrderPurchases} from "@Content/Modules/Market/Purchases";
+import type {BadgeCostsLoad} from "@Content/Features/Community/Badges/badgeListState";
 import type {BadgeVisit} from "@Content/Modules/Community/BadgeVisits";
 import type {InventorySummary} from "@Background/Modules/Inventory/_types";
 
@@ -101,6 +102,7 @@ export interface LocalStorageSchema extends StorageSchema {
         boughtAt: number,
         steamTime: number // the end of the lock as Steam wrote it, read as if it was UTC
     }>,
+    badge_costs: Record<string, BadgeCostsLoad>, // by Steam ID, the last time the costs of every unfinished badge were known
     badge_visits: Record<string, Record<string, BadgeVisit>>, // by Steam ID and app id, the cards that were missing on the user's own badge page
     buy_orders_changed: number, // when the user last placed or cancelled one, or one was filled
     card_sets: Record<number, {

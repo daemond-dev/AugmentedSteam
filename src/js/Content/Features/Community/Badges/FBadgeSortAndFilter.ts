@@ -222,7 +222,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     }
 
     #loadPages(onlyUnfinished: boolean = false): Promise<void> {
-        return this.#showErrors(() => this.context.addPages(onlyUnfinished));
+        return this.#showErrors(() => this.context.addPages(onlyUnfinished, onlyUnfinished));
     }
 
     async #showErrors(load: () => Promise<void>): Promise<void> {

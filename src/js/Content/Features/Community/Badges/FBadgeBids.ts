@@ -44,6 +44,9 @@ export interface BidsSummary {
     unchecked: BookItem[], // the ones without a current bid, on badges where that decides the outline
     bidsAt: TimeRange|null, // when the bids behind the outlines were loaded, null when none were
     costsAt: TimeRange|null,
+    allCosts: (TimeRange & { // the last time they were known for every unfinished badge. Null when they never were, and when all those are in the list.
+        canShow: boolean // their pages are saved, so showing them sends nothing
+    })|null,
     unnamed: CardGame[], // with an order that can be for a background
     bids: number, // badges with bids
     outbid: number,
@@ -80,7 +83,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             anchor: bar.firstChild ?? undefined,
             props: {
                 steamId: this.context.user.steamId,
-                loadPages: () => this.context.addPages(true),
+                loadPages: () => this.context.addPages(true, true),
                 refresh: (useLatest: boolean) => this.#refresh(useLatest),
                 loadItems: () => this.#loadItems(),
                 onchange: (handler: () => void) => {
@@ -153,6 +156,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             unchecked: [],
             bidsAt: null,
             costsAt: null,
+            allCosts: null,
             unnamed: [],
             bids: 0,
             outbid: 0,
@@ -226,7 +230,24 @@ export default class FBadgeBids extends Feature<CBadges> {
         }
         summary.bidsAt = this.#getRange(bidTimes);
         summary.costsAt = this.#getRange(costTimes);
+        summary.allCosts = await this.#updateAllCosts(steamId, summary).catch(e => {
+            console.error(e);
+            return null;
+        });
         return summary;
+    }
+
+    /** The list starts with one page again when it's opened the next time. This remembers that the others were loaded. */
+    async #updateAllCosts(steamId: string, {costsAt, unpriced, outdatedPrices, hasOtherPages}: BidsSummary): Promise<BidsSummary["allCosts"]> {
+        if (hasOtherPages) {
+            const last = (await LocalStorage.get("badge_costs"))?.[steamId];
+            return last ? {oldest: last.oldest, newest: last.newest, canShow: await this.context.canShowSaved(last)} : null;
+        }
+        const list = this.context.listPages;
+        if (list && costsAt && unpriced.length === 0 && outdatedPrices.length === 0) {
+            await LocalStorage.set("badge_costs", {...await LocalStorage.get("badge_costs"), [steamId]: {...costsAt, ...list}});
+        }
+        return null;
     }
 
     /** The prices of the game's search, or what was loaded about one of its cards since then */

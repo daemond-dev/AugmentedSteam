@@ -69,9 +69,15 @@
         return now - time < Minute ? "just now" : formatAge(time, now);
     }
 
+    // Not when this page has badges that came after it
+    const allCosts = $derived.by(() => summary?.unpriced.length ? null : summary?.allCosts ?? null);
+    const areAllCurrent = $derived.by(() => allCosts !== null && !isOld(allCosts.oldest, now));
+
     const timesText = $derived.by(() => {
         const bids = summary?.isCurrent && summary.bidsAt && `bids checked ${getAge(summary.bidsAt, unchecked.length === 0)}`;
-        const costs = summary?.costsAt && `costs updated ${getAge(summary.costsAt, priced.length === 0)}`;
+        const costs = allCosts && areAllCurrent
+            ? `costs for all unfinished badges updated ${getAge(allCosts, true)}`
+            : summary?.costsAt && `costs updated ${getAge(summary.costsAt, priced.length === 0)}`;
         const text = [bids, costs].filter(part => part).join(", ");
         return text.charAt(0).toUpperCase() + text.slice(1);
     });
@@ -97,7 +103,10 @@
     }
 
     // How many is only known once the other pages are loaded: one for each page, then one for about 12 badges. The progress counts them.
-    const AllCostsText = "Load costs for all unfinished badges (many requests)";
+    const allCostsText = $derived.by(() => {
+        const requests = areAllCurrent && allCosts?.canShow ? "" : " (many requests)";
+        return `${areAllCurrent ? "Show" : allCosts ? "Update costs for" : "Load costs for"} all unfinished badges${requests}`;
+    });
 
     /** One at a time. What changes during one is in the next, however many times it was asked for. */
     function update(useLatest: boolean = false): Promise<void> {
@@ -289,7 +298,7 @@
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadCosts}><span>{getCostsText()}</span></button>
             {/if}
             {#if summary.hasOtherPages}
-                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllCosts}><span>{AllCostsText}</span></button>
+                <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllCosts}><span>{allCostsText}</span></button>
             {/if}
             {#if hasUnmatched && canLoadItems}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={loadAllItems}><span>{getLoadItemsText(summary.itemRequests)}</span></button>
