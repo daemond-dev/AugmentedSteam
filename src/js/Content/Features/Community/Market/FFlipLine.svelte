@@ -8,7 +8,7 @@
         usual: string|null, // what people pay
         sell: string|null, // null when it isn't known what people pay
         listing: string|null, // the lowest one
-        profit: {text: string, isPositive: boolean}|null,
+        profit: {text: string, isPositive: boolean, isZero: boolean}|null,
         count: number, // sold in 30 days
         longCount: number, // sold in 90 days
         isTooFew: boolean,
@@ -47,8 +47,14 @@
 
 <div class="as-flip" bind:this={node}>
     {#if profit}
-        <div><strong class:profit={profit.isPositive}>{profit.text}</strong> after fees</div>
         <div>Bid {buy}, sell at {sell}, {sell === usual ? "the usual price" : "the lowest listing"}</div>
+        <div>
+            {#if profit.isZero}
+                No profit after fees
+            {:else}
+                <strong class:profit={profit.isPositive}>{profit.text}</strong> {profit.isPositive ? "profit" : "loss"} after fees
+            {/if}
+        </div>
     {:else}
         <div>
             {#if usual}

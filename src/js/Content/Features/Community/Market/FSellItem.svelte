@@ -4,6 +4,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
+    import {getStep} from "@Content/Modules/Market/bidPrice";
     import ItemActions from "@Content/Modules/Market/ItemActions";
     import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
@@ -11,12 +12,15 @@
     import {getReceived} from "@Content/Modules/Market/profit";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import SignedOutError from "@Content/Modules/Market/SignedOutError";
+    import SoldCounts from "@Content/Modules/Market/SoldCounts";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import WalletFees from "@Content/Modules/Market/WalletFees";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {onDestroy, untrack} from "svelte";
 
     const PriceAge = 5 * 60 * 1000;
+
+    type PriceSource = "lowestListing"|"belowLowest"|"usual"|"amount";
 
     interface Props {
         user: UserInterface,
@@ -34,8 +38,9 @@
     let isLoading = $state(false);
     let isReading = $state(false); // the bid and the lowest listing
     let readAt = 0;
-    let filledFrom: "lowestListing"|"amount"|null = null; // null when the user typed the price
+    let filledFrom: PriceSource|null = null; // null when the user typed the price
     let bid: TMarketBid|null = $state.raw(null);
+    let usual: number|null = $state.raw(null); // what people pay
     let text = $state("");
     let count = $state(1);
     let done: {copies: number, unconfirmed: number}|null = $state(null);
@@ -51,6 +56,31 @@
     const paid = $derived(parse(text));
     const received = $derived(paid === null ? 0 : getReceived(paid));
 
+    /** In hundredths. The lowest listing first, that one is filled in. */
+    const options = $derived.by(() => {
+        const result: Array<{from: PriceSource, label: string, amount: number}> = [];
+        if (!bid) {
+            return result;
+        }
+        const {lowestListing, amount} = bid;
+        const step = getStep(currency);
+        // At the highest bid or under it, Steam sells to that bid
+        const isPrice = (price: number) => price > amount && price >= WalletFees.lowestPrice;
+        if (lowestListing > 0) {
+            result.push({from: "lowestListing", label: "Lowest listing", amount: lowestListing});
+            if (isPrice(lowestListing - step)) {
+                result.push({from: "belowLowest", label: `${new Price(step / 100, currency).toString()} below lowest`, amount: lowestListing - step});
+            }
+        }
+        if (usual !== null && isPrice(usual) && !result.some(option => option.amount === usual)) {
+            result.push({from: "usual", label: "Usual price", amount: usual});
+        }
+        if (amount > 0) {
+            result.push({from: "amount", label: "Highest bid", amount});
+        }
+        return result;
+    });
+
     export function update(copies: OwnCopies|null): void {
         if (copies) {
             own = copies;
@@ -65,8 +95,8 @@
     }
 
     /** Only the number. Some currencies have a dot in their symbol, and larger prices would have a separator. */
-    function fill(from: "lowestListing"|"amount"): void {
-        text = (bid![from] / 100).toFixed(2).replace(".", CurrencyManager.getCurrencyInfo(currency).format.decimal);
+    function fill({from, amount}: {from: PriceSource, amount: number}): void {
+        text = (amount / 100).toFixed(2).replace(".", CurrencyManager.getCurrencyInfo(currency).format.decimal);
         filledFrom = from;
     }
 
@@ -76,6 +106,7 @@
         try {
             const current = await MarketBids.getForOrder(753, hash, {currency, signal: abort.signal});
             bid = current.currency === currency ? current : null;
+            usual = (await SoldCounts.getFromPage(753, hash).catch(() => null))?.expected ?? null; // sends nothing
         } catch (e) {
             console.error(e);
             bid = null;
@@ -93,8 +124,9 @@
         error = null;
         await readBid();
         if (filledFrom) {
-            if (bid && bid[filledFrom] > 0) {
-                fill(filledFrom);
+            const option = options.find(({from}) => from === filledFrom);
+            if (option) {
+                fill(option);
             } else {
                 text = "";
             }
@@ -111,10 +143,9 @@
         await readBid();
         text = "";
         filledFrom = null;
-        if (bid && bid.lowestListing > 0) {
-            fill("lowestListing");
-        } else if (bid && bid.amount > 0) {
-            fill("amount");
+        const option = options.find(({from}) => from === "lowestListing") ?? options.find(({from}) => from === "amount");
+        if (option) {
+            fill(option);
         }
         isOpen = true;
     }
@@ -196,12 +227,9 @@
                 <span>Buyer pays</span>
                 <input type="text" inputmode="decimal" bind:value={text} disabled={isSelling} oninput={() => filledFrom = null}>
             </label>
-            {#if bid && bid.lowestListing > 0}
-                <button type="button" class="fill" disabled={isSelling} onclick={() => fill("lowestListing")}>Lowest listing {format(bid.lowestListing)}</button>
-            {/if}
-            {#if bid && bid.amount > 0}
-                <button type="button" class="fill" disabled={isSelling} onclick={() => fill("amount")}>Highest bid {format(bid.amount)}</button>
-            {/if}
+            {#each options as option (option.from)}
+                <button type="button" class="fill" disabled={isSelling} onclick={() => fill(option)}>{option.label} {format(option.amount)}</button>
+            {/each}
             {#if assets.length > 1}
                 <label>
                     <span>Copies</span>
