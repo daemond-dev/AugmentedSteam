@@ -42,7 +42,7 @@
     const wasHighest = $derived(orders.filter(({check, bid}) => check.isHighest && isOld(bid?.loadedAt, now)).length);
     const outdated = $derived.by((): BookItem[] => orders
         .filter(({check, bid}) => !check.isClosed && (check.isHighest === null || isOld(bid?.loadedAt, now)))
-        .map(({order}) => order));
+        .map(({order, outdatedBidAt}) => ({...order, newerThan: outdatedBidAt ?? undefined})));
     const unknown = $derived(orders.filter(({check}) => check.isHighest === null && !check.isClosed).length);
 
     export function isConnected(): boolean {
