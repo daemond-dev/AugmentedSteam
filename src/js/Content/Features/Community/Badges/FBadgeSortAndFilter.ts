@@ -13,7 +13,6 @@ import {getCollected} from "@Content/Features/Community/Badges/badgeRows";
 export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     readonly #header: HTMLElement;
-    #binderLoaded: boolean = false;
     #sortPage: (() => void)|null = null; // the last one chosen, when it changes with what's loaded
 
     constructor(context: CBadges) {
@@ -189,13 +188,16 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
         for (const dom of pages) {
             sheetNode.append(...(dom.querySelector(".badges_sheet")?.children ?? []));
-            this.context.triggerPageUpdatedEvent();
+        }
+        if (this.#isBinderView) {
+            this.#addBinderLines();
         }
 
         for (const node of document.querySelectorAll<HTMLElement>(".profile_paging")) {
             node.style.display = "none";
             this.context.hasUnloadedPages = false;
         }
+        this.context.triggerPageUpdatedEvent(); // once, everything reads the whole list again
 
         const nodes = sheetNode.querySelectorAll<HTMLImageElement>("[data-delayed-image]");
         for (const img of nodes) {
@@ -204,35 +206,41 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         }
     }
 
+    get #isBinderView(): boolean {
+        return window.location.hash === "#binderview";
+    }
+
+    /** Short forms of what Steam's row says, for the rows that don't have them yet */
+    #addBinderLines(): void {
+        for (const node of document.querySelectorAll<HTMLElement>(".badge_row:not([data-as-binder])")) {
+            node.dataset.asBinder = "";
+
+            const stats = node.querySelector<HTMLElement>(".progress_info_bold");
+            if (stats && /\d+/.test(stats.textContent ?? "")) {
+                HTML.beforeEnd(
+                    node.querySelector(".badge_content"),
+                    `<span class="as_game_stats">${stats.innerHTML}</span>`
+                );
+            }
+
+            const cards = getCollected(node);
+            if (cards) {
+                HTML.beforeBegin(
+                    node.querySelector(".badge_progress_info"),
+                    `<div class="as_badge_progress_info">${cards.collected} / ${cards.size}</div>`
+                );
+            }
+        }
+    }
+
     #toggleBinderView(): void {
         const mainNode = document.querySelector("div.maincontent")!;
-        const isBinderView = window.location.hash === "#binderview";
+        const isBinderView = this.#isBinderView;
 
         mainNode.classList.toggle("as_binder_view", isBinderView);
 
         if (isBinderView) {
-            // Don't attempt changes again if already loaded
-            if (!this.#binderLoaded) {
-                this.#binderLoaded = true;
-
-                for (const node of document.querySelectorAll(".badge_row")) {
-                    const stats = node.querySelector<HTMLElement>(".progress_info_bold");
-                    if (stats && /\d+/.test(stats.textContent ?? "")) {
-                        HTML.beforeEnd(
-                            node.querySelector(".badge_content"),
-                            `<span class="as_game_stats">${stats.innerHTML}</span>`
-                        );
-                    }
-
-                    const infoNode = node.querySelector<HTMLElement>(".badge_progress_info");
-                    if (!infoNode) { continue; }
-
-                    const card = infoNode.textContent?.match(/(\d+)\D*(\d+)/);
-                    if (!card) { continue; }
-
-                    HTML.beforeBegin(infoNode, `<div class="as_badge_progress_info">${card[1]} / ${card[2]}</div>`);
-                }
-            }
+            this.#addBinderLines();
 
             // Triggers the loading of out-of-view badge images
             window.dispatchEvent(new Event("resize"));

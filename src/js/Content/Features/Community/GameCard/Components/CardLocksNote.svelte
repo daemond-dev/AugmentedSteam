@@ -1,5 +1,6 @@
 <script lang="ts">
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
+    import {getPageTime} from "@Content/Modules/Community/pageTime";
     import {formatAge} from "@Content/Modules/Market/age";
     import type CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
 
@@ -9,9 +10,10 @@
 
     let { locks }: Props = $props();
 
+    const pageTime = getPageTime(); // the back button can show an older page
     const totals = $derived(locks.totals);
     // Items loaded later can have copies this page doesn't count yet, or miss ones it still counts. Loading them again changes nothing.
-    const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > performance.timeOrigin);
+    const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > pageTime);
     const canLoad = $derived((!locks.summary && totals.unchecked > 0) || ((totals.unchecked > 0 || totals.hasGone) && !isPageOlder) || totals.hasUnread);
 </script>
 

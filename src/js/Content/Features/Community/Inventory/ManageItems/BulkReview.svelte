@@ -7,10 +7,12 @@
     import ItemActions, {GemDelay, SellDelay} from "@Content/Modules/Market/ItemActions";
     import GemValues, {getGemRequests, resolveGemValues, type GemSource} from "@Content/Modules/Market/GemValues";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import OwnAccounts, {type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import SignedOutError from "@Content/Modules/Market/SignedOutError";
     import {BulkDelay, RateLimitError} from "@Content/Modules/Market/SteamQueue";
+    import {isBidOutdated} from "@Content/Modules/Market/bidPrice";
     import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import type UserInterface from "@Content/Modules/User/UserInterface";
     import {
@@ -58,6 +60,8 @@
 
     let priceBy: "listing"|"bid" = $state("listing");
     let bids: Record<string, TMarketBid> = $state.raw({});
+    let outdatedBids: Record<string, number> = $state.raw({}); // when a bid was loaded that can't be there anymore
+    let ownOrders: ReadonlyMap<string, OwnOrder[]> = $state.raw(new Map());
     let gemValues: Record<string, number> = $state.raw({}); // asked for these items themselves
     let listGems: Record<string, number> = $state.raw({});
     let cardGems: Record<string, number> = $state.raw({});
@@ -109,6 +113,24 @@
         }
         const bid = bids[hash];
         return bid ? bid.amount || null : undefined;
+    }
+
+    /** What can keep a sale to the highest bid from going the way it looks */
+    function getBidNotes({hash}: InventoryItem, copies: number): string[] {
+        const bid = action === "sell" && priceBy === "bid" ? bids[hash] : undefined;
+        if (!bid) {
+            return [];
+        }
+        const notes: string[] = [];
+        const wanted = bid.bidSteps?.[0]?.[1];
+        if (wanted !== undefined && wanted < copies) {
+            notes.push(`Only ${wanted.toLocaleString("en-US")} wanted at this price.`);
+        }
+        // Nobody can sell to themselves. The user's other accounts can buy it.
+        if (ownOrders.get(hash)?.some(order => order.steamId === user.steamId && order.price === bid.amount && order.currency === bid.currency)) {
+            notes.push("The bid may be your own buy order.");
+        }
+        return notes;
     }
 
     function getQuote(item: InventoryItem): Quote|null|undefined {
@@ -217,6 +239,9 @@
                 error = getErrorMessage(e, currentName);
             }
         } finally {
+            if (kind === "run" && action === "sell") {
+                await readSaved().catch(e => console.error(e)); // the copies that are left go to the next bid
+            }
             progress = null;
             abort = null;
             task = null;
@@ -242,8 +267,19 @@
     class OutdatedError extends Error {}
 
     async function readSaved(): Promise<void> {
-        const saved = await MarketBids.getAllSaved(753);
-        bids = Object.fromEntries(Object.entries(saved).filter(([, bid]) => bid.currency === CurrencyManager.storeCurrency));
+        const currency = CurrencyManager.storeCurrency;
+        const [saved, kept, keptPrices, missing, orders] = await Promise.all([
+            MarketBids.getAllSaved(753), MarketBids.getAllKept(753), ItemPrices.getKept(), MarketBids.getAllMissing(753), OwnAccounts.getOrders(user.steamId)
+        ]);
+        ownOrders = orders;
+        outdatedBids = Object.fromEntries(Object.entries(kept)
+            .filter(([hash, bid]) => keptPrices[hash] && isBidOutdated(bid, keptPrices[hash]))
+            .map(([hash, {loadedAt}]) => [hash, loadedAt]));
+        bids = {
+            // Steam has no market page with these names, so nobody bids on them
+            ...Object.fromEntries(Array.from(missing, hash => [hash, {amount: 0, lowestListing: 0, currency}])),
+            ...Object.fromEntries(Object.entries(saved).filter(([hash, bid]) => bid.currency === currency && !(hash in outdatedBids)))
+        };
         ({saved: gemValues, listGems, cardGems} = await GemValues.getSaved());
     }
 
@@ -306,6 +342,7 @@
                     });
                 } finally {
                     onprices(await ItemPrices.getSaved());
+                    await readSaved(); // a lower listing says that a bid is gone
                 }
                 return;
             }
@@ -337,9 +374,20 @@
                         }
                     }
                 } else {
-                    const bid = await MarketBids.getSavedOrFetch(753, item.hash, async () => signal.throwIfAborted(), {delay: BulkDelay});
-                    if (bid.currency !== CurrencyManager.storeCurrency) {
-                        throw new Error(`The bid isn't in ${CurrencyManager.storeCurrency}`);
+                    const currency = CurrencyManager.storeCurrency;
+                    let bid: TMarketBid;
+                    try {
+                        bid = await MarketBids.getSavedOrFetch(753, item.hash, undefined, {
+                            currency, newerThan: outdatedBids[item.hash], rememberMissing: true, delay: BulkDelay, signal
+                        });
+                    } catch (e) {
+                        if (!(e instanceof ItemNotFoundError)) {
+                            throw e;
+                        }
+                        bid = {amount: 0, lowestListing: 0, currency}; // one name shouldn't stop the others
+                    }
+                    if (bid.currency !== currency) {
+                        throw new Error(`The bid isn't in ${currency}`);
                     }
                     bids = {...bids, [item.hash]: bid};
                 }
@@ -369,6 +417,8 @@
             const source = knownGems.inferred.get(item.hash);
             return source ? [[item.hash, source] as const] : [];
         }));
+
+        const paid = new Map(ready.map(({item, quote}) => [item.hash, quote.paid]));
 
         doneCopies = 0;
         doneValue = 0;
@@ -403,6 +453,9 @@
                         await ItemActions.turnIntoGems(user, job.item, job.assetId, job.value, signal);
                     } else if (await ItemActions.sell(user, job.assetId, job.value, signal, checkPause)) {
                         unconfirmed++;
+                    } else {
+                        // The sale went through, whatever happens here
+                        await MarketBids.fillBid(753, job.item.hash, CurrencyManager.storeCurrency, paid.get(job.item.hash)!).catch(e => console.error(e));
                     }
                 } catch (e) {
                     // How Steam answers a wrong number of gems isn't known, an error status without a reason can be that too.
@@ -550,6 +603,9 @@
                         {#if quote && getGemSource(item)}
                             <span class="source">{getGemSource(item) === "card" ? "Gems from another card of this game" : "Gems from the Boosters page list"}</span>
                         {/if}
+                        {#each quote ? getBidNotes(item, copies) : [] as note (note)}
+                            <span class="source">{note}</span>
+                        {/each}
                     </td>
                     <td class="number">
                         <input type="number" min="1" max={assets.length} value={copies} disabled={task !== null}
@@ -696,6 +752,7 @@
 
     table {
         width: 100%;
+        min-width: 640px; /* leaves room for the names, the window scrolls sideways */
         margin: 12px 0;
         border-collapse: collapse;
         table-layout: fixed;

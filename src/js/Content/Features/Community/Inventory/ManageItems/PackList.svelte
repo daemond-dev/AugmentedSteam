@@ -100,11 +100,13 @@
 
     async function loadBids(list: OwnedPack[], label: string, signal: AbortSignal, report: (text: string) => void): Promise<void> {
         const currency = CurrencyManager.storeCurrency;
-        for (const [i, {item: {hash}}] of list.entries()) {
+        for (const [i, {item: {hash}, outdatedBidAt}] of list.entries()) {
             signal.throwIfAborted();
             report(`Loading ${label}, request ${i + 1} of ${list.length}`);
             try {
-                const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, rememberMissing: true, delay: RequestDelay, signal});
+                const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
+                    currency, newerThan: outdatedBidAt ?? undefined, rememberMissing: true, delay: RequestDelay, signal
+                });
                 if (bid.currency !== currency) {
                     throw new Error(`The bid isn't in ${currency}`);
                 }

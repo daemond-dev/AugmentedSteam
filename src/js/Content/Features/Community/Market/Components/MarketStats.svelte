@@ -29,7 +29,7 @@
     let totals: TotalsByCurrency|null = $state.raw(null);
     let progress: {loaded: number, available: number}|null = $state.raw(null);
 
-    const abortController = new AbortController();
+    let abortController: AbortController|null = null; // of the load that's running
     let node = $state() as HTMLElement;
 
     // Usually only one, unless the currency of the wallet was changed
@@ -41,10 +41,12 @@
     });
 
     async function load(maxPages?: number): Promise<void> {
+        const {signal} = abortController = new AbortController();
+        progress = null;
         try {
             const result = await MarketHistory.load(
                 steamId,
-                abortController.signal,
+                signal,
                 (loaded, available) => progress = {loaded, available},
                 maxPages
             );
@@ -57,6 +59,10 @@
                 promise = null;
             }
         } catch (e) {
+            if (signal.aborted) {
+                promise = null; // the button to load the rest is back, or the totals from before
+                return;
+            }
             console.error(e);
             throw e;
         }
@@ -64,6 +70,10 @@
 
     function onload(): void {
         promise = load();
+    }
+
+    function stop(): void {
+        abortController?.abort();
     }
 
     onMount(() => {
@@ -76,7 +86,7 @@
                 }
             }
         });
-        return () => abortController.abort(); // what's loaded by then is saved
+        return stop; // what's loaded by then is saved
     });
 
     export function isMounted(): boolean {
@@ -99,6 +109,7 @@
                         {progress.loaded.toLocaleString("en-US")} of {progress.available.toLocaleString("en-US")}
                     {/if}
                     <img src="https://community.cloudflare.steamstatic.com/public/images/login/throbber.gif" alt="">
+                    <SmallSteamButton onclick={stop}>Stop</SmallSteamButton>
                 </div>
             {:then _}
                 <!-- none -->

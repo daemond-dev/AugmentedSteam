@@ -13,7 +13,7 @@ const LockName = "as_item_prices";
 const MaxAge = 60 * 60 * 1000;
 const KeepAge = 24 * 60 * 60 * 1000;
 const GamesPerSearch = 60; // keeps the address short
-export const PacksPerSearch = 30; // one for each game, so they fit on one page
+export const PacksPerSearch = GamesPerSearch; // one for each game, so they fit on one page
 
 // How many listings a game usually has, only used to say how many requests it will take
 const UsualSetSize = 8;
@@ -56,19 +56,30 @@ function isPack(hash: string): boolean {
  */
 export default class ItemPrices {
 
+    /** From a search, or from the item's own order book when that's newer */
     static async getSaved(): Promise<ItemPriceMap> {
         const now = Date.now();
         const currency = CurrencyManager.storeCurrency;
         const result: ItemPriceMap = {};
-        for (const [hash, saved] of Object.entries(await LocalStorage.get("item_prices") ?? {})) {
-            if (saved.expiry > now && saved.currency === currency) {
-                result[hash] = saved.value;
+        const times: Record<string, number> = {};
+        for (const [hash, {value, loadedAt}] of Object.entries(await this.getKept())) {
+            if (loadedAt + MaxAge > now) {
+                result[hash] = value;
+                times[hash] = loadedAt;
+            }
+        }
+        for (const [hash, bid] of Object.entries(await MarketBids.getAllKept(753))) {
+            if (bid.currency === currency && bid.loadedAt + MaxAge > now && bid.loadedAt > (times[hash] ?? 0)) {
+                result[hash] = bid.lowestListing > 0 ? bid.lowestListing / 100 : null;
             }
         }
         return result;
     }
 
-    /** By market hash, also the ones that are too old to count as current. Only for lists that show the age. */
+    /**
+     * By market hash, also the ones that are too old to count as current. Only for lists that show the age.
+     * Packs, badges and the Boosters page load the normal cards of whole games with the same search, see CardValues.
+     */
     static async getKept(): Promise<Record<string, KeptPrice>> {
         const oldest = Date.now() - KeepAge;
         const currency = CurrencyManager.storeCurrency;
@@ -77,6 +88,13 @@ export default class ItemPrices {
             const loadedAt = saved.expiry - MaxAge;
             if (loadedAt > oldest && saved.currency === currency) {
                 result[hash] = {value: saved.value, forSale: saved.value === null ? 0 : saved.forSale ?? null, loadedAt};
+            }
+        }
+        for (const {cards, loadedAt} of (await CardValues.getKept()).values()) {
+            for (const {hash, price, forSale} of cards) {
+                if (loadedAt > (result[hash]?.loadedAt ?? 0)) {
+                    result[hash] = {value: price / 100, forSale: forSale ?? null, loadedAt};
+                }
             }
         }
         return result;
@@ -211,10 +229,10 @@ export default class ItemPrices {
         return this.getBatches(items, setSizes).reduce((sum, batch) => sum + this.estimateBatch(batch), hasSack ? 1 : 0);
     }
 
-    /** Lowest listings of the booster packs of up to 30 games, in one request */
+    /** Lowest listings of the booster packs of up to PacksPerSearch games, in one request */
     static async loadPacks(packs: Array<{appid: number, hash: string}>, delay: number|undefined, signal: AbortSignal): Promise<void> {
         let isSaved = false;
-        const search = {appids: packs.map(({appid}) => appid), types: [ItemType.BoosterPack]};
+        const search = {appids: packs.map(({appid}) => appid), types: [ItemType.BoosterPack], count: MaxResultsPerPage};
         const {total, results} = await MarketSearch.loadPage(search, 0, {
             delay,
             signal,
@@ -324,7 +342,9 @@ export default class ItemPrices {
         // Last, so that a failure doesn't hold up the games
         if (sack && !signal.aborted) {
             nextRequest();
-            const {lowestListing, currency} = await MarketBids.getSavedOrFetch(753, SackHash, undefined, {delay: BulkDelay, signal}); // the user asked, so it isn't held back
+            const {lowestListing, currency} = await MarketBids.getSavedOrFetch(753, SackHash, undefined, { // the user asked, so it isn't held back
+                currency: CurrencyManager.storeCurrency, delay: BulkDelay, signal
+            });
             if (currency !== CurrencyManager.storeCurrency) {
                 throw new Error(`The gem price isn't in ${CurrencyManager.storeCurrency}`);
             }

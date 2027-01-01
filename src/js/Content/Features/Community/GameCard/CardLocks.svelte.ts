@@ -3,6 +3,7 @@ import {isTradeLocked} from "@Background/Modules/Inventory/tradeLock";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import BadgeVisits, {getPlainHash} from "@Content/Modules/Community/BadgeVisits";
 import {getItemRequests, getItemsError, OtherAccountMessage} from "@Content/Modules/Community/itemsLoad";
+import {isFoilHash} from "@Content/Modules/Market/GemTypeValues";
 import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
 import Purchases, {LockAge, type Purchase} from "@Content/Modules/Market/Purchases";
@@ -140,7 +141,7 @@ export default class CardLocks {
         const hash = findCardListing(this.#listings ?? null, name, this.#isFoil)?.strHash;
         return Object.entries(this.#listed)
             .filter(([key]) => key === hash || (key.startsWith(`${this.#appid}-`)
-                && key.includes("Foil") === this.#isFoil
+                && isFoilHash(key) === this.#isFoil
                 && getPlainName(key.replace(/^\d+-/, "")) === name))
             .reduce((sum, [, copies]) => sum + copies, 0);
     }
@@ -157,7 +158,7 @@ export default class CardLocks {
     /** What the user bought of this card since then, null while it isn't known which one it is */
     #getPurchases(name: string, since: number): Purchase[]|null {
         const recent = this.#purchases.filter(({at, marketHash}) =>
-            at > since && marketHash.startsWith(`${this.#appid}-`) && / \((?:Foil|Foil Trading Card)\)$/.test(marketHash) === this.#isFoil
+            at > since && marketHash.startsWith(`${this.#appid}-`) && isFoilHash(marketHash) === this.#isFoil
         );
         if (recent.length === 0) {
             return [];

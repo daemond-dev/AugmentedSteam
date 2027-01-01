@@ -32,7 +32,7 @@ export default class SteamQueue {
      * The background worker has a lock of its own, so it and the pages only know about each other from what's saved.
      * That's read again after each wait, either one could have been limited in the meantime.
      */
-    private static async waitForTurn(delay: number): Promise<void> {
+    private static async waitForTurn(delay: number, signal?: AbortSignal): Promise<void> {
         for (;;) {
             const limitedUntil = await this.getLimitedUntil();
             if (limitedUntil !== null) {
@@ -43,7 +43,16 @@ export default class SteamQueue {
             if (elapsed >= delay || elapsed < 0) { // negative when the clock was changed
                 return;
             }
-            await new Promise(resolve => setTimeout(resolve, delay - elapsed));
+            await new Promise<void>(resolve => {
+                const done = () => {
+                    clearTimeout(timer);
+                    signal?.removeEventListener("abort", done);
+                    resolve();
+                };
+                const timer = setTimeout(done, delay - elapsed);
+                signal?.addEventListener("abort", done); // nobody should wait for a request that isn't sent anymore
+            });
+            signal?.throwIfAborted();
         }
     }
 
@@ -61,7 +70,7 @@ export default class SteamQueue {
                 return savedData;
             }
 
-            await this.waitForTurn(delay);
+            await this.waitForTurn(delay, signal);
             signal?.throwIfAborted();
 
             // The page could be closed before the request is done

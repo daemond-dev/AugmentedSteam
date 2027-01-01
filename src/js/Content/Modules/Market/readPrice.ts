@@ -16,7 +16,8 @@ export default function readPrice(text: string): WrittenPrice|null {
     // Steam doesn't always separate the thousands the way the extension does, so only the last separator counts.
     // Whole prices can end in "--".
     const [, whole, decimals] = number.replaceAll("-", "0").match(/^(.*?)(?:[.,](\d{1,2}))?$/)!;
-    if (decimals ? decimals.length !== format.places : /[.,]\d{1,2}[.,]?$/.test(whole!)) {
+    // An order in a currency without decimals can still have two, Steam shows them then
+    if (decimals ? decimals.length !== (format.places || 2) : /[.,]\d{1,2}[.,]?$/.test(whole!)) {
         return null;
     }
     const amount = Number(`${whole!.replace(/\D/g, "")}${(decimals ?? "").padEnd(2, "0")}`);

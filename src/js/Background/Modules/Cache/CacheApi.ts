@@ -40,6 +40,8 @@ export default class CacheApi implements MessageHandlerInterface{
                 "sell_listings",
                 "badge_levels_others",
                 "kept_items",
+                "currency",
+                "wallet_currency",
                 "inventory",
                 "buy_orders_placed",
                 "bought_items",
@@ -57,6 +59,7 @@ export default class CacheApi implements MessageHandlerInterface{
             "currency",
             "wallet_currency",
             "inventory",
+            "inventory_counts", // without the items it says that they were too many to save
             "buy_orders",
             "buy_orders_placed",
             // @ts-expect-error

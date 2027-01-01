@@ -1,6 +1,6 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
 import getCardAverage, {FewListings, type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
-import {getBidPrice, getStep} from "@Content/Modules/Market/bidPrice";
+import {getBidPrice, getStep, isBidOutdated} from "@Content/Modules/Market/bidPrice";
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import type {CraftAccount} from "@Content/Modules/Market/CraftablePacks";
 import {CardsPerBooster, GemsPerSet} from "@Content/Modules/Market/GemCosts";
@@ -59,6 +59,7 @@ export interface PackRow extends Pack {
     soldLong: number|null, // in 90 days
     needsStatus: boolean, // nobody sells it, that can mean Steam doesn't allow it anymore
     potential: number, // profit if the highest bid was as high as the lowest listing, it can't be higher
+    outdatedBidAt: number|null, // when a bid was loaded that can't be right anymore, the row goes without it
     bidAt: number|null, // when the bid was loaded, this and the next three are null for what was just loaded or isn't there
     priceAt: number|null,
     cardsAt: number|null,
@@ -218,7 +219,12 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     const hash = price?.hash ?? getPackHash(pack);
     const canBeSold = isPackOpen(pack.appid, hash, {isOpen, games});
     const savedBid = bids[hash];
-    const bid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
+    const keptBid = !sack || savedBid?.currency === sack.currency ? savedBid : undefined;
+    // The bid is usually newer, the last copy could have been sold since the prices were loaded.
+    // Both are kept for a day, so a price can also be the newer one. Then it says what's for sale.
+    const isPriceNewer = keptBid !== undefined && price !== undefined && (price.loadedAt ?? 0) > (keptBid.loadedAt ?? Infinity);
+    const isOutdated = isPriceNewer && isBidOutdated(keptBid, price);
+    const bid = isOutdated ? undefined : keptBid;
     const row: PackRow = {
         ...pack, hash, cost: null, received: null, profit: null, listPrice: null, listLimit: null, listProfit: null, bid: null, listReceived: null,
         flipProfit: null, openCost: null, isBought: false, listingAt: null, isListingFromBid: false, hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
@@ -228,6 +234,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         soldRecently: recent[hash]?.count ?? null,
         soldLong: recent[hash]?.longCount ?? null,
         needsStatus: false,
+        outdatedBidAt: isOutdated ? keptBid.loadedAt ?? null : null,
         bidAt: bid?.loadedAt ?? null,
         priceAt: price?.loadedAt ?? null,
         cardsAt: cardTimes?.get(pack.appid) ?? null,
@@ -249,9 +256,6 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         usualPrice: null, listing: null, buyProfit: null, nextListing: null, isCheap: false, canBuyToSell: false, listingCopies: null, isSellingLess: false, fewListed: false, listingRatio: null
     };
 
-    // The bid is usually newer, the last copy could have been sold since the prices were loaded.
-    // Both are kept for a day, so a price can also be the newer one. Then it says what's for sale.
-    const isPriceNewer = bid !== undefined && price !== undefined && (price.loadedAt ?? 0) > (bid.loadedAt ?? Infinity);
     const lister = isPriceNewer ? undefined : bid;
     row.forSale = (isPriceNewer ? price.forSale : bid?.forSale ?? price?.forSale) ?? null;
     if (row.forSale !== null && row.soldRecently) {
@@ -340,6 +344,9 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     if (bid && !isUnsure) {
         row.openBid = bid.amount;
         row.canBidToOpen = row.openBidLimit !== null && getBidPrice(bid, "above") <= row.openBidLimit;
+        if (row.canBidToOpen && row.cards) {
+            row.cardsToCheck = row.cards.unchecked; // the limit rests on their listings, also when crafting and buying can't pay
+        }
     }
 
     if (isUnlisted && notFound.has(hash)) {
@@ -453,13 +460,17 @@ export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"receive
 /** What isn't known goes last in both directions, equal ones keep their order */
 export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {
     const direction = isDescending ? -1 : 1;
+    if (column === "sold") {
+        // Most packs don't sell every day, and the count of 24 hours is gone sooner than the one of 30 days
+        const isUnknown = ({sold, soldRecently}: PackRow) => sold === null && soldRecently === null;
+        return [...rows].sort((a, b) => isUnknown(a) || isUnknown(b)
+            ? Number(isUnknown(a)) - Number(isUnknown(b))
+            : direction * ((a.sold ?? 0) - (b.sold ?? 0) || (a.soldRecently ?? 0) - (b.soldRecently ?? 0)));
+    }
     return [...rows].sort((a, b) => {
         const [x, y] = [a[column], b[column]];
         if (x === null || y === null) {
             return Number(x === null) - Number(y === null);
-        }
-        if (column === "sold" && x === y) {
-            return direction * ((a.soldRecently ?? 0) - (b.soldRecently ?? 0)); // most packs don't sell every day
         }
         return direction * (typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y));
     });

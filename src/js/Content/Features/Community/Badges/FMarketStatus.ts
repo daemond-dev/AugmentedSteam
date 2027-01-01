@@ -37,8 +37,9 @@ export default class FMarketStatus extends Feature<CBadges> {
 
     async #getGames(): Promise<BadgeGame[]> {
         const games: Map<number, BadgeGame> = new Map();
+        const sales = await CardSets.getSaleEvents();
         for (const [row, appid] of eachGameRow()) {
-            if (games.has(appid) || await CardSets.isSaleEvent(appid)) {
+            if (games.has(appid) || sales.has(appid)) {
                 continue;
             }
             const name = getBadgeName(row);

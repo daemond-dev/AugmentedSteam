@@ -2,7 +2,7 @@
     import {onMount} from "svelte";
     import type {BadgeGame} from "@Content/Features/Community/Badges/FMarketStatus";
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
-    import ItemPrices from "@Content/Modules/Market/ItemPrices";
+    import ItemPrices, {PacksPerSearch} from "@Content/Modules/Market/ItemPrices";
     import MarketBids, {ItemNotFoundError} from "@Content/Modules/Market/MarketBids";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
@@ -19,7 +19,6 @@
     let {getGames, onmark, onhide, onpage}: Props = $props();
 
     const CommunityAppid = 753;
-    const GamesPerSearch = 30;
     const RequestDelay = 2000; // there can be a lot of them
 
     let games: BadgeGame[] = $state.raw([]);
@@ -39,8 +38,8 @@
     const unsearched = $derived(unknown.filter(({appid}) => !unlisted.has(appid)));
     const unchecked = $derived(unknown.filter(game => unlisted.has(game.appid) && !missing.has(getHash(game))));
     const unnamed = $derived(unknown.filter(game => unlisted.has(game.appid) && missing.has(getHash(game))));
-    // The search finds the games that are open, 30 at a time. Only the rest need a request each.
-    const requests = $derived(unsearched.length > 0 ? Math.ceil(unsearched.length / GamesPerSearch) : unchecked.length);
+    // The search finds the games that are open, many at a time. Only the rest need a request each.
+    const requests = $derived(unsearched.length > 0 ? Math.ceil(unsearched.length / PacksPerSearch) : unchecked.length);
 
     function getHash({appid, name}: BadgeGame): string {
         return `${appid}-${name} Booster Pack`;
@@ -82,7 +81,7 @@
                 for (let i = 0; i < total; i++) {
                     signal.throwIfAborted();
                     progress = `Checking, request ${i + 1} of ${total}`;
-                    const batch = list.slice(i * GamesPerSearch, (i + 1) * GamesPerSearch);
+                    const batch = list.slice(i * PacksPerSearch, (i + 1) * PacksPerSearch);
                     await ItemPrices.loadPacks(batch.map(game => ({appid: game.appid, hash: getHash(game)})), RequestDelay, signal);
                     await refresh();
                 }

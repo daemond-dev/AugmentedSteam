@@ -96,6 +96,7 @@ export default class FHighlightMarketItems extends Feature<CMarket> {
             } else {
                 // the page reuses nodes, the card might have shown a different item before
                 delete card.dataset.asOwnedCount;
+                delete card.dataset.ashoutline;
             }
         }
     }

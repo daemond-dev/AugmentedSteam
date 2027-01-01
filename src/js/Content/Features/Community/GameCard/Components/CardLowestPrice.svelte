@@ -82,7 +82,7 @@
             {price?.toString() ?? "N/A"}
         {:else}
             {#await status then market}{#if market !== "closed"}<!-- nothing to find otherwise -->
-            <a href="https://steamcommunity.com/market/search?category_item_class=item_class_5&category_item_class=item_class_2&category_Game=app_{appid}&appid=753&q={cardName}&sort=4&dir=2"
+            <a href="https://steamcommunity.com/market/search?category_item_class=item_class_5&category_item_class=item_class_2&category_Game=app_{appid}&appid=753&q={encodeURIComponent(cardName)}&sort=4&dir=2"
                target="_blank">
             {L(__badge_searchInMarket)}
         </a>{/if}{/await}
@@ -104,7 +104,7 @@
 {/if}
 {#if order}
     <span class="order"><span>Your buy order:</span> {order.quantity.toLocaleString("en-US")} at {new Price(order.price / 100, order.currency).toString()}</span>
-    <OrderStatus {order} bid={card?.bid ?? null} {isClosed} loadedAt={orders!.loadedAt} isOwned={!isMissing} />
+    <OrderStatus {order} bid={card?.bid ?? null} {isClosed} loadedAt={orders!.loadedAt} {isOwned} />
 {/if}
 {#if card && orders}
     <OtherAccountOrders orders={orders.getOthers(card.marketHash)} bid={card.bid} />

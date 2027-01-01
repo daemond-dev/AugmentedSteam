@@ -1,7 +1,7 @@
 import SteamFacade from "@Content/Facades/SteamFacade";
 import type {MarketInfo} from "@Content/Features/Community/Inventory/CInventory";
 import Settings from "@Core/Storage/Settings.svelte";
-import MarketBids, {ItemNotFoundError, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import MarketBids, {ItemNotFoundError, OrderMaxAge, type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 
 interface IPriceResponse {
@@ -22,7 +22,7 @@ interface IOrderBookPayload {
     data: IOrderBookData
 }
 
-type IOrderBookResponse = IOrderBookPayload | {data: IOrderBookPayload};
+export type IOrderBookResponse = IOrderBookPayload | {data: IOrderBookPayload};
 
 export function parseOrderBookResponse(response: IOrderBookResponse): IOrderBookPayload|null {
     // Steam currently wraps the orderbook payload in an outer `data` property.
@@ -40,9 +40,19 @@ export default class MarketPrices {
     /** How many item panels show these prices */
     public users: number = 0;
 
+    private loadedAt: number|null = null;
+
+    /** Too old to sell with. Counted from when they were here, the bid can have been a few minutes old by then. */
+    get isOld(): boolean {
+        return this.loadedAt !== null && this.loadedAt + OrderMaxAge <= Date.now();
+    }
+
     constructor(marketInfo: MarketInfo) {
         this.info = marketInfo;
-        this._promise = this.fetchPrices().finally(() => this.isPending = false);
+        this._promise = this.fetchPrices().finally(() => {
+            this.isPending = false;
+            this.loadedAt = Date.now();
+        });
     }
 
     /**
@@ -81,9 +91,8 @@ export default class MarketPrices {
         let priceHigh = bid.lowestListing;
 
         if (priceHigh > 0) {
-            const diff = Settings.quickinv_diff;
-            priceHigh = Math.max((priceHigh / 100) + Number(diff), 0);
-            priceHigh = Number(priceHigh.toFixed(2)) * 100;
+            // Steam's fee function compares amounts with ==, so a fraction of a cent gives another price
+            priceHigh = Math.max(Math.round(priceHigh + Number(Settings.quickinv_diff) * 100), 0);
         }
 
         return await SteamFacade.getMarketPrices(

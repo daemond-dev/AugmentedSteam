@@ -2,10 +2,30 @@ import SteamFacade from "@Content/Facades/SteamFacade";
 import type {SteamBuyOrder} from "@Content/Modules/Market/BuyOrders";
 import type {TReactQueryData} from "@Content/Features/_types";
 
-/** Data that came with the market page. Only covers the item the page was opened on, not items opened from it */
+interface PageEntry<T> {
+    data: T,
+    loadedAt: number,
+    isLive?: boolean // loaded by the page after it was opened
+}
+
+/**
+ * Data that came with the market page. Only covers the item the page was opened on, not items opened from it.
+ * The order books are the exception, those the page loads later are added.
+ */
 export default class MarketPageData {
 
     static #queries: Promise<TReactQueryData["queries"]>|null = null;
+    static readonly #orderBooks: Map<string, PageEntry<any>> = new Map();
+
+    static readonly #forgotten: Map<string, number> = new Map(); // what's from then or before doesn't count
+
+    static forgetOrderBook(appid: number, marketHash: string, until: number): void {
+        this.#forgotten.set(`${appid}/${marketHash}`, until);
+    }
+
+    static setOrderBook(appid: number, marketHash: string, data: unknown, loadedAt: number): void {
+        this.#orderBooks.set(`${appid}/${marketHash}`, {data, loadedAt, isLive: true});
+    }
 
     private static load(): Promise<TReactQueryData["queries"]> {
         return this.#queries ??= SteamFacade.global("SSR.renderContext.queryData")
@@ -58,6 +78,21 @@ export default class MarketPageData {
         return null;
     }
 
+    /** The first page of a longer list. Null when Steam's list isn't there. */
+    static async getFirstBuyOrders(): Promise<{total: number, orders: SteamBuyOrder[], loadedAt: number}|null> {
+        for (const {queryKey, state} of await this.load()) {
+            const data = state?.data;
+            if (queryKey[0] === "buyorders" && queryKey[1]?.bCountOnly === false && data?.eResult === 1 && Array.isArray(data.rgItems)) {
+                return {
+                    total: data.cTotal,
+                    orders: data.rgItems.map(({order}: {order: SteamBuyOrder}) => order),
+                    loadedAt: await this.getLoadedAt()
+                };
+            }
+        }
+        return null;
+    }
+
     /** The user's orders for the item this page was opened on */
     static async getItemBuyOrders(): Promise<{appid: number, marketHash: string, orders: SteamBuyOrder[]}|null> {
         for (const json of await SteamFacade.global<string[]|undefined>("SSR.loaderData") ?? []) {
@@ -74,13 +109,17 @@ export default class MarketPageData {
         type: "description"|"orderbook"|"pricehistory",
         appid: number,
         marketHash: string
-    ): Promise<{data: T, loadedAt: number}|null> {
+    ): Promise<PageEntry<T>|null> {
         const state = (await this.load()).find(({queryKey}) =>
             queryKey[0] === "market"
             && queryKey[1] === type
             && queryKey[2] === appid
             && queryKey[3] === marketHash
         )?.state;
-        return state?.data ? {data: state.data, loadedAt: state.dataUpdatedAt} : null;
+        const live = type === "orderbook" ? this.#orderBooks.get(`${appid}/${marketHash}`) : undefined;
+        const entry = live && !(state?.data && state.dataUpdatedAt > live.loadedAt) ? live
+            : state?.data ? {data: state.data, loadedAt: state.dataUpdatedAt} : null;
+        const forgotten = type === "orderbook" ? this.#forgotten.get(`${appid}/${marketHash}`) ?? 0 : 0;
+        return entry && entry.loadedAt > forgotten ? entry : null;
     }
 }

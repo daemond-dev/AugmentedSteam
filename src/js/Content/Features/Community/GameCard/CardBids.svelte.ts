@@ -77,27 +77,46 @@ export default class CardBids {
         await this.#queue;
     }
 
-    async loadMissing(): Promise<void> {
-        await Promise.all(this.missing.map(card => this.load(card)));
+    /** The ones without a bid from the last hour */
+    get missingToLoad(): CardBid[] {
+        return this.missing.filter(({bid, isOld}) => !bid || isOld);
     }
 
-    /** The ones without a bid from the last hour */
+    /** The same for the cards the user has */
     get ownedToLoad(): CardBid[] {
         return this.owned.filter(({bid, isOld}) => !bid || isOld);
     }
 
-    async loadOwned(): Promise<void> {
-        for (const card of this.ownedToLoad) {
+    loadMissing(): Promise<void> {
+        return this.#loadAll(this.missingToLoad);
+    }
+
+    loadOwned(): Promise<void> {
+        return this.#loadAll(this.ownedToLoad);
+    }
+
+    async #loadAll(cards: CardBid[]): Promise<void> {
+        for (const card of cards) {
             this.load(card, true); // takes one that another tab saved meanwhile
         }
         await this.idle();
     }
 
-    /** The page can be open for longer than a bid is current. Sends nothing. */
+    /** Takes the bids other tabs saved. The page can also be open for longer than a bid is current. Sends nothing. */
     async refreshAge(): Promise<void> {
         const saved = await MarketBids.getAllSaved(CommunityAppid);
         for (const card of this.#cards.values()) {
-            card.isOld = card.bid !== null && !(card.marketHash in saved);
+            if (card.loading) {
+                continue;
+            }
+            const bid = saved[card.marketHash];
+            if (bid && bid.lowestListing !== undefined) { // missing in what an older version saved
+                card.bid = bid;
+                card.isOld = false;
+                card.error = null;
+            } else {
+                card.isOld = card.bid !== null;
+            }
         }
     }
 

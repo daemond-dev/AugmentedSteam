@@ -26,8 +26,12 @@
         padding-left: 4px !important;
         height: 24px !important;
     }
+    /* All of them get taller when one has more lines, so the rows stay straight. See FBadgeBids.css for its lines. */
+    &:has(.as_game_stats) {
+        --as-stats: 15px;
+    }
     & .badge_row_inner {
-        height: 210px !important;
+        height: calc(210px + var(--as-stats, 0px) + var(--as-lines, 0px)) !important;
     }
     & .badge_current {
         width: 100% !important;
@@ -46,7 +50,7 @@
     }
     & .badge_row {
         width: 160px !important;
-        height: 210px !important;
+        height: calc(210px + var(--as-stats, 0px) + var(--as-lines, 0px)) !important;
         float: left;
         margin-right: 15px !important;
         margin-bottom: 15px !important;
@@ -65,10 +69,15 @@
     & .as_badge_progress_info {
         display: block !important;
     }
-    & .es_game_stats {
+    & .as_game_stats {
         display: block !important;
+        clear: both;
+        overflow: hidden;
+        padding: 0 4px;
         color: #5491cf;
-        font-size: 12px;
+        font-size: 11px;
+        line-height: 15px;
+        text-overflow: ellipsis;
         white-space: nowrap;
     }
 }

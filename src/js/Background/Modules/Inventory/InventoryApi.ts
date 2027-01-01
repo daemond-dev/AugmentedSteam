@@ -45,6 +45,9 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
             if (hasMoreItems) {
                 // Between these pages only. In the queue it would start again with each request of a page that loads prices.
                 await new Promise(resolve => setTimeout(resolve, PageDelay));
+                if (!await this.isSignedIn(steamId)) {
+                    throw new Error("Another account signed in while the items were loading");
+                }
             }
             const result: InventoryResponse|null = await SteamQueue.run(() => this.loadPage(url));
 
@@ -79,6 +82,19 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
         return response.json();
     }
 
+    private async isSignedIn(steamId: string): Promise<boolean> {
+        return (await LocalStorage.get("login"))?.steamId === steamId;
+    }
+
+    /** Only what's saved for each account apart. The rest is about the one that's signed in now. */
+    private async keepAside(summary: InventorySummary): Promise<void> {
+        const kept = await LocalStorage.get("kept_items");
+        await LocalStorage.set("kept_items", {
+            ...kept,
+            [summary.steamId]: {...kept?.[summary.steamId], keptAt: Date.now(), inventory: summary}
+        });
+    }
+
     private async load(steamId: string): Promise<InventorySummary> {
         this.removedAssets.clear();
         const startedAt = Date.now();
@@ -89,10 +105,17 @@ export default class InventoryApi extends Api implements MessageHandlerInterface
             data.assets = data.assets.filter(({assetid}) => !this.removedAssets.has(assetid));
             const summary: InventorySummary = {steamId, items: summarizeInventory(data), loadedAt: Date.now(), startedAt, assetCount};
 
-            await this.saveCounts(summary);
+            const isCurrent = await this.isSignedIn(steamId);
+            if (isCurrent) {
+                await this.saveCounts(summary);
+            }
             await this.saveSaleEvents(summary);
             await this.saveListed(steamId, data).catch(e => console.error(e)); // the items work without it
             await checkLockTimes(steamId, summary.items, startedAt).catch(e => console.error(e));
+            if (!isCurrent) {
+                await this.keepAside(summary).catch(e => console.error(e)); // no room for it, then it's loaded again
+                return summary;
+            }
             try {
                 await this.saveItems(summary);
             } catch (e) {

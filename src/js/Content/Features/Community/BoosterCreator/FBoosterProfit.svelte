@@ -348,6 +348,11 @@
         return (view === "open" && canBidToOpen) || (view === "flip" ? [flipProfit, buyProfit] : view === "open" ? [openProfit] : [getBidProfit(row), listProfit]).some(amount => (amount ?? 0) > 0);
     }
 
+    /** This account's order from a list that's over an hour old */
+    function getOlderOrder({hash}: PackRow): OwnOrder|undefined {
+        return orders.has(hash) ? undefined : ownOrders.get(hash)?.find(own => own.steamId === steamId && own.currency === currency);
+    }
+
     function pickView(key: View): void {
         view = key;
         if (key === "gems") {
@@ -465,7 +470,7 @@
         let total = missing.length;
         let request = 0;
         let misses = 0;
-        for (const [i, {hash, needsStatus}] of missing.entries()) {
+        for (const [i, {hash, needsStatus, outdatedBidAt}] of missing.entries()) {
             signal.throwIfAborted();
             // A long load outlasts the hour of the gem price. The costs need a current one, and so do the results that are saved.
             if (sack && isOld(sack.loadedAt, Date.now())) {
@@ -492,7 +497,7 @@
                     report(`Loading ${label}, request ${++request} of ${++total}`);
                 }
                 bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {
-                    currency, rememberMissing: true, delay: RequestDelay, signal
+                    currency, newerThan: outdatedBidAt ?? undefined, rememberMissing: true, delay: RequestDelay, signal
                 });
                 if (bid.lowestListing <= 0 && !isOpen[hash]) {
                     report(`Loading ${label}, request ${++request} of ${++total}`);
@@ -630,14 +635,14 @@
     }
 
     /** For one pack. The list only loads the bids of packs that could make a profit when crafted, a buy order can pay for others too. */
-    async function loadBid({appid, hash, needsStatus}: PackRow): Promise<void> {
+    async function loadBid({appid, hash, needsStatus, outdatedBidAt}: PackRow): Promise<void> {
         bidding = appid;
         bidNote = null;
         try {
             // Steam keeps the old bids of a pack that can't be sold anymore
             const canBeSold = !needsStatus || await MarketStatus.getSavedOrFetch(CommunityAppid, hash);
             if (canBeSold) {
-                const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, rememberMissing: true});
+                const bid = await MarketBids.getSavedOrFetch(CommunityAppid, hash, undefined, {currency, newerThan: outdatedBidAt ?? undefined, rememberMissing: true});
                 if (bid.currency !== currency) {
                     throw new Error(`The bid isn't in ${currency}`);
                 }
@@ -784,6 +789,17 @@
             {own.price >= (bids[row.hash]?.amount ?? 0) ? "A higher bid from this account raises the price for both." : ""}
         </div>
     {/each}
+{/snippet}
+
+<!-- The signed-in account's. An older one can be filled since, but the highest bid can also be this one. Its market page renews it. -->
+{#snippet myOrder(row: PackRow)}
+    {@const own = orders.get(row.hash)}
+    {@const older = getOlderOrder(row)}
+    {#if own}
+        <div class="note order">Your buy order: {own.quantity.toLocaleString("en-US")} at {formatPackPrice(own.price / 100, currency)}</div>
+    {:else if older}
+        <div class="note order">{@render order(older)}</div>
+    {/if}
 {/snippet}
 
 {#snippet forSale(row: PackRow)}
@@ -1095,6 +1111,7 @@
                                     {@render age("Bid", row.bidAt)}
                                 {/if}
                                 {@render otherOrders(row)}
+                                {@render myOrder(row)}
                             </td>
                             <td class="number" data-label="Usual price">
                                 {#if row.listPrice !== null}
@@ -1154,7 +1171,7 @@
                                     {@const hasOldCards = isOld(row.cardsAt, now)}
                                     {@const isMissing = row.openBid === null && notFound.has(row.hash)}
                                     {@render packPrice(row.openBidLimit)}
-                                    {@const ownOrder = orders.get(row.hash)}
+                                    {@const hasOrder = orders.has(row.hash) || getOlderOrder(row) !== undefined}
                                     <div class="note">
                                         {isMissing ? "No market page with this name" : row.openBid === null ? "Bid not loaded" : row.openBid > 0 ? `Highest bid ${formatPackPrice(row.openBid / 100, currency)}` : "No bids"}
                                     </div>
@@ -1167,9 +1184,8 @@
                                         <div class="note">{row.sold.toLocaleString("en-US")} sold in 24 hours</div>
                                     {/if}
                                     {@render otherOrders(row)}
-                                    {#if ownOrder}
-                                        <div class="note order">Your buy order: {ownOrder.quantity.toLocaleString("en-US")} at {formatPackPrice(ownOrder.price / 100, currency)}</div>
-                                    {:else if row.canBidToOpen}
+                                    {@render myOrder(row)}
+                                    {#if !hasOrder && row.canBidToOpen}
                                         <div class="bid-buttons">
                                             {#each ["lowest", "above"] as const as type (type)}
                                                 <button type="button" class="btn_grey_grey btn_small_thin" disabled={bidding !== null || hasOldCards}
@@ -1186,7 +1202,7 @@
                                             </div>
                                         {/if}
                                     {/if}
-                                    {#if !ownOrder && row.canBidToOpen && hasOldCards}
+                                    {#if !hasOrder && row.canBidToOpen && hasOldCards}
                                         <div class="note bid-note">Load newer card prices before you bid.</div>
                                     {/if}
                                     {#if !isMissing && !row.canBidToOpen && (row.openBid === null || isOld(row.bidAt, now))}

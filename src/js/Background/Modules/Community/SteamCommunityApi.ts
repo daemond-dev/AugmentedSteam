@@ -5,6 +5,7 @@ import type {TFetchBadgeInfoResponse, TFetchReviewsResponse, TLogin, TReview} fr
 import type MessageHandlerInterface from "@Background/MessageHandlerInterface";
 import Errors from "@Core/Errors/Errors";
 import HTMLParser from "@Core/Html/HtmlParser";
+import {keepCurrency} from "@Background/Modules/Cache/keepItems";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import TimeUtils from "@Core/Utils/TimeUtils";
 import {Unrecognized} from "@Background/background";
@@ -137,7 +138,12 @@ export default class SteamCommunityApi extends Api implements MessageHandlerInte
             throw new Error("Failed to retrieve steamID from profile");
         }
 
-        await this.logout(true);
+        if (await LocalStorage.get("cachedUser") === steamId) {
+            // A React page was the first one of this account. Those don't call this, and the currency they saved is its own.
+            await LocalStorage.remove("storeCountry");
+        } else {
+            await this.logout(true);
+        }
 
         const value = {steamId, profilePath};
         await LocalStorage.set("login", value);
@@ -150,6 +156,7 @@ export default class SteamCommunityApi extends Api implements MessageHandlerInte
             force = (await LocalStorage.get("login") !== undefined)
         }
         if (force) {
+            await keepCurrency();
             await Promise.all([
                 LocalStorage.remove("login"),
                 LocalStorage.remove("storeCountry"),

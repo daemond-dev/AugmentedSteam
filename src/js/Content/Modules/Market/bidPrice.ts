@@ -26,6 +26,19 @@ export function getBidPrice({amount, currency}: TMarketBid, type: BidType): numb
     return amount + (type === "above" ? step : 0);
 }
 
+/**
+ * Steam sells a listing to a bid that's as high. So when a lower listing was loaded later, the bid was gone by then.
+ * @param bid In hundredths, without the time when it was just loaded
+ * @param listing The lowest one, its value isn't in hundredths
+ */
+export function isBidOutdated(
+    bid: {amount: number, loadedAt?: number},
+    listing: {value: number|null, loadedAt?: number}
+): boolean {
+    return (listing.loadedAt ?? 0) > (bid.loadedAt ?? Infinity)
+        && listing.value !== null && bid.amount >= Math.round(listing.value * 100);
+}
+
 /** "+$0.01" */
 export function formatStep(currency: string = CurrencyManager.storeCurrency): string {
     return `+${new Price(getStep(currency) / 100, currency).toString()}`;

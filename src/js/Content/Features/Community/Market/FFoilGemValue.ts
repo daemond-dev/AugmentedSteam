@@ -1,18 +1,26 @@
 import {mount, type ComponentProps} from "svelte";
 import self_ from "./FFoilGemValue.svelte";
 import FBuyColumnLine, {type Line} from "@Content/Features/Community/Market/FBuyColumnLine";
+import {BidsChanged} from "@Content/Features/Community/Market/FBuyOrders";
 import {EItemClass, isFoil, MarketPage} from "@Content/Features/Community/Market/CMarket";
 import Price from "@Content/Modules/Currency/Price";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import GemCosts from "@Content/Modules/Market/GemCosts";
 import GemTypeValues, {type TGemType} from "@Content/Modules/Market/GemTypeValues";
-import MarketBids from "@Content/Modules/Market/MarketBids";
+import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {getGemsCost} from "@Content/Modules/Market/profit";
 
 type Props = ComponentProps<typeof self_>;
 
 /** Foil cards turn into ten times the gems of a normal one, which can be worth more than the card */
 export default class FFoilGemValue extends FBuyColumnLine<Props> {
+
+    #sack: TMarketBid|null = null;
+
+    override async apply(): Promise<void> {
+        await super.apply();
+        window.addEventListener(BidsChanged, () => this.refresh()); // Steam's page loads the bids again every few seconds
+    }
 
     protected override mountLine(target: HTMLElement, props: Props): Line {
         return mount(self_, {target, props}) as unknown as Line;
@@ -39,18 +47,25 @@ export default class FFoilGemValue extends FBuyColumnLine<Props> {
     }
 
     protected override async load(marketHash: string, isCurrent: () => boolean): Promise<Props|null> {
+        this.#sack = null;
         const gems = await GemTypeValues.get(this.#getType()!);
         if (!gems || !isCurrent()) {
             return null;
         }
 
-        const money = this.#getMoney(marketHash, gems);
+        const money = GemCosts.getSack().then(sack => this.#getMoney(marketHash, gems, this.#sack = sack));
         money.catch(e => console.error(e)); // the gems are still useful without it
         return {gems, money};
     }
 
-    async #getMoney(marketHash: string, gems: number): Promise<{value: string, gain: string|null}|null> {
-        const sack = await GemCosts.getSack();
+    protected override async reload(marketHash: string, props: Props|null): Promise<Props|null> {
+        // While the sack is still loading there's nothing to change, the lowest listing is read after that
+        return props && this.#sack
+            ? {...props, money: Promise.resolve(await this.#getMoney(marketHash, props.gems, this.#sack))}
+            : null;
+    }
+
+    async #getMoney(marketHash: string, gems: number, sack: TMarketBid): Promise<{value: string, gain: string|null}|null> {
         if (sack.lowestListing <= 0) {
             return null;
         }

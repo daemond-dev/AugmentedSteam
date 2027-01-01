@@ -16,6 +16,7 @@ import ItemPrices from "@Content/Modules/Market/ItemPrices";
 import checkListing, {isCertain, type ListingCheck, type SaleBook} from "@Content/Modules/Market/listingCheck";
 import type {BookItem} from "@Content/Modules/Market/loadBooks";
 import MarketBids from "@Content/Modules/Market/MarketBids";
+import {isSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import readPrice from "@Content/Modules/Market/readPrice";
 import SellListings from "@Content/Modules/Market/SellListings";
 import SoldCounts from "@Content/Modules/Market/SoldCounts";
@@ -121,7 +122,7 @@ export default class FListingCheck extends Feature<CMarket> {
         const count = getOwnCount(Section);
         const rows = getOwnRows(Section).length;
         this.#seen = this.#getKey(listings);
-        const list = rows === listings.length && count !== null
+        const list = rows === listings.length && count !== null && await isSameAccount(steamId)
             ? await SellListings.save(
                 steamId, listings.map(({row: {appid, marketHash}, price}) => ({appid, marketHash, price, currency})), count, this.#getPage()
             )

@@ -1,5 +1,6 @@
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import RequestData from "@Content/Modules/Data/RequestData";
+import {requireSameAccount} from "@Content/Modules/Market/OtherAccountError";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import LocalStorage, {type LocalStorageSchema, type MarketTotals} from "@Core/Storage/LocalStorage";
 
@@ -63,8 +64,9 @@ export default class MarketHistory {
         await LocalStorage.set("market_stats4", history);
     }
 
-    private static fetchPage(offset: number, signal: AbortSignal): Promise<TMarketHistory["data"]> {
+    private static fetchPage(steamId: string, offset: number, signal: AbortSignal): Promise<TMarketHistory["data"]> {
         return SteamQueue.run(async () => {
+            await requireSameAccount(steamId);
             const {data} = await RequestData.getJson<TMarketHistory>(
                 `https://steamcommunity.com/market/actions?q=QueryMyHistory&qp=[${offset},${PageSize}]`
             );
@@ -133,7 +135,8 @@ export default class MarketHistory {
             const pending = saved.pending ??= {newestEvent: null, totals: {}, loaded: 0, available: 0};
 
             for (let page = 0; page < maxPages; page++) {
-                const {rgItems, cTotal} = await this.fetchPage(pending.loaded, signal);
+                const {rgItems, cTotal} = await this.fetchPage(steamId, pending.loaded, signal);
+                await requireSameAccount(steamId); // before it's counted
                 // An empty reply must not replace what's saved
                 const hasEvents = saved.lastEvent !== null || pending.newestEvent !== null;
                 if (rgItems.length === 0 && (hasEvents || cTotal > 0)) {

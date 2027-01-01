@@ -69,6 +69,11 @@ export default class GemItems {
         return {...await LocalStorage.get("gem_values"), ...await LocalStorage.get("item_gems")};
     }
 
+    /** Only of what was found here, so cards of the user don't count for the items of their game */
+    static async getFoundGems(): Promise<Record<string, number>> {
+        return await LocalStorage.get("item_gems") ?? {};
+    }
+
     /** Market hashes of items Steam gave no gem value for a short while ago */
     static async getUnknown(): Promise<Set<string>> {
         const now = Date.now();

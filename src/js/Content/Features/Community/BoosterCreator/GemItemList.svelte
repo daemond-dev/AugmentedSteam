@@ -29,6 +29,7 @@
     let isSackCurrent: boolean = $state(false);
     let itemsOf: Record<GemItemKind, Map<number, GemItem>> = $state.raw({items: new Map(), foils: new Map()});
     let saved: Record<string, number> = $state.raw({}); // gems by market hash
+    let found: Record<string, number> = $state.raw({}); // without the ones that were asked for the user's own items
     let foilGems: ReadonlyMap<number, number> = $state.raw(new Map()); // by game, all of its foil cards give the same
     let types: Record<string, TGemType> = $state.raw({}); // of items whose gems are still missing
     let failed: ReadonlySet<string> = $state.raw(new Set()); // Steam didn't say, asked again after a while
@@ -43,8 +44,8 @@
 
     const items = $derived(itemsOf[kind]);
     const gems = $derived.by((): Record<string, number> => {
-        if (kind === "items") { // a foil card gives far more than the other items of its game
-            return Object.fromEntries(Object.entries(saved).filter(([hash]) => !isFoilHash(hash)));
+        if (kind === "items") {
+            return saved;
         }
         const result: Record<string, number> = Object.fromEntries(Array.from(foilGems, ([appid, value]) => [`${appid}-`, value]));
         for (const [appid, {hash}] of items) {
@@ -55,8 +56,12 @@
         }
         return result;
     });
+    // A foil card gives far more than the backgrounds and emoticons of its game, and a normal card can give less
+    const gameGems = $derived(kind === "items"
+        ? Object.fromEntries(Object.entries(found).filter(([hash]) => !isFoilHash(hash)))
+        : gems);
 
-    const rows = $derived(getGemRows(packs, {items, gems, sack}));
+    const rows = $derived(getGemRows(packs, {items, gems, gameGems, sack}));
     const shown = $derived(rows.filter(({name, isCheaper}) =>
         name.toLowerCase().includes(search.trim().toLowerCase()) && (!cheaperOnly || isCheaper)
     ));
@@ -65,7 +70,7 @@
     const unknown = $derived(rows.filter(({status, hash}) => status === "unchecked" && failed.has(hash!)).length);
 
     // How many prices are needed depends on the price of gems, unless none of the games were checked yet
-    const isSackFirst = $derived(!isSackCurrent && (unpriced.length === 0 || Object.keys(gems).length > 0));
+    const isSackFirst = $derived(!isSackCurrent && (unpriced.length === 0 || Object.keys(gameGems).length > 0));
 
     const step = $derived(isSackFirst ? "gem price" : !isSackCurrent || unpriced.length > 0 ? "prices" : unchecked.length > 0 ? "gem values" : null);
     const requests = $derived(step === "gem price" ? 1 : step === "prices"
@@ -78,11 +83,12 @@
     const leftOut = $derived(step === "prices" && !isSackCurrent ? "One request is for the gem price." : "");
 
     async function loadSaved(): Promise<void> {
-        const [savedItems, savedFoils, savedFoilGems, savedGems, savedTypes, savedUnknown, savedSack] = await Promise.all([
+        const [savedItems, savedFoils, savedFoilGems, savedGems, savedFound, savedTypes, savedUnknown, savedSack] = await Promise.all([
             GemItems.getSaved(),
             GemItems.getSaved("foils"),
             GemTypeValues.getFoils(),
             GemItems.getGems(),
+            GemItems.getFoundGems(),
             GemItems.getTypes(),
             GemItems.getUnknown(),
             MarketBids.getSaved(753, SackHash)
@@ -90,6 +96,7 @@
         itemsOf = {items: savedItems, foils: savedFoils};
         foilGems = savedFoilGems;
         saved = savedGems;
+        found = savedFound;
         types = savedTypes;
         failed = savedUnknown;
         isSackCurrent = savedSack?.currency === currency;
@@ -138,7 +145,7 @@
                 request++;
             },
             onsaved: async() => {
-                [saved, foilGems, types, failed] = await Promise.all([GemItems.getGems(), GemTypeValues.getFoils(), GemItems.getTypes(), GemItems.getUnknown()]);
+                [saved, found, foilGems, types, failed] = await Promise.all([GemItems.getGems(), GemItems.getFoundGems(), GemTypeValues.getFoils(), GemItems.getTypes(), GemItems.getUnknown()]);
             }
         };
         for (const hashes of [missing.filter(hash => types[hash]), missing.filter(hash => !types[hash])]) {

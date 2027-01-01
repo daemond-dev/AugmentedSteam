@@ -10,23 +10,28 @@
 
     let { bids, isOwn }: Props = $props();
 
-    let loading: boolean = $state(false);
-    let total: number = $derived(bids.missing.length);
-    let loaded: number = $derived(bids.missing.filter(card => card.bid).length);
+    // The ones that are loading since the click
+    let missingLoading = $state.raw<CardBid[]|null>(null);
+    let missingLeft: number = $derived(bids.missingToLoad.length);
+    let missingLoaded: number = $derived(countLoaded(missingLoading));
+
+    function countLoaded(cards: CardBid[]|null): number {
+        return cards?.filter(card => card.bid && !card.isOld && !card.loading).length ?? 0;
+    }
 
     function formatRequests(count: number): string {
         return count > 0 ? ` (${count} ${count === 1 ? "request" : "requests"})` : "";
     }
 
     async function handleClick(): Promise<void> {
-        loading = true;
+        missingLoading = bids.missingToLoad;
         await bids.loadMissing();
-        loading = false;
+        missingLoading = null;
     }
 
     let ownedLoading = $state.raw<CardBid[]|null>(null);
     let ownedLeft: number = $derived(bids.ownedToLoad.length);
-    let ownedLoaded: number = $derived.by(() => ownedLoading?.filter(card => card.bid && !card.isOld && !card.loading).length ?? 0);
+    let ownedLoaded: number = $derived(countLoaded(ownedLoading));
 
     async function handleOwnedClick(): Promise<void> {
         ownedLoading = bids.ownedToLoad;
@@ -46,14 +51,20 @@
 </script>
 
 
-{#if total > 0}
+{#if bids.missing.length > 0}
     <button type="button"
             class="btn_grey_grey btn_medium"
-            class:btn_disabled={loading || loaded === total}
-            disabled={loading || loaded === total}
+            class:btn_disabled={missingLoading || missingLeft === 0}
+            disabled={missingLoading !== null || missingLeft === 0}
             title="Shows the highest bid for each card that's missing"
             onclick={handleClick}>
-        <span>{loading ? `Loading ${loaded + 1 > total ? total : loaded + 1} of ${total}` : `Show missing cards${formatRequests(total - loaded)}`}</span>
+        <span>
+            {#if missingLoading}
+                Loading {Math.min(missingLoaded + 1, missingLoading.length)} of {missingLoading.length}
+            {:else}
+                Show missing cards{formatRequests(missingLeft)}
+            {/if}
+        </span>
     </button>
 {/if}
 {#if isOwn && bids.owned.length > 0}

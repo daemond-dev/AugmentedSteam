@@ -3,7 +3,7 @@ import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import LocalStorage from "@Core/Storage/LocalStorage";
-import {parseOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
+import {parseOrderBookResponse, type IOrderBookResponse} from "@Content/Features/Community/Inventory/Components/MarketPrices";
 
 export interface TMarketBid {
     // in hundredths, even for currencies that don't use decimals; 0 when there are none
@@ -58,8 +58,11 @@ export interface KeptBid extends TMarketBid {
     loadedAt: number
 }
 
+export const BidsLock = "as_market_bids";
+const MissingLock = "as_missing_items";
 const MaxAge = 60 * 60 * 1000;
-const OrderMaxAge = 5 * 60 * 1000;
+export const OrderMaxAge = 5 * 60 * 1000;
+const SaveInterval = 60 * 1000; // for a bid that stays the same while the page keeps asking for it
 const KeepAge = 24 * 60 * 60 * 1000;
 const MissingAge = 24 * 60 * 60 * 1000;
 
@@ -127,11 +130,94 @@ export default class MarketBids {
 
     private static async save(appid: number, marketHash: string, data: TMarketBid, loadedAt: number = Date.now()): Promise<void> {
         const now = Date.now();
-        const bids = Object.fromEntries(
-            Object.entries(await LocalStorage.get("market_bids") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
-        );
-        bids[this.getKey(appid, marketHash)] = {data, expiry: loadedAt + MaxAge};
-        await LocalStorage.set("market_bids", bids);
+        await navigator.locks.request(BidsLock, async () => {
+            const bids = Object.fromEntries(
+                Object.entries(await LocalStorage.get("market_bids") ?? {}).filter(([, {expiry}]) => expiry - MaxAge > now - KeepAge)
+            );
+            bids[this.getKey(appid, marketHash)] = {data, expiry: loadedAt + MaxAge};
+            await LocalStorage.set("market_bids", bids);
+        });
+    }
+
+    /** When the user cancels an order that could be the highest bid. What was loaded since then stays. */
+    static async forgetOwn({appid, marketHash, price, currency}: {appid: number, marketHash: string, price: number, currency: string}, cancelledAt: number): Promise<void> {
+        const isOwn = (bid: TMarketBid) => bid.amount === price && bid.currency === currency;
+        const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
+        if (page && this.isBook(page.data) && page.loadedAt <= cancelledAt && isOwn(this.parse(page.data))) {
+            MarketPageData.forgetOrderBook(appid, marketHash, cancelledAt);
+        }
+        await navigator.locks.request(BidsLock, async () => {
+            const {[this.getKey(appid, marketHash)]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
+            if (saved && saved.expiry - MaxAge <= cancelledAt && isOwn(saved.data)) {
+                await LocalStorage.set("market_bids", others);
+            }
+        });
+    }
+
+    /**
+     * After a copy was sold without a confirmation. At the highest bid or less it went to the buyer with that bid,
+     * and the next copy may get less. Sends nothing.
+     * @param paid By the buyer, in hundredths
+     */
+    static async fillBid(appid: number, marketHash: string, currency: string, paid: number): Promise<void> {
+        await navigator.locks.request(BidsLock, async () => {
+            const key = this.getKey(appid, marketHash);
+            const {[key]: saved, ...others} = await LocalStorage.get("market_bids") ?? {};
+            if (!saved || saved.data.currency !== currency || saved.data.amount <= 0 || paid > saved.data.amount) {
+                return;
+            }
+            const data = this.withoutCopy(saved.data);
+            await LocalStorage.set("market_bids", data ? {...others, [key]: {...saved, data}} : others);
+        });
+    }
+
+    /** Null when the next bid isn't known */
+    private static withoutCopy(bid: TMarketBid): TMarketBid|null {
+        const [first, ...rest] = bid.bidSteps ?? [];
+        if (!first) {
+            return null;
+        }
+        const [price, copies] = first;
+        const bidSteps: PriceStep[] = copies > 1 ? [[price, copies - 1], ...rest] : rest;
+        const wanted = bid.wanted === undefined ? undefined : Math.max(0, bid.wanted - 1);
+        if (bidSteps.length === 0 && wanted !== 0) {
+            return null; // only the first prices are saved
+        }
+        return {...bid, bidSteps, amount: bidSteps[0]?.[0] ?? 0, ...wanted === undefined ? {} : {wanted}};
+    }
+
+    private static isBook(data: OrderBook): boolean {
+        return Number.isFinite(data.amtMaxBuyOrder) && Boolean(data.eCurrency);
+    }
+
+    /** The page loads its order book every few seconds. The same prices are only saved again once a minute, each time writes the whole list. */
+    private static async saveFromPage(appid: number, marketHash: string, bid: TMarketBid, loadedAt: number): Promise<void> {
+        const saved = (await LocalStorage.get("market_bids"))?.[this.getKey(appid, marketHash)];
+        const savedAt = (saved?.expiry ?? 0) - MaxAge;
+        const isSame = saved?.data.amount === bid.amount && saved.data.lowestListing === bid.lowestListing && saved.data.currency === bid.currency;
+        if (savedAt < loadedAt && (!isSame || savedAt < loadedAt - SaveInterval)) {
+            await this.save(appid, marketHash, bid, loadedAt);
+        }
+    }
+
+    /**
+     * An order book that Steam's page loaded for itself
+     * @returns whether it says something else than what this page had until now
+     */
+    static async saveFromReply(appid: number, marketHash: string, reply: IOrderBookResponse, loadedAt: number): Promise<boolean> {
+        const data = parseOrderBookResponse(reply)?.data as OrderBook|undefined;
+        if (!data || !this.isBook(data)) {
+            return false;
+        }
+        const bid = this.parse(data);
+        const before = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
+        if (before && before.loadedAt > loadedAt) {
+            return false;
+        }
+        MarketPageData.setOrderBook(appid, marketHash, data, loadedAt);
+
+        await this.saveFromPage(appid, marketHash, bid, loadedAt);
+        return !before || JSON.stringify(this.parse(before.data)) !== JSON.stringify(bid);
     }
 
     /**
@@ -140,14 +226,14 @@ export default class MarketBids {
      */
     static async getFromPage(appid: number, marketHash: string, maxAge: number = MaxAge): Promise<TMarketBid|null> {
         const page = await MarketPageData.get<OrderBook>("orderbook", appid, marketHash);
-        if (!page || !Number.isFinite(page.data.amtMaxBuyOrder) || !page.data.eCurrency
+        if (!page || !this.isBook(page.data)
             // A phone's clock for performance.now() stops while it sleeps
-            || performance.now() > maxAge || page.loadedAt + maxAge <= Date.now()) {
+            || (!page.isLive && performance.now() > maxAge) || page.loadedAt + maxAge <= Date.now()) {
             return null;
         }
 
         const expiry = await this.getExpiry(appid, marketHash);
-        if (expiry > page.loadedAt + MaxAge) {
+        if (expiry >= page.loadedAt + MaxAge) {
             const saved = await this.getSaved(appid, marketHash);
             if (saved) {
                 return saved;
@@ -155,7 +241,7 @@ export default class MarketBids {
         }
 
         const bid = this.parse(page.data);
-        await this.save(appid, marketHash, bid, page.loadedAt);
+        await this.saveFromPage(appid, marketHash, bid, page.loadedAt);
         return bid;
     }
 
@@ -168,21 +254,26 @@ export default class MarketBids {
     }
 
     static async saveMissing(appid: number, marketHash: string): Promise<void> {
-        const now = Date.now();
-        const missing = Object.fromEntries(
-            Object.entries(await LocalStorage.get("missing_items") ?? {}).filter(([, expiry]) => expiry > now)
-        );
-        missing[this.getKey(appid, marketHash)] = now + MissingAge;
-        await LocalStorage.set("missing_items", missing);
+        await navigator.locks.request(MissingLock, async () => {
+            const now = Date.now();
+            const missing = Object.fromEntries(
+                Object.entries(await LocalStorage.get("missing_items") ?? {}).filter(([, expiry]) => expiry > now)
+            );
+            missing[this.getKey(appid, marketHash)] = now + MissingAge;
+            await LocalStorage.set("missing_items", missing);
+        });
     }
 
     /** A search that returns an item proves Steam knows its name, whatever an earlier answer said */
     static async forgetMissing(appid: number, marketHashes: string[]): Promise<void> {
-        const missing = await LocalStorage.get("missing_items");
-        const keys = marketHashes.map(hash => this.getKey(appid, hash)).filter(key => missing && key in missing);
-        if (missing && keys.length > 0) {
-            await LocalStorage.set("missing_items", Object.fromEntries(Object.entries(missing).filter(([key]) => !keys.includes(key))));
-        }
+        const keys = new Set(marketHashes.map(hash => this.getKey(appid, hash)));
+        await navigator.locks.request(MissingLock, async () => {
+            const missing = Object.entries(await LocalStorage.get("missing_items") ?? {});
+            const left = missing.filter(([key]) => !keys.has(key));
+            if (left.length < missing.length) {
+                await LocalStorage.set("missing_items", Object.fromEntries(left));
+            }
+        });
     }
 
     /**
