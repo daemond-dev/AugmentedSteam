@@ -36,7 +36,7 @@
 
 
 {#if follower.isLoading}
-    <p use:follower.control>
+    <p {@attach follower.control}>
         <span role="status">{follower.progress}</span>
         <button type="button" onclick={() => follower.stop()}>Stop</button>
     </p>

@@ -66,9 +66,9 @@ export default class JobFollower {
     }
 
     /** For the element that shows the progress, the bar at the top isn't needed while that's on the screen */
-    readonly control = (node: Element): {destroy(): void} => {
+    readonly control = (node: Element): () => void => {
         const removers = this.#options.sources.map(source => registerControl(source, node));
-        return {destroy: () => removers.forEach(remove => remove())};
+        return () => removers.forEach(remove => remove());
     };
 
     /** @param prepare Runs before the tasks are asked for. False when it can't go on. */

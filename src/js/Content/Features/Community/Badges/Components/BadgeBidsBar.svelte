@@ -247,7 +247,7 @@
 {#if summary?.hasBadges}
     <div class="bar as-badge-bids">
         {#if progress || follower.isLoading}
-            <span role="status" use:follower.control>{progress ?? follower.progress}</span>
+            <span role="status" {@attach follower.control}>{progress ?? follower.progress}</span>
             {#if canStop}
                 <button type="button" class="btn_grey_black btn_small_thin" onclick={stop}><span>Stop</span></button>
             {/if}

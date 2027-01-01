@@ -66,7 +66,7 @@
     }</script>
 
 
-<div class="bar" use:follower.control>
+<div class="bar" {@attach follower.control}>
     <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
     <!-- One button for both, the keyboard focus would leave the panel if it was replaced -->
     <button type="button" class="btn_medium {follower.isLoading ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"

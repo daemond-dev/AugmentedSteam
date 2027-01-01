@@ -77,7 +77,7 @@
 </script>
 
 
-<div class="bar" use:follower.control>
+<div class="bar" {@attach follower.control}>
     <!-- One button for all steps, the keyboard focus would be lost if it was replaced -->
     <button type="button" class="btn_medium {isLoading ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"
             class:btn_disabled={!isLoading && !step} aria-disabled={!isLoading && !step} {onclick}>

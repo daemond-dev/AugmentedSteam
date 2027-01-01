@@ -75,7 +75,7 @@
         {L(__market_marketTransactions)}
 
         {#if follower.isLoading}
-            <div role="status" use:follower.control>
+            <div role="status" {@attach follower.control}>
                 {follower.progress ?? L(__loading)}
                 <img src="https://community.cloudflare.steamstatic.com/public/images/login/throbber.gif" alt="">
                 <SmallSteamButton onclick={() => follower.stop()}>Stop</SmallSteamButton>

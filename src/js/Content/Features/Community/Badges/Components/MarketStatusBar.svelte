@@ -123,7 +123,7 @@
 {#if isLoaded && (games.length > 0 || marked > 0)}
     <div class="bar as-market-status">
         {#if follower.isLoading}
-            <span role="status" use:follower.control>{follower.progress}</span>
+            <span role="status" {@attach follower.control}>{follower.progress}</span>
             <button type="button" class="btn_grey_black btn_small_thin" onclick={() => follower.stop()}><span>Stop</span></button>
         {:else}
             {#if marked > 0}
