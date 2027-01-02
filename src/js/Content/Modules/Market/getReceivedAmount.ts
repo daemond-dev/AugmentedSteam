@@ -36,3 +36,8 @@ export default function getReceivedAmount(paid: number): number {
     }
     return toValidPrice(received);
 }
+
+/** What the buyer pays when it's put up for sale at this price. Steam's fees leave out some prices, like $0.45, those become a lower one. */
+export function getListedPrice(paid: number): number {
+    return getPaid(getReceivedAmount(paid));
+}

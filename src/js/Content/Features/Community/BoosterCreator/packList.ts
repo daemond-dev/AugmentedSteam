@@ -99,7 +99,7 @@ export interface PackRow extends Pack {
     profitForAll: number|null, // every account crafts one and sells it to the bids, each copy to the best bid that's left. Null when the bids aren't known that far.
     nextBid: number|null, // the bid the second copy sells to when it's a lower one
     usualPrice: number|null, // what the next buyer should pay going by past sales, whatever it's listed for
-    listing: number|null, // the lowest one
+    listing: number|null, // the lowest one, only with that price
     buyProfit: number|null, // bought at the lowest listing and sold at the usual price, or at the next listing if that's lower. Null when that one isn't known.
     nextListing: number|null, // what's left after buying one, only when it's under the usual price
     isCheap: boolean, // listed far enough under the usual price, but the next listing isn't known
@@ -314,8 +314,10 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         : null;
     row.canBuyToSell = next !== null && (next === Infinity || getReceived(next) > listing);
     // The usual price is already the lowest of what people paid lately, so a falling price doesn't look cheap
-    if (listing > 0 && expected !== null && !isUnsure) {
+    if (expected !== null && !isUnsure) {
         row.usualPrice = expected;
+    }
+    if (listing > 0 && expected !== null && !isUnsure) {
         row.listing = listing;
         if (next !== null) {
             row.buyProfit = getResaleProfit(listing, expected, next);
@@ -425,6 +427,27 @@ export function getBidProfit({profit, otherProfit, ownBids}: PackRow): number|nu
     return ownBids.length > 0 ? otherProfit : profit;
 }
 
+/** What the one who buys it pays after fees, see getBidProfit */
+export function getBidReceived({received, otherBid, ownBids}: PackRow): number|null {
+    return ownBids.length === 0 ? received : otherBid ? getReceived(otherBid) : null;
+}
+
+/** Bought at the highest bid or at the lowest listing, and put up for sale */
+export interface Flip {
+    way: "bid"|"listing",
+    profit: number|null,
+    received: number|null,
+    cheaper: number|null // the listing that sells first when it's under the usual price, it's what the profit counts with
+}
+
+/** The way that leaves more. The listing can be bought right away, but only counts when that makes a profit. */
+export function getFlip({flipProfit, buyProfit, listPrice, listReceived, listing, usualPrice, nextListing}: PackRow): Flip {
+    if (buyProfit !== null && buyProfit > Math.max(0, flipProfit ?? 0)) {
+        return {way: "listing", profit: buyProfit, received: buyProfit + listing!, cheaper: nextListing};
+    }
+    return {way: "bid", profit: flipProfit, received: listReceived, cheaper: listPrice !== null && usualPrice !== null && listPrice < usualPrice ? listPrice : null};
+}
+
 export type PackView = "craft"|"flip"|"open";
 
 const ThinSteps = 2;
@@ -436,9 +459,10 @@ export function isThinProfit(profit: number|null, cost: number|null, priceStep: 
 }
 
 /** The profits of a view, each with what's paid to get it */
-function getProfits({profit, listProfit, cost, flipProfit, bid, buyProfit, listing, openProfit, openCost}: PackRow, view: PackView): Array<[profit: number|null, cost: number|null]> {
+function getProfits(row: PackRow, view: PackView): Array<[profit: number|null, cost: number|null]> {
+    const {listProfit, cost, flipProfit, bid, buyProfit, listing, openProfit, openCost} = row;
     switch (view) {
-        case "craft": return [[profit, cost], [listProfit, cost]];
+        case "craft": return [[getBidProfit(row), cost], [listProfit, cost]];
         case "flip": return [[flipProfit, bid], [buyProfit, listing]];
         case "open": return [[openProfit, openCost]];
     }
@@ -526,7 +550,18 @@ export function getSetSize({gems}: Pack): number {
 }
 
 export type SortColumn = "name"|"gems"|"cost"|"forSale"|"wanted"|"sold"|"received"|"profit"|"listProfit"
-    |"bid"|"listPrice"|"listReceived"|"flipProfit"|"openCost"|"openReceived"|"openBidLimit"|"openProfit";
+    |"bid"|"usualPrice"|"listReceived"|"flipProfit"|"openCost"|"openReceived"|"openBidLimit"|"openProfit";
+
+/** What the list shows in a column, that isn't always the number of the row itself */
+function getShown(row: PackRow, column: SortColumn): string|number|null {
+    switch (column) {
+        case "profit": return getBidProfit(row);
+        case "received": return getBidReceived(row);
+        case "flipProfit": return getFlip(row).profit;
+        case "listReceived": return getFlip(row).received;
+        default: return row[column];
+    }
+}
 
 /** What isn't known goes last in both directions, equal ones keep their order */
 export function sortRows(rows: PackRow[], column: SortColumn, isDescending: boolean): PackRow[] {
@@ -539,7 +574,7 @@ export function sortRows(rows: PackRow[], column: SortColumn, isDescending: bool
             : direction * ((a.sold ?? 0) - (b.sold ?? 0) || (a.soldRecently ?? 0) - (b.soldRecently ?? 0)));
     }
     return [...rows].sort((a, b) => {
-        const [x, y] = [a[column], b[column]];
+        const [x, y] = [getShown(a, column), getShown(b, column)];
         if (x === null || y === null) {
             return Number(x === null) - Number(y === null);
         }

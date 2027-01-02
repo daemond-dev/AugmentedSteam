@@ -2,19 +2,23 @@ import {mount, unmount} from "svelte";
 import self_ from "./FSellItem.svelte";
 import type {InventoryItem} from "@Background/Modules/Inventory/_types";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+import {OrdersChanged} from "@Content/Features/Community/Market/FBuyOrders";
 import type CMarket from "@Content/Features/Community/Market/CMarket";
 import {MarketPage} from "@Content/Features/Community/Market/CMarket";
+import BadgeVisits, {getPlainHash} from "@Content/Modules/Community/BadgeVisits";
 import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import {hasKnownFees} from "@Content/Modules/Market/profit";
+import Purchases, {type Purchase} from "@Content/Modules/Market/Purchases";
 import SelectorMap from "@Content/SelectorMap";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
 
 export interface OwnCopies {
     item: InventoryItem|null,
-    loadedAt: number
+    loadedAt: number,
+    bought: Purchase[] // since then, for certain
 }
 
 /**
@@ -44,6 +48,7 @@ export default class FSellItem extends Feature<CMarket> {
                 this.#load().catch(e => console.error(e));
             }
         });
+        window.addEventListener(OrdersChanged, () => this.#updateBought().catch(e => console.error(e)));
     }
 
     #getSteamButton(): HTMLElement|null {
@@ -58,7 +63,30 @@ export default class FSellItem extends Feature<CMarket> {
         }
         const {items, loadedAt} = await InventoryApiFacade.getItems(steamId, refresh);
         const hash = this.#hash;
-        return {item: items.find(item => item.hash === hash) ?? null, loadedAt};
+        return {item: items.find(item => item.hash === hash) ?? null, loadedAt, bought: hash === null ? [] : await this.#getBought(hash, loadedAt)};
+    }
+
+    async #getBought(hash: string, loadedAt: number): Promise<Purchase[]> {
+        const {steamId} = this.context.user;
+        // A badge page without the card was open later, so the copies from before that are gone
+        const missingAt = (await BadgeVisits.getMissingTimes(steamId, parseInt(hash)))[getPlainHash(hash)] ?? 0;
+        return (await Purchases.get(steamId)).filter(({marketHash, at, isCertain}) =>
+            isCertain && marketHash === hash && at > Math.max(loadedAt, missingAt)
+        );
+    }
+
+    /** Leaves the items alone, reading those can load them */
+    async #updateBought(): Promise<void> {
+        const hash = this.#hash;
+        const copies = this.#copies;
+        if (hash === null || !copies) {
+            return;
+        }
+        const bought = await this.#getBought(hash, copies.loadedAt);
+        if (copies === this.#copies) {
+            this.#copies = {...copies, bought};
+            this.#mounted?.component["update"](this.#copies);
+        }
     }
 
     async #load(refresh: boolean = false): Promise<void> {

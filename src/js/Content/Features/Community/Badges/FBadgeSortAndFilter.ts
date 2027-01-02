@@ -10,10 +10,15 @@ import AlertDialog from "@Core/Modals/AlertDialog";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
 import {
-    type BadgeListState, type BadgeOrder, getBadgeKey, getListState, keepInPlace, keepPlaceInMemory, SavedPages, saveListState
+    type BadgeListState, type BadgeOrder, getBadgeKey, getListState, getShowOthers, keepInPlace, keepPlaceInMemory, SavedPages, saveListState, saveShowOthers
 } from "@Content/Features/Community/Badges/badgeListState";
 import {BadgeFilters} from "@Content/Features/Community/Badges/badgeFilters.svelte";
-import {getCollected, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
+import {getCollected, isWanted} from "@Content/Features/Community/Badges/badgeRows";
+
+/** Finished badges have nothing to buy, so the user doesn't want them in these orders. They can still tick them. */
+function isForUnfinished(order: BadgeOrder|null): boolean {
+    return order === "cost" || order === "remain";
+}
 
 export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
@@ -36,7 +41,8 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         const state = this.context.myProfile ? getListState() : null;
         this.#order = state?.order ?? null;
         this.#filters.onlyDrops = state?.onlyDrops ?? false;
-        this.#filters.showFinished = state?.showFinished ?? this.#order !== "cost";
+        this.#filters.showFinished = state?.showFinished ?? !isForUnfinished(this.#order);
+        this.#filters.hasOthers = this.context.hasUnloadedPages;
         this.#addSort();
         await this.#addFilter();
         this.#addViewOptions();
@@ -59,6 +65,8 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         SavedPages.clearOld().catch(e => console.error(e));
         if (state) {
             this.#restore(state).catch(e => console.error(e)).finally(() => isRestoring = false);
+        } else if (getShowOthers()) {
+            this.context.addSavedPages().catch(e => console.error(e));
         }
     }
 
@@ -91,10 +99,9 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         }
     }
 
-    /** Finished badges have nothing to buy, so the user doesn't want them in the order of the costs. They can still tick them. */
     #choose(order: BadgeOrder): void {
-        if ((order === "cost") !== (this.#order === "cost")) {
-            this.#filters.showFinished = order !== "cost";
+        if (isForUnfinished(order) !== isForUnfinished(this.#order)) {
+            this.#filters.showFinished = !isForUnfinished(order);
         }
         this.#sort(order);
         this.#applyFilters();
@@ -130,7 +137,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 onoutbid: () => this.#choose("outbid"),
                 oncost: () => this.#loadPages(true).then(() => this.#choose("cost")),
                 ondrops: () => this.#loadPages().then(() => this.#choose("drops")),
-                onremain: () => this.#loadPages().then(() => this.#choose("remain"))
+                onremain: () => this.#loadPages(true).then(() => this.#choose("remain"))
             }
         });
 
@@ -146,7 +153,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     /** Only the badges that are on the page now, the others aren't worth a request for each page */
     #sortOutbid(): void {
-        this.#sortBadgeRows(-1, node => Number(node.classList.contains("as-bids-outbid")));
+        this.#sortBadgeRows(-1, ({dataset}) => dataset.asBids === "outbid" ? 2 : Number(dataset.asBids === "maybe"));
     }
 
     #sortBadgeRows(direction: -1|1, nodeValue: (node: HTMLElement) => number): void {
@@ -188,10 +195,12 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 filters,
                 isOwnProfile: this.context.myProfile,
                 onchange: () => this.#changeFilters().catch(e => console.error(e)),
-                onpages: () => this.#loadPages(true)
+                ondrops: () => this.#changeDrops().catch(e => console.error(e)),
+                onothers: () => this.#changeOthers().catch(e => console.error(e))
             }
         });
 
+        this.context.pageUpdateEvent.subscribe(() => this.#updateOthers());
         for (const event of [this.context.pageUpdateEvent, this.context.marketsUpdateEvent, this.context.outlinesUpdateEvent]) {
             event.subscribe(() => this.#applyFilters());
         }
@@ -201,13 +210,35 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     }
 
     async #changeFilters(): Promise<void> {
-        const {onlyDrops, showClosed, showCovered} = this.#filters;
+        const {showClosed, showCovered} = this.#filters;
         this.#applyFilters();
         await LocalStorage.set("show_closed_badges", showClosed);
         await LocalStorage.set("hide_covered_badges", !showCovered);
-        if (onlyDrops) {
+    }
+
+    async #changeDrops(): Promise<void> {
+        this.#applyFilters();
+        if (this.#filters.onlyDrops) {
             await this.#loadPages(); // does nothing when they're all in the list
         }
+    }
+
+    async #changeOthers(): Promise<void> {
+        if (this.#filters.showOthers) {
+            await this.#loadPages(true);
+            if (this.#order) {
+                this.#sort(this.#order);
+            }
+        } else {
+            this.context.removePages();
+        }
+        this.#updateOthers(); // also when a page didn't load
+        saveShowOthers(this.#filters.showOthers);
+    }
+
+    /** Some orders bring in the other pages as well */
+    #updateOthers(): void {
+        this.#filters.showOthers = this.context.addedPages.length > 0;
     }
 
     async #countRequests(): Promise<void> {
@@ -228,7 +259,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             row.classList.toggle("as-has-drops", this.#hasDrops(row));
             const isClosed = row.classList.contains("as-closed-badge");
             const isCovered = row.classList.contains("as-bids-highest");
-            const isFinished = !isUnfinished(row);
+            const isFinished = !isWanted(row);
             row.classList.toggle("as-finished-badge", isFinished);
             finished += Number(isFinished);
             closed += Number(isClosed);

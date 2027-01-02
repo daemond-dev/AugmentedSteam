@@ -23,8 +23,8 @@
     let isSending: boolean = $state(false);
 
     const selected = $derived(items.filter(({hash}) => selection.has(hash)));
-    // Nothing but packs can be sent, and only the copies that can be traded
-    const packs = $derived(selected.some(({type}) => type !== ItemType.BoosterPack) ? [] : selected.flatMap(({hash, assets}) => {
+    // Only packs can be sent, and only the copies that can be traded
+    const packs = $derived(selected.filter(({type}) => type === ItemType.BoosterPack).flatMap(({hash, assets}) => {
         const copies = Math.min(selection.get(hash)!, assets.filter(({isTradable}) => isTradable).length);
         return copies > 0 ? [{hash, count: copies}] : [];
     }));
@@ -47,7 +47,7 @@
         <button type="button" class="btn_darkblue_white_innerfade btn_medium" class:btn_disabled={isWaiting} aria-disabled={isWaiting} onclick={() => onreview("sell")}><span>Review sale</span></button>
         <button type="button" class="btn_darkblue_white_innerfade btn_medium" class:btn_disabled={isWaiting} aria-disabled={isWaiting} onclick={() => onreview("gems")}><span>Review gems</span></button>
         {#if canSend}
-            <button type="button" class="btn_darkblue_white_innerfade btn_medium" aria-expanded={isSending} onclick={() => isSending = !isSending}><span>Send to account</span></button>
+            <button type="button" class="btn_darkblue_white_innerfade btn_medium" aria-expanded={isSending} onclick={() => isSending = !isSending}><span>Send {packCount.toLocaleString("en-US")} {packCount === 1 ? "pack" : "packs"} to account</span></button>
         {/if}
     </div>
     {#if canSend && isSending}

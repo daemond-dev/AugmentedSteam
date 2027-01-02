@@ -1,9 +1,10 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
-import getCardAverage, {getMiddle, isHighPrice, MinToCompare} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import getCardAverage, {getMiddle} from "@Content/Features/Community/BoosterCreator/cardAverage";
 import {countCopies} from "@Content/Features/Community/Inventory/ManageItems/itemList";
 import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
 import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
-import {getCurrent} from "@Content/Modules/Market/bidPrice";
+import {getReceivedFor} from "@Content/Features/Community/BoosterCreator/packList";
+import {getCurrent, getTopCopies} from "@Content/Modules/Market/bidPrice";
 import {canBeBid} from "@Content/Modules/Market/OwnAccounts";
 import {getReceived} from "@Content/Modules/Market/profit";
 import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
@@ -25,6 +26,7 @@ export interface OwnedPack {
         received: number,
         wanted: number|null, // at any price
         atPrice: number|null, // copies wanted at this price
+        next: number|null, // the next lower price
         isOwn: boolean, // one of the user's accounts ordered it for this price
     }|null|undefined,
     outdatedBidAt: number|null, // when a bid was loaded that can't be right anymore, it counts as not loaded
@@ -78,7 +80,8 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
             price: saved.amount,
             received: getReceived(saved.amount),
             wanted: saved.wanted ?? null,
-            atPrice: saved.bidSteps?.[0]?.[1] ?? null,
+            atPrice: getTopCopies(saved),
+            next: getTopCopies(saved) === null ? null : saved.bidSteps?.[1]?.[0] ?? null,
             isOwn: orders.some(order => canBeBid(order, saved))
         };
     }
@@ -105,9 +108,7 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
     let cardSales: string[] = [];
     if (game) {
         const middle = getMiddle(game.cards.map(({price}) => price));
-        cardSales = game.cards
-            .filter(({hash, price}) => recent[hash] && (game.cards.length < MinToCompare || isHighPrice(price, middle)))
-            .map(({hash}) => hash);
+        cardSales = average?.checked ?? [];
         pack.loadedAt.cards = game.loadedAt;
         pack.loadedAt.cardSales = getOldest(cardSales.map(hash => recent[hash]!.loadedAt));
         pack.open = average && {
@@ -119,31 +120,41 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
         };
     }
 
-    // The user's own order isn't a buyer
-    const selling = [pack.bid && !pack.bid.isOwn ? pack.bid.received : null, pack.listReceived].filter(amount => amount !== null);
+    // For all copies that can be sold, the highest bid often wants one
+    const copies = Math.max(1, pack.sellable);
     const options: Array<[PackOption, number]> = [];
-    if (pack.bid && !pack.bid.isOwn) {
-        options.push(["bid", pack.bid.received]);
+    let bidLimit = 0; // what the bids bring at most, when they aren't known that far
+    // The user's own order isn't a buyer
+    if (saved && pack.bid && !pack.bid.isOwn) {
+        const total = copies === 1 ? pack.bid.received : saved.bidSteps ? getReceivedFor(saved.bidSteps, copies) : null;
+        if (total === null) {
+            bidLimit = pack.bid.received * copies;
+        } else {
+            options.push(["bid", total]);
+        }
     }
     if (pack.listReceived !== null) {
-        options.push(["list", pack.listReceived]);
+        options.push(["list", pack.listReceived * copies]);
     }
+    const selling = Math.max(0, ...options.map(([, amount]) => amount));
     if (pack.open) {
-        options.push(["open", pack.open.received]);
+        options.push(["open", pack.open.received * copies]);
     }
     options.sort((a, b) => b[1] - a[1]);
     const [first] = options;
-    const next = Math.max(options[1]?.[1] ?? 0, pack.listLimit ?? 0); // it could still bring as much as the lowest listing
-    if (average && Math.round(average.highest * CardsPerBooster) > Math.max(0, ...selling)) {
+    const next = Math.max(options[1]?.[1] ?? 0, (pack.listLimit ?? 0) * copies, bidLimit); // it could still bring as much as the lowest listing
+    if (average && Math.round(average.highest * CardsPerBooster) * copies > Math.max(selling, bidLimit)) {
         pack.checkable = average.unchecked;
         pack.cardSales = cardSales;
     }
     // A bid that isn't loaded can be as high as the lowest listing, and with nobody selling one it can be anything
-    const mostFromBid = pack.bid !== undefined ? 0 : pack.listing ? getReceived(pack.listing.price) : Infinity;
-    const canCardsBeatIt = first?.[0] !== "open" && pack.checkable.length > 0;
-    if (first && next > 0 && first[1] > next && first[1] >= mostFromBid && pack.open !== undefined && !canCardsBeatIt) {
+    const mostFromBid = pack.bid !== undefined ? 0 : pack.listing ? getReceived(pack.listing.price) * copies : Infinity;
+    // Sales that aren't loaded can make opening it worth more, or a lot less
+    const canCardsChangeIt = pack.checkable.length > 0
+        && (first?.[0] !== "open" || Math.round(average!.lowest * CardsPerBooster) * copies <= next);
+    if (first && next > 0 && first[1] > next && first[1] >= mostFromBid && pack.open !== undefined && !canCardsChangeIt) {
         pack.best = first[0];
-        pack.isFromHighCard = first[0] === "open" && pack.open!.typical <= next;
+        pack.isFromHighCard = first[0] === "open" && pack.open!.typical * copies <= next;
     }
     return pack;
 }

@@ -27,13 +27,13 @@
         if (!bid) {
             return {value: bid === null ? "Nobody is bidding" : "Not loaded", isKnown: false, notes: [getAge("Bid", loadedAt.bid)]};
         }
-        const {price, received, wanted, atPrice, isOwn} = bid;
+        const {price, received, wanted, atPrice, next, isOwn} = bid;
         return {
             value: format(received),
             isKnown: true,
             notes: [
                 `Bid ${format(price)}${wanted === null ? "" : `, ${count(wanted)} wanted`}`,
-                atPrice !== null && atPrice < pack.copies ? `Only ${count(atPrice)} wanted at that price` : "",
+                atPrice !== null && atPrice < pack.copies ? `Only ${count(atPrice)} wanted at that price${next === null ? "" : `, the next bid is ${format(next)}`}` : "",
                 isOwn ? "May be your own buy order" : "",
                 getAge("Bid", loadedAt.bid)
             ]

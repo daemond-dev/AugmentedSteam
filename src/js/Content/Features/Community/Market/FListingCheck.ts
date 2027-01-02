@@ -37,6 +37,7 @@ interface Listing {
 
 export interface ListingsSummary {
     count: number, // on this page of the list
+    hasOtherPages: boolean, // the list has more than these
     outpriced: number,
     unchecked: number,
     unclear: number, // the cheaper copy can be the user's
@@ -146,7 +147,7 @@ export default class FListingCheck extends Feature<CMarket> {
         const games = new Map(details);
         const now = Date.now();
 
-        const summary: ListingsSummary = {count: listings.length, outpriced: 0, unchecked: 0, unclear: 0, hasUnseen: false, checkedAt: null, outdated: []};
+        const summary: ListingsSummary = {count: listings.length, hasOtherPages: (count ?? 0) > rows, outpriced: 0, unchecked: 0, unclear: 0, hasUnseen: false, checkedAt: null, outdated: []};
         for (const {row, price, listedAt} of listings) {
             const {appid, marketHash} = row;
             const isSteam = appid === CommunityAppid;

@@ -6,8 +6,12 @@ import WalletFees from "@Content/Modules/Market/WalletFees";
 /** "lowest" is the same as the highest bid, "above" is one step over it */
 export type BidType = "lowest"|"above";
 
+/** "smart" is one of the two for each item, see getSmartBid */
+export type BidChoice = BidType|"smart";
+
 /** Hash of the page to buy several items, FMultibuyBids fills in the bids when it's there */
-export const BidHashes: Record<BidType, string> = {
+export const BidHashes: Record<BidChoice, string> = {
+    smart: "#as-bid-smart",
     lowest: "#as-bid-lowest",
     above: "#as-bid-above"
 };
@@ -24,6 +28,12 @@ export function getBidPrice({amount, currency}: TMarketBid, type: BidType): numb
         return Math.max(3 * step, WalletFees.lowestPrice); // Steam doesn't accept orders under $0.03
     }
     return amount + (type === "above" ? step : 0);
+}
+
+/** Copies wanted at the highest bid, null when that isn't known */
+export function getTopCopies({amount, bidSteps}: Pick<TMarketBid, "amount"|"bidSteps">): number|null {
+    const [first] = bidSteps ?? [];
+    return first?.[0] === amount ? first[1] : null;
 }
 
 /**

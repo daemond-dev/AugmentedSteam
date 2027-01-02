@@ -14,21 +14,26 @@ export function getSpeedAge(salesPerDay: number|null): number {
         : StaleAges.slow;
 }
 
-export type GetStaleAge = (marketHash: string) => number;
+/** Sales a day, null when nothing says how often the item sells */
+export type GetSalesRate = (marketHash: string) => number|null;
 
 /**
  * For every item of a game, from sales that were loaded for something else. Sends nothing.
  * How often an item sells changes slowly, so old sales are as good as new ones here.
  */
-export async function getStaleAges(appid: number): Promise<GetStaleAge> {
+export async function getSalesRates(appid: number): Promise<GetSalesRate> {
     const [histories, counts] = await Promise.all([LocalStorage.get("sales_history"), LocalStorage.get("sold_counts")]);
     return marketHash => {
         const key = `${appid}/${marketHash}`;
         const history = histories?.[key];
-        if (history) {
-            return getSpeedAge(history.longCount / HistoryDays);
-        }
         // One day without a sale says little
-        return getSpeedAge(counts?.[key]?.data || null);
+        return history ? history.longCount / HistoryDays : counts?.[key]?.data || null;
     };
+}
+
+export type GetStaleAge = (marketHash: string) => number;
+
+export async function getStaleAges(appid: number): Promise<GetStaleAge> {
+    const getRate = await getSalesRates(appid);
+    return marketHash => getSpeedAge(getRate(marketHash));
 }

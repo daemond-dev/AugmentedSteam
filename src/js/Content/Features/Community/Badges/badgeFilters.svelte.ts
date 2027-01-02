@@ -3,7 +3,9 @@ export class BadgeFilters {
     onlyDrops: boolean = $state(false);
     showCovered: boolean = $state(true); // the user has the highest bid on every missing card
     showClosed: boolean = $state(false);
-    showFinished: boolean = $state(true); // without cards for the next level, so there is nothing to buy
+    showFinished: boolean = $state(true); // without cards for the next level or bids on them, so there is nothing to buy
+    showOthers: boolean = $state(false); // the badges of the other pages are in the list
+    hasOthers: boolean = $state(false); // there are other pages
     covered: number = $state(0);
     closed: number = $state(0);
     finished: number = $state(0);

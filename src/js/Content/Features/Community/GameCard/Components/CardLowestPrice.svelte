@@ -2,6 +2,7 @@
     import {L} from "@Core/Localization/Localization";
     import {__badge_searchInMarket, __loading, __lowestPrice} from "@Strings/_strings";
     import {untrack} from "svelte";
+    import {getTopCopies} from "@Content/Modules/Market/bidPrice";
     import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
@@ -112,7 +113,7 @@
         <span class="for-sale"><span>For sale:</span> {forSale.toLocaleString("en-US")}</span>
     {/if}
     {#if card.bid?.wanted !== undefined}
-        <span class="for-sale"><span>Wanted:</span> {card.bid.wanted.toLocaleString("en-US")}</span>
+        <span class="for-sale"><span>{getTopCopies(card.bid) === null ? "Wanted:" : "Wanted in total:"}</span> {card.bid.wanted.toLocaleString("en-US")}</span>
     {/if}
 {/if}
 {#if saved !== null}

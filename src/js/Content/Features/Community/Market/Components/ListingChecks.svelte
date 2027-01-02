@@ -21,9 +21,9 @@
         if (!summary) {
             return "";
         }
-        const {count, outpriced, unchecked, unclear, checkedAt} = summary;
+        const {count, hasOtherPages, outpriced, unchecked, unclear, checkedAt} = summary;
         const now = Date.now(); // the summary is made again every minute
-        const listings = `${count.toLocaleString("en-US")} ${count === 1 ? "listing" : "listings"}`;
+        const listings = `${count.toLocaleString("en-US")} ${count === 1 ? "listing" : "listings"}${hasOtherPages ? " on this page" : ""}`;
         if (unchecked === count) {
             return `${listings}, none checked yet.`;
         }

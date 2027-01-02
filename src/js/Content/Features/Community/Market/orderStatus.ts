@@ -1,5 +1,6 @@
 import type {StatusLine} from "@Content/Features/Community/Market/ownRows";
 import Price from "@Content/Modules/Currency/Price";
+import {getTopCopies} from "@Content/Modules/Market/bidPrice";
 import {formatAge, isOld, isStale, ListAge} from "@Content/Modules/Market/age";
 import {isPackHash, type CheckedOrder} from "@Content/Modules/Market/orderCheck";
 import {formatPackPrice} from "@Content/Modules/Market/packPrice";
@@ -66,5 +67,7 @@ export default function getOrderStatus(checked: CheckedOrder, now: number): Stat
     // One that was placed after the bid was loaded isn't part of it, so that bid is somebody else's
     const isNewer = bid.amount === price && (order.placedAt ?? 0) > bid.loadedAt;
     const isShared = isNewer || (top?.[0] === price && top[1] > quantity);
-    return [{text: `${isShared ? "Same as the highest bid" : "Highest bid"}${age}`, type: isShared || isStale(bid, now) ? undefined : "good"}, ...notes];
+    const wanted = isShared ? getTopCopies(bid) : null;
+    const queue = wanted === null ? "" : `, ${wanted.toLocaleString("en-US")} wanted at it`;
+    return [{text: `${isShared ? "Same as the highest bid" : "Highest bid"}${age}${queue}`, type: isShared || isStale(bid, now) ? undefined : "good"}, ...notes];
 }

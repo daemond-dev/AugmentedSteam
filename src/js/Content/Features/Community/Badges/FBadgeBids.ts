@@ -5,7 +5,7 @@ import findCards, {canPrice, type BadgeRow} from "@Content/Features/Community/Ba
 import getBadgeCost, {type BadgeCost} from "@Content/Features/Community/Badges/badgeCost";
 import getDuplicates, {type BadgeDuplicates} from "@Content/Features/Community/Badges/badgeDuplicates";
 import checkBadge, {isCardName, isNormalCard, type BadgeBids} from "@Content/Features/Community/Badges/badgeBids";
-import {eachGameRow, getBadgeBar, getBadgeName, getCollected, isFoilBadge, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
+import {eachGameRow, getBadgeBar, getBadgeName, getCardIcon, getCollected, isFoilBadge, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import {SavedPages} from "@Content/Features/Community/Badges/badgeListState";
@@ -58,7 +58,7 @@ export interface BidsSummary {
         staleAt: number,
         canShow: boolean // their pages are saved, so showing them sends nothing
     })|null,
-    toRecord: AllCosts|null, // once the missing costs are loaded, null when the list has more pages
+    toRecord: AllCosts|null, // once all missing and old costs are loaded, null when the list has more pages
     unnamed: CardGame[], // with an order that can be for a background
     bids: number, // badges with bids
     outbid: number,
@@ -116,7 +116,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             return null;
         }
         const getIcons = (type: string) => Array.from(row.querySelectorAll<HTMLImageElement>(`.badge_progress_card.${type} img`))
-            .flatMap(img => (img.dataset.delayedImage ?? img.src).match(/\/economy\/image\/([^/?]+)/)?.[1] ?? []);
+            .flatMap(img => getCardIcon(img) ?? []);
         return {appid, ...cards, ownedIcons: getIcons("owned"), missingIcons: getIcons("unowned")};
     }
 
@@ -243,8 +243,8 @@ export default class FBadgeBids extends Feature<CBadges> {
                 if (gameOrders) {
                     result = checkBadge({orders: gameOrders, cards, getBid: hash => getItem(hash).bid, isCard: hash => isCard(hash, badge.size), others}, now);
                 }
-                // A finished badge without cards costs as much as the whole set, and nothing says the user wants it again
-                const isWanted = isUnfinished(row);
+                // A finished badge without cards costs as much as the whole set. Only bids say that the user wants it again.
+                const isWanted = isUnfinished(row) || result !== null;
                 if (isWanted) {
                     cost = getBadgeCost(cards, price ?? null, hash => this.#getPrice(getItem(hash).listing), getStaleAge, names[appid] ?? [], now);
                 }
@@ -299,8 +299,7 @@ export default class FBadgeBids extends Feature<CBadges> {
         }
         summary.bidsAt = this.#getRange(bidTimes);
         summary.costsAt = this.#getRange(costTimes);
-        // Without a cost the others get theirs first, and then there are still old ones
-        if (this.context.listPages && (summary.unpriced.length === 0 || summary.outdatedPrices.length === 0)) {
+        if (this.context.listPages) {
             const times = this.#getRange(current.map(({loadedAt}) => loadedAt));
             summary.toRecord = {
                 list: this.context.listPages,
@@ -374,7 +373,15 @@ export default class FBadgeBids extends Feature<CBadges> {
     }
 
     #mark(row: HTMLElement, bids: BadgeBids|null, cost: BadgeCost|null, duplicates: BadgeDuplicates|null): void {
-        this.#hasNewOutlines ||= row.classList.contains(Classes.highest) !== (bids?.state === "highest");
+        // To sort by, and because a badge with bids doesn't count as finished
+        const standing = bids && (bids.state ?? (bids.isMaybeOutbid ? "maybe" : ""));
+        this.#hasNewOutlines ||= row.classList.contains(Classes.highest) !== (bids?.state === "highest")
+            || (row.dataset.asBids === undefined) !== (standing === null);
+        if (standing === null) {
+            delete row.dataset.asBids;
+        } else {
+            row.dataset.asBids = standing;
+        }
         for (const [state, name] of Object.entries(Classes)) {
             row.classList.toggle(name, bids?.state === state);
         }
