@@ -44,7 +44,7 @@
             {#if pack.loading}
                 <span>{L(__loading)}</span>
             {:else if !pack.bid || pack.isOld}
-                <button type="button" class="btn_grey_grey btn_small_thin" onclick={() => bids.load(pack, true)}><span>{pack.error ? "Try again" : pack.bid ? "Show newer bid" : "Show bid"} (1 request)</span></button>
+                <button type="button" class="btn_grey_grey btn_small_thin" onclick={() => bids.load(pack, true)}><span>{pack.error ? "Try again" : pack.bid ? "Update bid" : "Show bid"} (1 request)</span></button>
             {/if}
             {#if pack.error}
                 <span role="alert">{pack.error}</span>
