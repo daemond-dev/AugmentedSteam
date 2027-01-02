@@ -1,5 +1,7 @@
 <script lang="ts">
+    import {getOneCardNote} from "@Content/Features/Community/BoosterCreator/cardAverage";
     import type {OwnedPack, PackOption} from "@Content/Features/Community/Inventory/ManageItems/packValues";
+    import Price from "@Content/Modules/Currency/Price";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import {MinSales} from "@Content/Modules/Market/SoldCounts";
@@ -61,16 +63,17 @@
         };
     }
 
-    function getOpen({open, checkable, isFromHighCard, loadedAt}: OwnedPack): Omit<Option, "key"|"title"> {
+    function getOpen({open, checkable, loadedAt}: OwnedPack): Omit<Option, "key"|"title"> {
         if (!open) {
             return {value: open === null ? "None of the cards are for sale" : "Not loaded", isKnown: false, notes: [getAge("Cards", loadedAt.cards)]};
         }
-        const {received, typical, listed, setSize, thin} = open;
+        const {received, oneCard, listed, setSize, thin} = open;
         return {
             value: format(received),
             isKnown: true,
             notes: [
-                isFromHighCard ? `One expensive card raises this. 3 typical cards bring ${format(typical)}.` : "",
+                oneCard ? getOneCardNote(oneCard, setSize ?? listed, amount => new Price(amount / 100).toString()) : "",
+                oneCard ? `${format(oneCard.received)} on average with that card` : "",
                 checkable.length > 0 ? `Past sales of ${count(checkable.length)} ${checkable.length === 1 ? "card" : "cards"} not loaded` : "",
                 setSize !== null && listed < setSize ? `Only ${listed} of ${setSize} cards for sale` : "",
                 thin > 0 ? `${thin} of ${listed} cards have 2 or fewer for sale` : "",

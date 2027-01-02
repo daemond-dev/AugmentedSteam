@@ -2,6 +2,7 @@ import type CGameCard from "@Content/Features/Community/GameCard/CGameCard";
 import Feature from "@Content/Modules/Context/Feature";
 import Price from "@Content/Modules/Currency/Price";
 import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
+import CardBidButtons from "@Content/Features/Community/GameCard/Components/CardBidButtons.svelte";
 import CardLowestPrice from "@Content/Features/Community/GameCard/Components/CardLowestPrice.svelte";
 import BadgeCompletion from "@Content/Features/Community/GameCard/Components/BadgeCompletion.svelte";
 import BoosterPackBid from "@Content/Features/Community/GameCard/Components/BoosterPackBid.svelte";
@@ -136,7 +137,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         if (CommunityUtils.userIsOwner(this.context.user)) {
             const target = document.querySelector(".badge_content.gamecard_details");
             if (target) {
-                badgeCompletion = mount(BadgeCompletion, {target}) as BadgeCompletion;
+                badgeCompletion = mount(BadgeCompletion, {target, props: {bids, prices: shown}}) as BadgeCompletion;
             }
         }
         // Below what the missing cards cost
@@ -169,8 +170,10 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 get pack() { return shown.view.pack; }
             }});
             mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
+            const isOwn = CommunityUtils.userIsOwner(this.context.user);
+            mount(CardBidButtons, {target, anchor, props: {bids, isOwn}});
             mount(CardMore, {target, anchor, props: {menu, appid: this.context.appid, isFoil: this.context.isFoil}});
-            mount(MissingCardBids, {target, props: {bids, menu, isOwn: CommunityUtils.userIsOwner(this.context.user)}});
+            mount(MissingCardBids, {target, props: {bids, isOwn}}); // on its own line
             mount(BoosterPackBid, {target, props: {
                 bids,
                 orders,
@@ -187,7 +190,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             }
         }
 
-        const costMap = new Map<string, Price|null>();
+        const costMap = new Map<string, {price: Price|null, card: CardBid}|null>();
 
         for (const node of document.querySelectorAll(".badge_card_set_card")) {
             const cardName = getCardName(node);
@@ -211,9 +214,9 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                     foils: this.context.isFoil ? foils : null,
                     isMissing: isUnowned,
                     isOwned: !isMissing(node),
-                    onprice: (price: Price|null) => {
+                    onprice: (price: Price|null, card: CardBid) => {
                         if (isUnowned && badgeCompletion) {
-                            costMap.set(cardName, price);
+                            costMap.set(cardName, {price, card});
                             badgeCompletion.update(costMap);
                         }
                     }

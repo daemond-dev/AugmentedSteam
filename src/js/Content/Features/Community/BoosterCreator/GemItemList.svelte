@@ -2,7 +2,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
-    import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
+    import LoadBar, {type Update} from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import {getBadgeUrl, getMarketUrl, PacksChanged, type Pack} from "@Content/Features/Community/BoosterCreator/packList";
     import getGemRows, {getMaxPrice, getUsualFoilGems, UsualMaxGems, type GemRow} from "@Content/Features/Community/BoosterCreator/gemList";
     import type {LoadTask} from "@Content/Modules/LoadJobs/types";
@@ -118,6 +118,19 @@
         now = Date.now();
     }
 
+    /** The games in the list whose prices have an age. Their gems stay the same. */
+    const newer = $derived.by((): Update|null => {
+        const list = shown.filter(({loadedAt}) => isOld(loadedAt, now));
+        const times = [...list.map(({loadedAt}) => loadedAt!), ...isSackOld ? [sack!.loadedAt] : []];
+        return times.length === 0 ? null : {
+            target: list.length > 0 ? `${countOf(list.length, "game")} in this list` : "gem price",
+            what: list.length > 0 ? "newer prices" : "gem price",
+            oldest: Math.min(...times),
+            tasks: getPriceTasks(list),
+            games: list.length
+        };
+    });
+
     function getTasks(step: string): LoadTask[] {
         if (step === "gem price") {
             return [{type: "sack"}];
@@ -134,7 +147,11 @@
             }
             return tasks;
         }
+        return getPriceTasks(toPrice);
+    }
 
+    function getPriceTasks(toPrice: GemRow[]): LoadTask[] {
+        const tasks: LoadTask[] = [];
         // The games with the dearest items first, so that those of one search have about the same limit
         const packGems = new Map(packs.map(pack => [pack.appid, pack.gems]));
         const missing = toPrice
@@ -212,7 +229,7 @@
     </p>
 </details>
 
-<LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} source="gemItems" {getTasks} games={toPrice.length} onchange={loadSaved} {onloaded}
+<LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} source="gemItems" {getTasks} games={toPrice.length} update={newer} onchange={loadSaved} {onloaded}
          note={unknown > 0 ? `No gem value for ${countOf(unknown, "item")}. Try again in half an hour.` : ""} bind:isLoading />
 
 <div class="bar">

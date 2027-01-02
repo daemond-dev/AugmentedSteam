@@ -29,7 +29,8 @@ export type LoadTask = {
     games: Array<{appid: number, hash: string, url: string}> // the hash of its pack, the page of its badge
 }|{
     type: "sales",
-    hash: string
+    hash: string,
+    newerThan?: number // the same as for a bid
 }|{
     type: "cards",
     games: CardGame[]

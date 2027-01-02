@@ -1,7 +1,7 @@
 <script lang="ts">
     import {restoreChoices, saveChoices} from "@Content/Features/Community/BoosterCreator/choices";
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
-    import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
+    import LoadBar, {type Update} from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import CardValues, {type CardGame, type PricedCard} from "@Content/Modules/Market/CardValues";
     import CraftPlan from "@Content/Features/Community/BoosterCreator/CraftPlan.svelte";
     import {isSoldWeekly} from "@Content/Features/Community/BoosterCreator/craftPlan";
@@ -25,7 +25,7 @@
     import getSmartBid, {formatSmartBid} from "@Content/Modules/Market/smartBid";
     import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
     import {getLoadError} from "@Content/Modules/Market/loadError";
-    import {FewListings} from "@Content/Features/Community/BoosterCreator/cardAverage";
+    import {FewListings, getOneCardNote} from "@Content/Features/Community/BoosterCreator/cardAverage";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import SoldCounts, {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
@@ -480,7 +480,7 @@
     const getBidTasks = (rows: PackRow[]): LoadTask[] => rows.map(({hash, needsStatus, outdatedBidAt}) => ({
         type: "bid", appid: CommunityAppid, hash, needsStatus, newerThan: outdatedBidAt ?? undefined, checksStatus: true, rememberMissing: true
     }));
-    const getSalesTasks = (hashes: string[]): LoadTask[] => hashes.map(hash => ({type: "sales", hash}));
+    const getSalesTasks = (hashes: string[], newerThan?: number): LoadTask[] => hashes.map(hash => ({type: "sales", hash, newerThan}));
     const getCardTasks = (batches: CardGame[][]): LoadTask[] => batches.map(games => ({type: "cards", games}));
 
     /** In the order they're sent. The packs that could make the most come first, so stopping early leaves those current. */
@@ -502,12 +502,61 @@
         }
     }
 
+    /** For the packs in the list, so its ticks and the search make it shorter. Everything with an age, whether it's stale or not. */
+    const newer = $derived.by((): Update|null => {
+        const list = matching.filter(({status, hash}) => status !== "closed" && status !== "not-found" && !notFound.has(hash));
+        const times: number[] = [];
+        const isAged = (time: number|null|undefined) => {
+            if (!isOld(time, now)) {
+                return false;
+            }
+            times.push(time!);
+            return true;
+        };
+        const forBids = new Set(view === "open"
+            ? list.filter(row => (row.openBid !== null && isAged(row.bidAt)) || (row.isBought && row.isListingFromBid && isAged(row.listingAt)))
+            : list.filter(row => (row.status === "checked" || row.status === "no-bids") && isAged(row.bidAt)));
+        const forPrices = list.filter(row => !forBids.has(row) && (view !== "open" || row.isBought) && isAged(row.listingAt));
+        const forCards = view === "open" ? list.filter(row => row.hasCards && isAged(row.cardsAt)) : [];
+        const getSales = (row: PackRow) => [
+            ...row.soldRecently !== null && (view !== "open" || row.openBid !== null) && isAged(row.salesAt) ? [row.hash] : [],
+            ...view === "open" ? (row.cards?.checked ?? []).filter(hash => isAged(recent[hash]?.loadedAt)) : []
+        ].filter(hash => !unreadable.has(hash));
+        const forSales = list.map(row => ({row, hashes: getSales(row)})).filter(({hashes}) => hashes.length > 0);
+        if (isSackOld) {
+            times.push(sack!.loadedAt);
+        }
+        // Not asked for again with the rest, or one that always fails would never let the list be done
+        const failed = [...new Set(view === "open" ? withDearCards.flatMap(({cardsToCheck}) => cardsToCheck) : missingSales.map(({hash}) => hash))]
+            .filter(hash => unreadable.has(hash));
+
+        const packCount = new Set([...forBids, ...forPrices, ...forCards, ...forSales.map(({row}) => row)]).size;
+        return times.length + failed.length === 0 ? null : {
+            target: packCount > 0 ? `${countOf(packCount, "pack")} in this list` : isSackOld ? "gem price" : "",
+            what: packCount > 0 ? "newer prices and sales" : isSackOld ? "gem price" : "sales",
+            oldest: times.length > 0 ? Math.min(...times) : null,
+            failed: failed.length > 0 ? `the sales of ${countOf(failed.length, view === "open" ? "card" : "pack")}` : "",
+            tasks: [
+                ...isSackOld ? [{type: "sack" as const}] : [],
+                ...getCardTasks(CardValues.getBatches(forCards.map(row => ({appid: row.appid, setSize: getSetSize(row)})))),
+                ...getBidTasks([...forBids]),
+                ...getPriceTasks(forPrices),
+                ...getSalesTasks([...new Set([...forSales.flatMap(({hashes}) => hashes), ...failed])], now - FreshAge)
+            ],
+            keepSack: forBids.size > 0
+        };
+    });
+
     /** @param skipped Items whose sales failed to load, or every click would ask for them again */
     async function onchange(skipped: string[]): Promise<void> {
         if (skipped.some(hash => !unreadable.has(hash))) {
             unreadable = new Set([...unreadable, ...skipped]);
         }
         await loadSaved();
+        const isMissing = (hash: string) => !recent[hash] || isOld(recent[hash].loadedAt, now);
+        if ([...unreadable].some(hash => !isMissing(hash))) { // another try worked
+            unreadable = new Set([...unreadable].filter(isMissing));
+        }
     }
 
     async function onloaded(): Promise<void> {
@@ -953,7 +1002,8 @@
                 Bids are only loaded for packs that could also profit when crafted. Open the market page for others.
             {:else if view === "open"}
                 A card listed far above its set, or with {FewListings} or fewer for sale, counts at the set's middle price at most until its sales are loaded.
-                Foil cards aren't counted. "Bid up to" is the most a bid can pay and still leave a profit.
+                A pack that only pays because of one expensive card counts without it.
+                "Bid up to", the most a bid can pay, never counts such a card. Foil cards aren't counted.
             {:else}
                 "{GemLabels[basis].profit}" sells to the highest bid.
                 "Profit if listed" uses recent sale prices, or the lowest listing if that's lower.
@@ -966,7 +1016,7 @@
         <p class="note gem-note">{getHeldNote()}</p>
     {/if}
 
-    <LoadBar {step} {what} {requests} {leftOut} delay={step?.endsWith("sales") ? SalesDelay : RequestDelay} source="packs" keepSack={step?.endsWith("bids")} {getTasks} {onchange} {onloaded} bind:isLoading
+    <LoadBar {step} {what} {requests} {leftOut} delay={step?.endsWith("sales") ? SalesDelay : RequestDelay} source="packs" keepSack={step?.endsWith("bids")} update={newer} getGame={appid => rows.find(row => row.appid === appid)?.name} {getTasks} {onchange} {onloaded} bind:isLoading
              note={view !== "open" && unchecked.length > 0 && (step === "prices" || step === "gem price") ? "Bids come next." : ""} />
 
     {#if view === "craft" && accounts.length > 0 && sack}
@@ -1120,6 +1170,9 @@
                             <td class="number" data-label="3 average cards">
                                 {#if row.cards}
                                     {@render packPrice(row.openReceived)}
+                                    {#if row.oneCard}
+                                        <div class="note">{getOneCardNote(row.oneCard, getSetSize(row), formatAmount)}</div>
+                                    {/if}
                                     <div class="note extra">Listed from {formatAmount(row.cards.low)} to {formatAmount(row.cards.high)}</div>
                                     {#if row.cards.listed < getSetSize(row)}
                                         <div class="note">{row.cards.listed} of {getSetSize(row)} cards for sale</div>
@@ -1212,6 +1265,9 @@
                             <td class="number" data-label="Profit" class:profit={(row.openProfit ?? 0) > 0 && !isProfitStale(row, "openProfit")} class:stale={row.openProfit !== null && isProfitStale(row, "openProfit")}>
                                 {#if row.openProfit !== null}
                                     {formatProfit(row.openProfit, currency)}
+                                    {#if row.oneCard && row.openCost !== null}
+                                        <div class="note">{formatProfit(row.oneCard.received - row.openCost, currency)} on average with that card</div>
+                                    {/if}
                                 {:else if row.status === "closed"}
                                     <span class="note">Can't be sold</span>
                                 {:else if row.cost === null}

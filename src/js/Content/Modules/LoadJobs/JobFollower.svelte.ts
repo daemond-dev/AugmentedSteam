@@ -1,5 +1,5 @@
 import {closeEnd, getJob, loads, registerControl, startLoadJob, stopLoadJob} from "@Content/Modules/LoadJobs/LoadJobs.svelte";
-import {getProgress, isFirst} from "@Content/Modules/LoadJobs/texts";
+import {addReason, getProgress, isFirst} from "@Content/Modules/LoadJobs/texts";
 import type {LoadJob, LoadSource, LoadTask, NewLoadJob} from "@Content/Modules/LoadJobs/types";
 import {getReloadMessage} from "@Content/Modules/Market/loadError";
 import OtherAccountError from "@Content/Modules/Market/OtherAccountError";
@@ -173,7 +173,7 @@ export default class JobFollower {
     #showEnd(job: LoadJob): void {
         const {id, end} = job;
         if (end?.reason === "failed") {
-            this.error = this.#options.getFailure(new Error(end.cause ?? ""), job);
+            this.error = addReason(this.#options.getFailure(new Error(end.cause ?? ""), job), end.cause);
         } else if (end?.reason === "limited") {
             SteamQueue.getLimitedUntil()
                 .then(until => this.limit = until === null ? null : new RateLimitError(until).message)

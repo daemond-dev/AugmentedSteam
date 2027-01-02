@@ -187,8 +187,9 @@ export default class SoldCounts {
     /**
      * The sales of the last 30 and 90 days as well, for the same one request. Steam only gives them to someone who is signed in.
      * They're saved under their own key. The count of 24 hours stays current for an hour, and also says how often the item sells.
+     * @param options.newerThan Ignores what was loaded then or before, also when it isn't stale
      */
-    static async loadRecent(appid: number, marketHash: string, options: QueueOptions = {}): Promise<void> {
+    static async loadRecent(appid: number, marketHash: string, {newerThan = 0, ...options}: {newerThan?: number} & QueueOptions = {}): Promise<void> {
         await SteamQueue.run(
             async () => {
                 await this.requestHistory(appid, marketHash);
@@ -196,7 +197,10 @@ export default class SoldCounts {
             },
             {
                 ...options,
-                getSaved: async () => ((await this.getAllRecent(appid))[marketHash]?.staleAt ?? 0) > Date.now() ? {} : null
+                getSaved: async () => {
+                    const {loadedAt = 0, staleAt = 0} = (await this.getAllRecent(appid))[marketHash] ?? {};
+                    return staleAt > Date.now() && loadedAt > newerThan ? {} : null;
+                }
             }
         );
     }

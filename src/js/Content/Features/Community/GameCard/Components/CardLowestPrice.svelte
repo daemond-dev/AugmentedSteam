@@ -26,7 +26,7 @@
         foils: FoilGems|null, // on the page of the foil badge
         isMissing: boolean,
         isOwned: boolean, // neither for a card the page calls owned without having a copy, like all cards of a finished badge
-        onprice: (price: Price|null) => void // null when none are for sale
+        onprice: (price: Price|null, card: CardBid) => void // null when none are for sale
     }
 
     let {
@@ -85,7 +85,7 @@
 
     $effect(() => {
         if (card) {
-            onprice(price);
+            onprice(price, card);
         }
     });
 </script>

@@ -1,12 +1,12 @@
 <script lang="ts">
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
-    import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
+    import LoadBar, {type Update} from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import PackOptions from "@Content/Features/Community/Inventory/ManageItems/PackOptions.svelte";
     import type {Selection} from "@Content/Features/Community/Inventory/ManageItems/bulk";
     import type {OwnedPack} from "@Content/Features/Community/Inventory/ManageItems/packValues";
     import {type BadgeLevelMap, MaxLevel} from "@Content/Modules/Community/BadgeLevels";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
-    import {isStale} from "@Content/Modules/Market/age";
+    import {FreshAge, isOld, isStale} from "@Content/Modules/Market/age";
     import CardValues from "@Content/Modules/Market/CardValues";
     import type {LoadTask} from "@Content/Modules/LoadJobs/types";
     import {PacksPerSearch} from "@Content/Modules/Market/ItemPrices";
@@ -69,10 +69,11 @@
     const toBatches = (list: OwnedPack[]) => CardValues.getBatches(list.map(({item: {appid}}) => ({appid, setSize: setSizes.get(appid) ?? UsualSetSize})));
     const cardBatches = $derived(toBatches(packs.filter(({open}) => open === undefined)));
     const withoutBid = $derived(packs.filter(({item, bid}) => bid === undefined && !market.missing.has(item.hash)));
-    const hashesWithoutSales = $derived([...new Set(packs.flatMap(({item, listing, soldLong, checkable, open}) => [
+    const allWithoutSales = $derived([...new Set(packs.flatMap(({item, listing, soldLong, checkable, open}) => [
         ...soldLong === null && listing ? [item.hash] : [],
         ...open && !needsNewer(market.cards.get(item.appid)) ? checkable : [] // old prices are loaded again before any sales
-    ]))].filter(hash => !unreadable.has(hash)));
+    ]))]);
+    const hashesWithoutSales = $derived(allWithoutSales.filter(hash => !unreadable.has(hash)));
     const oldBids = $derived(getStale(
         packs.filter(({bid, item}) => bid !== undefined && !market.missing.has(item.hash)),
         ({item}) => market.bids[item.hash]
@@ -121,7 +122,7 @@
     }
 
     const toCardTasks = (batches: ReturnType<typeof toBatches>): LoadTask[] => batches.map(games => ({type: "cards", games}));
-    const toSalesTasks = (hashes: string[]): LoadTask[] => hashes.map(hash => ({type: "sales", hash}));
+    const toSalesTasks = (hashes: string[], newerThan?: number): LoadTask[] => hashes.map(hash => ({type: "sales", hash, newerThan}));
 
     /** Packs Steam doesn't know are saved as missing, so they aren't asked for again today */
     function toBidTasks(list: OwnedPack[]): LoadTask[] {
@@ -142,6 +143,37 @@
             default: return [];
         }
     }
+
+    /** Everything with an age, whether it's stale or not */
+    const newer = $derived.by((): Update|null => {
+        if (!canCompare || !currency) {
+            return null;
+        }
+        const times: number[] = [];
+        const isAged = (time: number|null|undefined) => {
+            if (!isOld(time, now)) {
+                return false;
+            }
+            times.push(time!);
+            return true;
+        };
+        const known = packs.filter(({item}) => !market.missing.has(item.hash));
+        const forBids = known.filter(({bid, item}) => bid !== undefined && isAged(market.bids[item.hash]?.loadedAt));
+        const forPrices = known.filter(pack => !forBids.includes(pack) && isAged(pack.loadedAt.listing)
+            && (market.packs.get(pack.item.appid)?.hash ?? pack.item.hash) === pack.item.hash);
+        const forCards = packs.filter(({item}) => isAged(market.cards.get(item.appid)?.loadedAt));
+        const sales = [...new Set(packs.flatMap(({item, soldLong, cardSales}) => [...soldLong !== null ? [item.hash] : [], ...cardSales]))]
+            .filter(hash => !unreadable.has(hash) && isAged(market.recent[hash]?.loadedAt));
+        const failed = allWithoutSales.filter(hash => unreadable.has(hash));
+        const tasks = [...toCardTasks(toBatches(forCards)), ...toBidTasks(forBids), ...toPackTasks(forPrices), ...toSalesTasks([...sales, ...failed], now - FreshAge)];
+        return tasks.length === 0 ? null : {
+            target: times.length > 0 ? "all packs" : "",
+            what: times.length > 0 ? "newer prices and sales" : "sales",
+            oldest: times.length > 0 ? Math.min(...times) : null,
+            failed: failed.length > 0 ? `the sales of ${failed.length} ${failed.length === 1 ? "item" : "items"}` : "",
+            tasks
+        };
+    });
 
     async function prepare(signal: AbortSignal): Promise<boolean> {
         try {
@@ -203,7 +235,7 @@
     <p>Can't compare packs in {currency}, because Steam's fees aren't known.</p>
 {:else}
     <p class="intro">After fees. Opening counts 3 average cards at their lowest listings.</p>
-    <LoadBar {step} {requests} delay={step === "sales" || step === "newer sales" ? SalesDelay : RequestDelay} source="ownPacks" {getTasks} {prepare} {onchange} {onloaded} {getError} />
+    <LoadBar {step} {requests} delay={step === "sales" || step === "newer sales" ? SalesDelay : RequestDelay} source="ownPacks" update={newer} {getTasks} {prepare} {onchange} {onloaded} {getError} />
     {#if packs.length > 1 && unselected.length > 0}
         <button type="button" class="btn_grey_grey btn_medium" onclick={() => onselect(unselected.map(({item, copies}) => [item.hash, copies]))}>
             <span>Select all</span>

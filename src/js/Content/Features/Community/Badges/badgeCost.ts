@@ -4,12 +4,14 @@ import Price from "@Content/Modules/Currency/Price";
 import {formatAge, FreshAge, isOld} from "@Content/Modules/Market/age";
 import type {CardPrice} from "@Content/Modules/Market/CardPrices";
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
-import type {GetStaleAge} from "@Content/Modules/Market/marketSpeed";
+import type {KeptBid} from "@Content/Modules/Market/MarketBids";
+import type {GetSalesRate, GetStaleAge} from "@Content/Modules/Market/marketSpeed";
+import getSmartCost, {type MissingCard} from "@Content/Modules/Market/smartCost";
 import {L} from "@Core/Localization/Localization";
 import {__badgeCompletionCost} from "@Strings/_strings";
 
 export interface BadgeCost {
-    amount: number, // of the lowest listings together
+    amount: number, // of smart bids or of the lowest listings, see getSmartCost
     unpriced: number, // cards nobody sold when the prices were loaded
     text: string,
     shortTexts: string[], // for the binder view, a line each
@@ -31,12 +33,19 @@ export function formatCost({amount, unpriced}: {amount: number, unpriced: number
     return `${L(__badgeCompletionCost, {cost: new Price(amount).toString()})}${unpriced > 0 ? "+" : ""}`;
 }
 
+/** @param amount In the user's currency */
+export function formatSmartCost(amount: number): string {
+    return `${formatCost({amount, unpriced: 0})} with smart bids`;
+}
+
 /**
- * What the missing cards cost at their lowest listings. Null when it isn't certain which ones are missing.
+ * What the missing cards cost with smart bids, or at their lowest listings without enough bids. Null when it isn't certain which ones are missing.
  * Also null when one of them has no price, without a search for the whole game nothing says that nobody sells it.
  * @param game What a search for all cards of the game found
  * @param getPrice What was loaded about one card
  * @param getStaleAge How long the price of a card stays good
+ * @param getBid The saved bid on a card
+ * @param getRate How often a card sells
  * @param names Every card of this game that was ever seen for sale
  */
 export default function getBadgeCost(
@@ -44,6 +53,8 @@ export default function getBadgeCost(
     game: {cards: PricedCard[], loadedAt: number}|null,
     getPrice: (marketHash: string) => CardPrice|null,
     getStaleAge: GetStaleAge,
+    getBid: (marketHash: string) => KeptBid|null,
+    getRate: GetSalesRate,
     names: string[],
     now: number
 ): BadgeCost|null {
@@ -66,6 +77,26 @@ export default function getBadgeCost(
     const hashes = cards.hashes ?? Array.from(new Set(names.concat(...listed.keys()).map(getPlainHash))).filter(cards.isMissing);
     if (hashes.length > cards.missing) {
         return null; // one of the names isn't a card of this set
+    }
+    if (hashes.length === cards.missing) {
+        const bids: Map<string, Pick<MissingCard, "bid"|"salesPerDay">> = new Map();
+        for (const hash of [...hashes, ...names, ...listed.keys()]) {
+            const bid = getBid(hash);
+            if (bid) {
+                bids.set(getPlainHash(hash), {bid, salesPerDay: getRate(hash)});
+            }
+        }
+        const smart = getSmartCost(hashes.map(hash => ({bid: null, salesPerDay: null, ...bids.get(hash), listing: known.get(hash) ?? null})), now);
+        if (smart) {
+            const amount = smart.amount / 100;
+            const age = isOld(smart.loadedAt, now) ? formatAge(smart.loadedAt, now) : null;
+            return {
+                amount, unpriced: 0, loadedAt: smart.loadedAt, staleAt: smart.staleAt,
+                changesAt: [smart.loadedAt + FreshAge, smart.staleAt].find(time => time > now) ?? Infinity,
+                text: `${formatSmartCost(amount)}${age ? `, checked ${age}` : ""}`,
+                shortTexts: [`${new Price(amount).toString()}${age ? `, ${age}` : " to complete"}`, "with smart bids"]
+            };
+        }
     }
     // A card without a name here was never for sale
     const prices = Array.from({length: cards.missing}, (_, i) => known.get(hashes[i] ?? "") ?? (game && {price: null, loadedAt: game.loadedAt, staleAt: game.loadedAt + getStaleAge("")}))

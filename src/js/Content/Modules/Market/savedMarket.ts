@@ -5,7 +5,7 @@ import CardValues, {type KeptCards} from "@Content/Modules/Market/CardValues";
 import ItemPrices, {type KeptPrice, type PackPrice} from "@Content/Modules/Market/ItemPrices";
 import MarketBids, {type KeptBid} from "@Content/Modules/Market/MarketBids";
 import OwnAccounts, {type OwnOrder} from "@Content/Modules/Market/OwnAccounts";
-import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
+import {getSalesRates, getStaleAges, type GetSalesRate} from "@Content/Modules/Market/marketSpeed";
 import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
 
 const CommunityAppid = 753;
@@ -18,10 +18,11 @@ export interface SavedMarket {
     cards: ReadonlyMap<number, KeptCards>, // normal ones
     recent: Record<string, RecentSales>,
     missing: ReadonlySet<string>, // names Steam doesn't know
-    ownOrders: ReadonlyMap<string, OwnOrder[]> // see canBeBid
+    ownOrders: ReadonlyMap<string, OwnOrder[]>, // see canBeBid
+    getRate: GetSalesRate
 }
 
-export const NothingSaved: SavedMarket = {bids: {}, prices: {}, packs: new Map(), cards: new Map(), recent: {}, missing: new Set(), ownOrders: new Map()};
+export const NothingSaved: SavedMarket = {bids: {}, prices: {}, packs: new Map(), cards: new Map(), recent: {}, missing: new Set(), ownOrders: new Map(), getRate: () => null};
 
 export type CurrentItems = (marketHash: string) => CurrentItem<KeptBid>;
 
@@ -54,18 +55,19 @@ export async function getCurrentItems(appid: number): Promise<CurrentItems> {
 
 /** Sends nothing. Everything is in the user's currency. */
 export default async function getSavedMarket(steamId: string): Promise<SavedMarket> {
-    const [bids, prices, packs, cards, recent, missing, ownOrders] = await Promise.all([
+    const [bids, prices, packs, cards, recent, missing, ownOrders, getRate] = await Promise.all([
         MarketBids.getAllKept(CommunityAppid),
         ItemPrices.getKept(),
         ItemPrices.getKeptPacks(),
         CardValues.getKept(),
         SoldCounts.getAllRecent(CommunityAppid),
         MarketBids.getAllMissing(CommunityAppid),
-        OwnAccounts.getAllOrders(steamId)
+        OwnAccounts.getAllOrders(steamId),
+        getSalesRates(CommunityAppid)
     ]);
     const currency = CurrencyManager.storeCurrency;
     return {
         bids: Object.fromEntries(Object.entries(bids).filter(([, bid]) => bid.currency === currency)),
-        prices, packs, cards, recent, missing, ownOrders
+        prices, packs, cards, recent, missing, ownOrders, getRate
     };
 }

@@ -1,4 +1,5 @@
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
+import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
 import {getReceived} from "@Content/Modules/Market/profit";
 import {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 
@@ -12,6 +13,7 @@ export const FewListings = 2; // copies, one or two sellers can ask anything
 export interface CardAverage {
     average: number, // after fees, this and the ones below are in hundredths
     highest: number, // the average if every card sold for its listing
+    highestForBid: number, // the same without a dearest card, the most a bid can count on
     lowest: number, // and if nobody buys the ones that need their sales
     low: number,
     high: number,
@@ -19,7 +21,34 @@ export interface CardAverage {
     unchecked: string[], // market hashes of the ones that need their sales to say what they are worth
     checked: string[], // and of the ones whose sales were used
     lowered: number, // cards listed far above what their sales say
-    thin: number // cards with so few copies for sale that one listing sets the price
+    thin: number, // cards with so few copies for sale that one listing sets the price
+    dearest: {hash: string, price: number, average: number}|null // one that really sells far above its set, and the average without it
+}
+
+/** What the cards of one pack bring after fees */
+export interface OpenedPack {
+    received: number,
+    oneCard: {hash: string, price: number, received: number}|null // left out of the amount above, with the average that counts it
+}
+
+/**
+ * The one rule for whether a pack is worth opening, for every list.
+ * Most packs don't have the dearest card of the set. When opening only pays because of that one, the pack counts without it.
+ * @param other What opening has to beat: the cost of the pack, or what it sells for unopened
+ */
+export function getOpenedPack({average, dearest}: CardAverage, other: number): OpenedPack {
+    const received = Math.round(average * CardsPerBooster);
+    const without = Math.round((dearest?.average ?? average) * CardsPerBooster);
+    return dearest && received > other && without <= other
+        ? {received: without, oneCard: {hash: dearest.hash, price: dearest.price, received}}
+        : {received, oneCard: null};
+}
+
+/** @param setSize All cards of a set drop equally often */
+export function getOneCardNote({hash, price}: NonNullable<OpenedPack["oneCard"]>, setSize: number, format: (amount: number) => string): string {
+    const name = hash.replace(/^\d+-/, "").replace(/ \(Trading Card\)$/, "");
+    const share = Math.round((1 - (1 - 1 / setSize) ** CardsPerBooster) * 100);
+    return `Without ${name}, ${format(price)}. ${share}% of packs have one.`;
 }
 
 export function getMiddle(amounts: number[]): number {
@@ -90,10 +119,19 @@ export default function getCardAverage(
         return paid;
     });
 
+    // Its sales can say that it isn't that dear, then it does count
+    const highestPrice = Math.max(...prices);
+    const otherPrices = prices.filter((_, i) => i !== prices.indexOf(highestPrice));
+    const highestUsual = Math.max(Math.floor(middle * HighRatio), middle + HighDifference);
+
+    const top = counted.indexOf(Math.max(...counted));
+    const isDear = isComparable && isHighPrice(counted[top]!, middle);
+
     const getAverage = (amounts: number[]) => amounts.reduce((sum, amount) => sum + getReceived(amount), 0) / amounts.length;
     return {
         average: getAverage(counted),
         highest: getAverage(prices),
+        highestForBid: isComparable ? Math.max(getAverage(otherPrices), getAverage([...otherPrices, Math.min(highestPrice, highestUsual)])) : getAverage(prices),
         lowest: getAverage(counted.map((amount, i) => unchecked.includes(cards[i]!.hash) ? 0 : amount)),
         low: Math.min(...prices),
         high: Math.max(...prices),
@@ -101,6 +139,7 @@ export default function getCardAverage(
         unchecked,
         checked,
         lowered,
-        thin: cards.filter(({forSale}) => isThin(forSale)).length
+        thin: cards.filter(({forSale}) => isThin(forSale)).length,
+        dearest: isDear ? {hash: cards[top]!.hash, price: counted[top]!, average: getAverage(counted.filter((_, i) => i !== top))} : null
     };
 }
