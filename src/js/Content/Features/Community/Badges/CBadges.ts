@@ -1,6 +1,7 @@
 import HTML from "@Core/Html/Html";
 import CommunityUtils from "@Content/Modules/Community/CommunityUtils";
 import DOMHelper from "@Content/Modules/DOM/DOMHelper";
+import Step from "@Content/Modules/Context/Step";
 import RequestData from "@Content/Modules/Data/RequestData";
 import Context, {type ContextParams} from "@Content/Modules/Context/Context";
 import {bootstrapLegacy, features} from "@Content/bootstrap";
@@ -36,6 +37,8 @@ export default class CBadges extends Context {
     readonly outlinesUpdateEvent: ASEventHandler<void>; // when the bids or duplicates of some badges are other ones than before
     areItemsKnown: boolean = false; // without them, no badge says how many duplicates there are
     levelsSaved: Promise<unknown> = Promise.resolve(); // once the levels on every page that's shown are
+    readonly restored: Step = new Step(); // the saved pages are in the list, if it gets any
+    readonly marked: Step = new Step(); // the badges with a closed market are
     readonly loads: BadgeLoads = new BadgeLoads();
     readonly #pages: Map<number, LoadedPage> = new Map(); // for as long as this page is open
     readonly #addedPages: Set<number> = new Set(); // their badges are in the list already
@@ -144,24 +147,33 @@ export default class CBadges extends Context {
                 break;
             }
         }
+        this.#saveOwnPage();
+        await this.#append(sheet, added, isComplete);
+    }
+
+    #saveOwnPage(): void {
         if (this.#ownPage && !this.#before) {
             SavedPages.add(this.#getPageUrl(this.#currentPage).href, this.#ownPage).catch(e => console.error(e));
         }
-        await this.#append(sheet, added, isComplete);
     }
 
     /** Adds the pages with unfinished badges, only when that sends nothing */
     async addSavedPages(): Promise<void> {
-        if (!this.hasUnloadedUnfinished) {
+        const sheet = document.querySelector(".badges_sheet");
+        if (!sheet || !this.hasUnloadedUnfinished) {
             return;
         }
-        const {found, missing} = await this.#findPages(true, true);
-        if (missing === 0) {
-            for (const [p, page] of found) {
-                this.#pages.set(p, page); // they can't get too old before they're added then
-            }
-            await this.addPages(true, true);
+        const {found, missing, isComplete} = await this.#findPages(true, true);
+        if (missing > 0 || !this.hasUnloadedUnfinished) {
+            return;
         }
+        const added: Array<[number, DocumentFragment]> = [];
+        for (const [p, {page, dom}] of found) {
+            this.#pages.set(p, page);
+            added.push([p, dom ?? await this.#parse(page)]);
+        }
+        this.#saveOwnPage();
+        await this.#append(sheet, added, isComplete);
     }
 
     /** Back to the badges this page came with. The others stay in memory, so adding them again sends nothing. */
@@ -188,9 +200,13 @@ export default class CBadges extends Context {
     }
 
     /** What addPages() would add, as far as it's here, and how many pages it would ask Steam for, at most */
-    async #findPages(onlyUnfinished: boolean, useSaved: boolean): Promise<{found: Map<number, LoadedPage>, missing: number}> {
+    async #findPages(onlyUnfinished: boolean, useSaved: boolean): Promise<{
+        found: Map<number, {page: LoadedPage, dom: DocumentFragment|null}>, // null when nothing had to look inside
+        missing: number,
+        isComplete: boolean // false when it stopped at a page with only finished badges
+    }> {
         const canStop = onlyUnfinished && this.#isUnfinishedFirst;
-        const found: Map<number, LoadedPage> = new Map();
+        const found: Map<number, {page: LoadedPage, dom: DocumentFragment|null}> = new Map();
         let missing = 0;
         for (let p = 1; p <= this.#pageCount; p++) {
             if (p === this.#currentPage || this.#addedPages.has(p)) {
@@ -201,12 +217,13 @@ export default class CBadges extends Context {
                 missing++;
                 continue;
             }
-            found.set(p, page);
-            if (canStop && !Array.from((await this.#parse(page)).querySelectorAll<HTMLElement>(".badge_row")).some(isUnfinished)) {
-                break; // the load ends here too
+            const dom = canStop ? await this.#parse(page) : null;
+            found.set(p, {page, dom});
+            if (dom && !Array.from(dom.querySelectorAll<HTMLElement>(".badge_row")).some(isUnfinished)) {
+                return {found, missing, isComplete: false}; // the load ends here too
             }
         }
-        return {found, missing};
+        return {found, missing, isComplete: true};
     }
 
     get #pageCount(): number {

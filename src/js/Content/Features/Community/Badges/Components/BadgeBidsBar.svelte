@@ -2,6 +2,7 @@
     import {onMount} from "svelte";
     import type {BadgeLoads} from "@Content/Features/Community/Badges/badgeLoads.svelte";
     import type {BidsSummary, TimeRange} from "@Content/Features/Community/Badges/FBadgeBids";
+    import {holdPage} from "@Content/Modules/Context/pageHold";
     import HoverDropdown from "@Content/Modules/Widgets/HoverDropdown.svelte";
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
@@ -17,6 +18,7 @@
     interface Props {
         steamId: string,
         loads: BadgeLoads, // what other features have for the button
+        ready: Promise<unknown>, // the list has all its badges, and the closed ones are marked
         refresh: (useLatest: boolean) => Promise<BidsSummary>,
         loadPages: () => Promise<void>, // the ones with unfinished badges, throws with a message for the user
         loadItems: () => Promise<void>, // throws with a message for the user
@@ -24,7 +26,7 @@
         onloaded: () => void // after a click, or once the rows that were added have their costs and outlines
     }
 
-    let {steamId, loads, refresh, loadPages, loadItems, onchange, onloaded}: Props = $props();
+    let {steamId, loads, ready, refresh, loadPages, loadItems, onchange, onloaded}: Props = $props();
 
     const CommunityAppid = 753;
     const MaxTimeout = 60 * 60 * 1000;
@@ -155,6 +157,7 @@
         isOutdated = true;
         running ??= (async () => {
             try {
+                await ready;
                 while (isOutdated) {
                     isOutdated = false;
                     summary = await refresh(useLatest);
@@ -355,7 +358,7 @@
                 update();
             }
         };
-        update().then(onloaded);
+        holdPage(update().then(onloaded));
         const clock = setInterval(() => now = Date.now(), Minute / 2);
         onchange(() => update().then(onloaded));
         document.addEventListener("visibilitychange", onvisible); // other tabs save orders and bids too

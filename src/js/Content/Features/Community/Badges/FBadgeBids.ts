@@ -97,6 +97,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             props: {
                 steamId: this.context.user.steamId,
                 loads: this.context.loads,
+                ready: this.context.marked.done,
                 loadPages: () => this.context.addPages(true, true),
                 refresh: (useLatest: boolean) => this.#refresh(useLatest),
                 loadItems: () => this.#loadItems(),

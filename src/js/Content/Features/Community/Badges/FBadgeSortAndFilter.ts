@@ -1,4 +1,5 @@
 import Feature from "@Content/Modules/Context/Feature";
+import {holdPage} from "@Content/Modules/Context/pageHold";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import HTML from "@Core/Html/Html";
 import {mount} from "svelte";
@@ -52,6 +53,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         await this.#addFilter();
         this.#addView();
         if (!this.context.myProfile) {
+            this.context.restored.finish();
             return;
         }
         keepPlaceInMemory();
@@ -70,11 +72,12 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             }
         });
         SavedPages.clearOld().catch(e => console.error(e));
-        if (state) {
-            this.#restore(state).catch(e => console.error(e)).finally(() => isRestoring = false);
-        } else if (getShowOthers()) {
-            this.context.addSavedPages().catch(e => console.error(e));
-        }
+        const restoring = state ? this.#restore(state) : getShowOthers() ? this.context.addSavedPages() : Promise.resolve();
+        restoring.catch(e => console.error(e)).finally(() => {
+            isRestoring = false;
+            this.context.restored.finish();
+        });
+        holdPage(this.context.restored.done);
     }
 
     /** Puts the list back in the order the user left it, at the same badge */
@@ -241,8 +244,10 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             });
         }
         const count = () => this.#countRequests().catch(e => console.error(e));
-        count();
-        this.context.pageUpdateEvent.subscribe(count);
+        this.context.restored.done.then(() => { // the saved pages don't count then
+            count();
+            this.context.pageUpdateEvent.subscribe(count);
+        });
     }
 
     async #changeFilters(): Promise<void> {

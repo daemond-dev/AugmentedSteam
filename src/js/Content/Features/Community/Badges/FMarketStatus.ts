@@ -29,6 +29,8 @@ export default class FMarketStatus extends Feature<CBadges> {
             target: bar,
             props: {
                 loads: this.context.myProfile ? this.context.loads : null,
+                ready: this.context.restored.done,
+                onready: () => this.context.marked.finish(),
                 getGames: () => this.#getGames(),
                 onmark: (markets: Map<number, boolean>) => this.#mark(markets),
                 onpage: (handler: () => void) => this.context.pageUpdateEvent.subscribe(handler)

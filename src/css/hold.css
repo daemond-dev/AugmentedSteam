@@ -2,7 +2,7 @@
 /* After the delay it shows by itself, also when none of the scripts run. */
 html:not([data-as-shown]) .maincontent {
     visibility: hidden;
-    animation: as-show 1ms 1.2s forwards;
+    animation: as-show 1ms 2.5s forwards;
 }
 
 @keyframes as-show {

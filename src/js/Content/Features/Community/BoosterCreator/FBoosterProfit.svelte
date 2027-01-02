@@ -30,6 +30,7 @@
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import SoldCounts, {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
     import getPackRows, {getBadgeUrl, getBidProfit, getBidReceived, getFlip, getListNote, getMarketUrl, getOverdue, getPackHash, getSetSize, getStaleListings, getStaleRows, mergePacks, needsSales, PacksChanged, sortRows, type Pack, type PackData, type PackRow, type PackView, type SortColumn} from "@Content/Features/Community/BoosterCreator/packList";
+    import {holdPage} from "@Content/Modules/Context/pageHold";
     import {onMount} from "svelte";
 
     const CommunityAppid = 753;
@@ -733,12 +734,12 @@
     }
 
     onMount(() => {
-        const refresh = () => {
+        const refresh = async () => {
             if (!isLoading && document.visibilityState === "visible") {
-                update().catch(e => console.error(e));
+                await update().catch(e => console.error(e));
             }
         };
-        refresh();
+        holdPage(refresh());
         document.addEventListener("visibilitychange", refresh);
         window.addEventListener(PacksChanged, refresh);
         const timer = setInterval(refresh, 60 * 1000); // prices get older
