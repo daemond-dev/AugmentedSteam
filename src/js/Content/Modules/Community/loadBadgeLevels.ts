@@ -5,29 +5,9 @@ import SteamQueue from "@Content/Modules/Market/SteamQueue";
 import type UserInterface from "@Content/Modules/User/UserInterface";
 import HTML from "@Core/Html/Html";
 
-/** When every page of badges was last loaded, and how many there were */
-export interface LevelsLoad {
-    at: number,
-    pages: number
-}
-
-const getKey = (steamId: string) => `badge_levels_load_${steamId}`;
-
-export function getLevelsLoad(steamId: string): LevelsLoad|null {
-    try {
-        return JSON.parse(localStorage.getItem(getKey(steamId)) ?? "null") as LevelsLoad|null;
-    } catch {
-        return null;
-    }
-}
-
-export function forgetLevelsLoad(steamId: string): void {
-    localStorage.removeItem(getKey(steamId));
-}
-
-/** Steam lists every badge the user made. Once all pages were loaded, the other ones are at level 0. */
-export function addUnmade(levels: BadgeLevelMap, items: InventoryItem[], steamId: string): BadgeLevelMap {
-    if (!getLevelsLoad(steamId)) {
+/** With level 0 for the badges that Steam's pages don't list, once all of them were loaded */
+export function addUnmade(levels: BadgeLevelMap, items: InventoryItem[]): BadgeLevelMap {
+    if (!BadgeLevels.isAllLoaded(levels)) {
         return levels;
     }
     const keys = items.flatMap(({appid, type, isFoil}) => type === ItemType.TradingCard ? getBadgeKey(appid, isFoil) : type === ItemType.BoosterPack ? getBadgeKey(appid, false) : []);
@@ -45,7 +25,7 @@ export default async function loadBadgeLevels(
         signal.throwIfAborted();
         onprogress(page, pages);
 
-        const url = `${user.profileUrl}/badges/?p=${page}`;
+        const url = `${user.profileUrl.replace(/\/$/, "")}/badges/?p=${page}`;
         const dom = HTML.toDom(await SteamQueue.run(() => RequestData.getText(url), {signal}));
         if (!dom.querySelector(".badge_row")) {
             throw new Error("Not a badges page");
@@ -58,5 +38,5 @@ export default async function loadBadgeLevels(
             pages = Math.max(1, ...numbers);
         }
     }
-    localStorage.setItem(getKey(user.steamId), JSON.stringify({at: Date.now(), pages} satisfies LevelsLoad));
+    await BadgeLevels.saveAllLoaded(user.steamId);
 }

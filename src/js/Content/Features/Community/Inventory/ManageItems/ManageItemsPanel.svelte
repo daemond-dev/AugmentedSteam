@@ -90,7 +90,7 @@
     let limit: number = $state(PageSize);
 
     const items = $derived(summary?.items ?? []);
-    const levels = $derived(addUnmade(savedLevels, items, user.steamId));
+    const levels = $derived(addUnmade(savedLevels, items));
     // What was used while the items loaded can still be in them
     const readAt = $derived(summary?.startedAt ?? summary?.loadedAt ?? 0);
     // A card counts with the gems of another card of its game, which Steam gives the same
