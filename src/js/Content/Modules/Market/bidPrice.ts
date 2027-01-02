@@ -36,6 +36,17 @@ export function getTopCopies({amount, bidSteps}: Pick<TMarketBid, "amount"|"bidS
     return first?.[0] === amount ? first[1] : null;
 }
 
+/** Copies for sale at the lowest price, null when that isn't known */
+export function getLowestCopies({lowestListing, listingSteps}: Pick<TMarketBid, "lowestListing"|"listingSteps">): number|null {
+    const [first] = listingSteps ?? [];
+    return first?.[0] === lowestListing ? first[1] : null;
+}
+
+/** "$0.05 (12)", with how many there are at exactly that price when it's known */
+export function formatCopies(price: Price, copies: number|null): string {
+    return copies === null ? price.toString() : `${price.toString()} (${copies.toLocaleString("en-US")})`;
+}
+
 /**
  * Steam sells a listing to a bid that's as high. So when a lower listing was loaded later, the bid was gone by then.
  * @param bid In hundredths, without the time when it was just loaded

@@ -12,17 +12,19 @@ export interface DuplicateSources {
     purchases: Purchase[], // of cards for this badge
     collected: number|null, // as the page shows it, null when it doesn't say
     pageAt: number, // when Steam made the page
-    craftedAt: number // when a higher level of the badge was first seen
+    craftedAt: number, // when a higher level of the badge was first seen
+    size: number|null, // of the set, when the level after the next one can be made. Null when it can't.
 }
 
 export interface BadgeDuplicates {
     count: number, // copies besides the first one of each card
+    free: number, // the ones that aren't locked
     text: string,
     shortText: string
 }
 
 /** Copies of the same card, from the saved items and what was bought since. Null when there are none, or when those items are outdated. */
-export default function getDuplicates({items, itemsAt, itemsEndAt, changedAt, purchases, collected, pageAt, craftedAt}: DuplicateSources, now: number): BadgeDuplicates|null {
+export default function getDuplicates({items, itemsAt, itemsEndAt, changedAt, purchases, collected, pageAt, craftedAt, size}: DuplicateSources, now: number): BadgeDuplicates|null {
     if (craftedAt > itemsAt) {
         return null; // a copy of each card went into the badge
     }
@@ -56,5 +58,8 @@ export default function getDuplicates({items, itemsAt, itemsEndAt, changedAt, pu
     // As if a free copy is the one that's kept
     const locked = extras.reduce((sum, {extra, locked}) => sum + Math.min(extra, locked), 0);
     const shortText = `${count} ${count === 1 ? "duplicate" : "duplicates"}${locked > 0 ? `, ${locked} locked` : ""}`;
-    return {count, shortText, text: changedAt > itemsAt || isOld(itemsAt, now, ListAge) ? `${shortText}, checked ${formatAge(itemsAt, now)}` : shortText};
+    const different = extras.filter(({extra}) => extra > 0).length;
+    const level = size === null ? "" : ` · ${Math.min(different, size)} of ${size} cards for another level`;
+    const age = changedAt > itemsAt || isOld(itemsAt, now, ListAge) ? `, checked ${formatAge(itemsAt, now)}` : "";
+    return {count, free: count - locked, shortText, text: `${shortText}${age}${level}`};
 }

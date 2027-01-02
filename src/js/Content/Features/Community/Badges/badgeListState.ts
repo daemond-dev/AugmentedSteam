@@ -13,6 +13,8 @@ export interface BadgeListState {
     savedAt: number,
     order: BadgeOrder|null, // null is the order Steam sent
     onlyDrops: boolean,
+    onlyDuplicates?: boolean, // these two are missing in what an older version saved
+    onlyReady?: boolean,
     showFinished?: boolean, // missing in what an older version saved
     pages: number[], // whose badges were added to the list
     isComplete: boolean, // false when pages with only finished badges were left out

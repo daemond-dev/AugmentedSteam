@@ -5,7 +5,6 @@
     import {L} from "@Core/Localization/Localization";
     import {__cardsRemain, __mostDrops, __sortBy} from "@Strings/_strings";
     import HoverDropdown from "@Content/Modules/Widgets/HoverDropdown.svelte";
-    import BadgeControl from "@Content/Features/Community/Badges/Components/BadgeControl.svelte";
 
     interface Props {
         filters: BadgeFilters,
@@ -62,8 +61,7 @@
 </script>
 
 
-<BadgeControl label={L(__sortBy)}>
-    <HoverDropdown {activeText}>
+<HoverDropdown {activeText} label={L(__sortBy)}>
         {#each native as [sort, label]}
             <li><a href="?sort={sort}">{label}</a></li>
         {/each}
@@ -74,5 +72,4 @@
             <li><button type="button" onclick={onoutbid}>{OutbidText}</button></li>
             <li><button type="button" onclick={oncost}>{CostText}{getRequestsText(filters.unfinishedPages, true)}</button></li>
         {/if}
-    </HoverDropdown>
-</BadgeControl>
+</HoverDropdown>

@@ -1,8 +1,8 @@
 <script lang="ts">
     import {L} from "@Core/Localization/Localization";
-    import {__badge_searchInMarket, __loading, __lowestPrice} from "@Strings/_strings";
+    import {__badge_searchInMarket, __loading} from "@Strings/_strings";
     import {untrack} from "svelte";
-    import {getTopCopies} from "@Content/Modules/Market/bidPrice";
+    import {formatCopies, getLowestCopies} from "@Content/Modules/Market/bidPrice";
     import findCardListing from "@Content/Features/Community/GameCard/findCardListing";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
@@ -53,6 +53,7 @@
     const price = $derived.by(() => card?.listing
         ? card.listing.price === null ? null : new Price(card.listing.price / 100)
         : searched);
+    const copies = $derived.by(() => card?.bid && card.listing?.isFromBid ? getLowestCopies(card.bid) : null); // at that price
     const forSale = $derived.by(() => card?.listing ? card.listing.forSale : listed ?? null);
     let isFound: boolean = $state(false); // the listings are loaded, whether this card has one or not
     const order = $derived.by(() => isFound && orders ? orders.getCard(card?.marketHash ?? null, cardName, foil) : null);
@@ -96,8 +97,8 @@
         {L(__loading)}
     {:then _}
         {#if uriPath}
-            <a href="https://steamcommunity.com/market/listings/753/{uriPath}">{L(__lowestPrice)}</a>
-            {price?.toString() ?? "N/A"}
+            <a href="https://steamcommunity.com/market/listings/753/{uriPath}">Lowest price:</a>
+            {price ? formatCopies(price, copies) : "None"}
         {:else}
             {#await status then market}{#if market !== "closed"}<!-- nothing to find otherwise -->
             <a href="https://steamcommunity.com/market/search?category_item_class=item_class_5&category_item_class=item_class_2&category_Game=app_{appid}&appid=753&q={encodeURIComponent(cardName)}&sort=4&dir=2"
@@ -113,14 +114,14 @@
         <span class="for-sale"><span>For sale:</span> {forSale.toLocaleString("en-US")}</span>
     {/if}
     {#if card.bid?.wanted !== undefined}
-        <span class="for-sale"><span>{getTopCopies(card.bid) === null ? "Wanted:" : "Wanted in total:"}</span> {card.bid.wanted.toLocaleString("en-US")}</span>
+        <span class="for-sale"><span>Total wanted:</span> {card.bid.wanted.toLocaleString("en-US")}</span>
     {/if}
 {/if}
 {#if saved !== null}
     <span class="cheap" title="Compared to what its gems cost in a Sack of Gems.">Cheaper than its gems by {new Price(saved / 100, foils!.sack!.currency).toString()}</span>
 {/if}
 {#if order}
-    <span class="order"><span>Your buy order:</span> {order.quantity.toLocaleString("en-US")} at {new Price(order.price / 100, order.currency).toString()}</span>
+    <span class="order"><span>Your bid:</span> {formatCopies(new Price(order.price / 100, order.currency), order.quantity)}</span>
     <OrderStatus {order} bid={card?.bid ?? null} {isClosed} loadedAt={orders!.loadedAt} {isOwned} />
 {/if}
 {#if card && orders}
@@ -134,6 +135,7 @@
         align-items: baseline;
         justify-content: space-between;
         font-size: 12px;
+        white-space: nowrap;
     }
 
     .order,

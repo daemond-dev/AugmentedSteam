@@ -14,6 +14,7 @@ import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
 import Config from "config";
 import Info from "@Core/Info";
 import Feature from "@Content/Modules/Context/Feature";
+import showPage from "@Content/Modules/Context/pageHold";
 import Context, {ContextParams} from "@Content/Modules/Context/Context";
 import AugmentedSteam from "@Content/Modules/AugmentedSteam";
 import ChangelogHandler from "@Core/Update/ChangelogHandler";
@@ -232,5 +233,6 @@ export async function features<C extends Context>(context: C, features: (typeof 
         report.loaded,
         report.failed
     );
+    showPage();
     showLoadJobBar(); // not before, a list on this page can have a button for it
 }

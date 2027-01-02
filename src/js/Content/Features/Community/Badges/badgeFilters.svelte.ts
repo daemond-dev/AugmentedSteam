@@ -1,5 +1,8 @@
 /** Which badges the list shows, and how many of each kind are on the page */
 export class BadgeFilters {
+    // A badge only has to fit one of these three
+    onlyDuplicates: boolean = $state(false);
+    onlyReady: boolean = $state(false); // every card of the next level is there
     onlyDrops: boolean = $state(false);
     showCovered: boolean = $state(true); // the user has the highest bid on every missing card
     showClosed: boolean = $state(false);
@@ -9,7 +12,11 @@ export class BadgeFilters {
     covered: number = $state(0);
     closed: number = $state(0);
     finished: number = $state(0);
-    hidden: number = $state(0);
+    duplicates: number|null = $state(null); // null when the user's items aren't loaded
+    ready: number = $state(0);
+    total: number = $state(0);
+    shown: number = $state(0);
+    isBinder: boolean = $state(false);
     allPages: number|null = $state(null); // requests for the badges on the other pages, null when they're in the list
     unfinishedPages: number|null = $state(null); // the same for unfinished badges, at most
 }

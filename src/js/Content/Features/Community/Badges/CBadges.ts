@@ -33,7 +33,8 @@ export default class CBadges extends Context {
     readonly pageUpdateEvent: ASEventHandler<void>
     readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
     readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids, or more badges
-    readonly outlinesUpdateEvent: ASEventHandler<void>; // when the bids on some badges have another state than before
+    readonly outlinesUpdateEvent: ASEventHandler<void>; // when the bids or duplicates of some badges are other ones than before
+    areItemsKnown: boolean = false; // without them, no badge says how many duplicates there are
     levelsSaved: Promise<unknown> = Promise.resolve(); // once the levels on every page that's shown are
     readonly loads: BadgeLoads = new BadgeLoads();
     readonly #pages: Map<number, LoadedPage> = new Map(); // for as long as this page is open
