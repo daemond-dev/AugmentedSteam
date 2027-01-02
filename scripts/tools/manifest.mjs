@@ -65,6 +65,24 @@ export default {
             ],
             run_at: "document_start",
             world: "MAIN"
+        },
+        {
+            matches: [
+                "*://steamcommunity.com/id/*/badges*",
+                "*://steamcommunity.com/profiles/*/badges*",
+                "*://steamcommunity.com/id/*/gamecards/*",
+                "*://steamcommunity.com/profiles/*/gamecards/*",
+                "*://steamcommunity.com/tradingcards/boostercreator*",
+                "*://steamcommunity.com//tradingcards/boostercreator*",
+                "*://steamcommunity.com/id/*/inventory*",
+                "*://steamcommunity.com/profiles/*/inventory*",
+                "*://steamcommunity.com/market*",
+                "*://steamcommunity.com/tradeoffer/*"
+            ],
+            css: [
+                "css/hold.css"
+            ],
+            run_at: "document_start"
         }
     ]
 };

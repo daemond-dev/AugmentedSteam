@@ -3,10 +3,11 @@
 
     interface Props {
         activeText: string,
+        label?: string, // what the choice is for, when nothing next to the button says so
         children: Snippet<[void]>
     }
 
-    let { activeText, children }: Props = $props();
+    let { activeText, label, children }: Props = $props();
 
     let root: HTMLElement|undefined = $state();
     let isOpen: boolean = $state(false);
@@ -40,7 +41,7 @@
 
 
 <div class="as-dropdown" class:open={isOpen} bind:this={root}>
-    <button type="button" class="as-active" aria-expanded={isOpen} onclick={toggle}>
+    <button type="button" class="as-active" aria-expanded={isOpen} aria-label={label && `${label} ${activeText}`} onclick={toggle}>
         <span>{activeText}</span>
         <i></i>
     </button>

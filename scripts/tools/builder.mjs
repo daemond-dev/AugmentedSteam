@@ -147,6 +147,7 @@ export default async function(options) {
         entryPoints: [
             // stylesheets - NOTE, in: main stylesheet added during build, based on browser
             {out: "augmentedsteam", in: `${srcDir}/css/augmentedsteam.css`},
+            {out: "hold", in: `${srcDir}/css/hold.css`},
             // options
             {out: "options", in: `${srcDir}/js/Options/options.ts`},
             // background

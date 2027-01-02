@@ -10,12 +10,14 @@
 
     interface Props {
         loads: BadgeLoads|null, // on the user's own list, the button for everything else does this as well
+        ready: Promise<unknown>, // the list has all its badges
+        onready: () => void, // the closed ones are marked
         getGames: () => Promise<BadgeGame[]>,
         onmark: (markets: Map<number, boolean>) => number,
         onpage: (handler: () => void) => void
     }
 
-    let {loads, getGames, onmark, onpage}: Props = $props();
+    let {loads, ready, onready, getGames, onmark, onpage}: Props = $props();
 
     const CommunityAppid = 753;
 
@@ -95,8 +97,11 @@
                 update();
             }
         };
-        update();
-        onpage(update);
+        ready.then(async () => {
+            onpage(update);
+            await refresh().catch(e => console.error(e));
+            onready();
+        });
         document.addEventListener("visibilitychange", onvisible); // badge pages in other tabs save it too
         return () => document.removeEventListener("visibilitychange", onvisible);
     });

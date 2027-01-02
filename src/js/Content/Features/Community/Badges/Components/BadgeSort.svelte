@@ -5,7 +5,6 @@
     import {L} from "@Core/Localization/Localization";
     import {__cardsRemain, __mostDrops, __sortBy} from "@Strings/_strings";
     import HoverDropdown from "@Content/Modules/Widgets/HoverDropdown.svelte";
-    import BadgeControl from "@Content/Features/Community/Badges/Components/BadgeControl.svelte";
 
     interface Props {
         filters: BadgeFilters,
@@ -13,6 +12,7 @@
         native: Array<[string, string]>,
         activeText: string,
         order: BadgeOrder|null, // the one to start with, null for the one Steam sent
+        onnative: (sort: string) => void, // just before Steam's page in that order opens
         onoutbid: () => void,
         oncost: () => void,
         ondrops: () => void,
@@ -28,6 +28,7 @@
         native,
         activeText,
         order,
+        onnative,
         onoutbid: onoutbid_,
         oncost: oncost_,
         ondrops: ondrops_,
@@ -62,10 +63,9 @@
 </script>
 
 
-<BadgeControl label={L(__sortBy)}>
-    <HoverDropdown {activeText}>
+<HoverDropdown {activeText} label={L(__sortBy)}>
         {#each native as [sort, label]}
-            <li><a href="?sort={sort}">{label}</a></li>
+            <li><a href="?sort={sort}" onclick={() => onnative(sort)}>{label}</a></li>
         {/each}
 
         {#if isOwnProfile}
@@ -74,5 +74,4 @@
             <li><button type="button" onclick={onoutbid}>{OutbidText}</button></li>
             <li><button type="button" onclick={oncost}>{CostText}{getRequestsText(filters.unfinishedPages, true)}</button></li>
         {/if}
-    </HoverDropdown>
-</BadgeControl>
+</HoverDropdown>

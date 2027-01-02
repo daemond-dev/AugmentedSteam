@@ -6,6 +6,7 @@ const KeepTime = 5000; // what's shown on the badges comes in after the page
 const UserEvents = ["wheel", "touchstart", "pointerdown", "keydown"];
 const CacheName = "as-badge-pages";
 const TimeHeader = "x-loaded-at";
+const CleanHeader = "x-clean";
 
 export type BadgeOrder = "outbid"|"cost"|"drops"|"remain";
 
@@ -13,6 +14,8 @@ export interface BadgeListState {
     savedAt: number,
     order: BadgeOrder|null, // null is the order Steam sent
     onlyDrops: boolean,
+    onlyDuplicates?: boolean, // these two are missing in what an older version saved
+    onlyReady?: boolean,
     showFinished?: boolean, // missing in what an older version saved
     pages: number[], // whose badges were added to the list
     isComplete: boolean, // false when pages with only finished badges were left out
@@ -32,7 +35,8 @@ export interface BadgeCostsLoad {
 
 export interface LoadedPage {
     text: string,
-    loadedAt: number
+    loadedAt: number,
+    isClean?: boolean // only the badges, and nothing has to be taken out of them anymore
 }
 
 function getKey(): string {
@@ -57,6 +61,32 @@ export function saveShowOthers(showOthers: boolean): void {
     } else {
         localStorage.removeItem(OthersKey);
     }
+}
+
+const ChoicesKey = "as_badge_list_choices";
+
+/** What the user chose in the menus, for every visit */
+export interface BadgeListChoices {
+    order: BadgeOrder|null,
+    native: string|null, // one of Steam's own orders, it sends the list that way
+    onlyDrops: boolean,
+    onlyDuplicates: boolean,
+    onlyReady: boolean,
+    showFinished: boolean,
+    isBinder: boolean
+}
+
+export function getChoices(): Partial<BadgeListChoices> {
+    try {
+        return JSON.parse(localStorage.getItem(ChoicesKey) ?? "{}");
+    } catch (e) {
+        console.error(e);
+        return {};
+    }
+}
+
+export function saveChoices(choices: BadgeListChoices): void {
+    localStorage.setItem(ChoicesKey, JSON.stringify(choices));
 }
 
 /** How the user left the list. Only after going back to it, a link to the list starts from the top. */
@@ -139,15 +169,15 @@ export function keepInPlace({badge, offset}: {badge: string, offset: number}): v
 /** The other pages of the list, so going back to it doesn't ask Steam for them again. They're too big for the session storage. */
 export class SavedPages {
 
-    static async add(url: string, {text, loadedAt}: LoadedPage): Promise<void> {
+    static async add(url: string, {text, loadedAt, isClean = false}: LoadedPage): Promise<void> {
         const cache = await caches.open(CacheName);
-        await cache.put(url, new Response(text, {headers: {[TimeHeader]: String(loadedAt)}}));
+        await cache.put(url, new Response(text, {headers: {[TimeHeader]: String(loadedAt), ...isClean ? {[CleanHeader]: "1"} : {}}}));
     }
 
     static async get(url: string): Promise<LoadedPage|null> {
         const response = await (await caches.open(CacheName)).match(url);
         const loadedAt = Number(response?.headers.get(TimeHeader));
-        return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt} : null;
+        return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt, isClean: response.headers.has(CleanHeader)} : null;
     }
 
     /** Whether get() has all of them, new enough to show as they are */

@@ -1,19 +1,21 @@
 import Feature from "@Content/Modules/Context/Feature";
+import {holdPage} from "@Content/Modules/Context/pageHold";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import HTML from "@Core/Html/Html";
 import {mount} from "svelte";
 import BadgeSort from "@Content/Features/Community/Badges/Components/BadgeSort.svelte";
 import BadgeFilter from "@Content/Features/Community/Badges/Components/BadgeFilter.svelte";
-import BadgeViewOptions from "@Content/Features/Community/Badges/Components/BadgeViewOptions.svelte";
 import "./FBadgeSortAndFilter.css";
 import AlertDialog from "@Core/Modals/AlertDialog";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
 import {
-    type BadgeListState, type BadgeOrder, getBadgeKey, getListState, getShowOthers, keepInPlace, keepPlaceInMemory, SavedPages, saveListState, saveShowOthers
+    type BadgeListState, type BadgeOrder, getBadgeKey, getChoices, getListState, getShowOthers, keepInPlace, keepPlaceInMemory, saveChoices, SavedPages, saveListState,
+    saveShowOthers
 } from "@Content/Features/Community/Badges/badgeListState";
+import {isFromHistory} from "@Content/Modules/Community/pageTime";
 import {BadgeFilters} from "@Content/Features/Community/Badges/badgeFilters.svelte";
-import {getCollected, isWanted} from "@Content/Features/Community/Badges/badgeRows";
+import {getCollected, isReady, isWanted} from "@Content/Features/Community/Badges/badgeRows";
 
 /** Finished badges have nothing to buy, so the user doesn't want them in these orders. They can still tick them. */
 function isForUnfinished(order: BadgeOrder|null): boolean {
@@ -24,13 +26,17 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     readonly #header: HTMLElement;
     #order: BadgeOrder|null = null;
+    #native: string|null = null; // the one of Steam's orders the user chose
     readonly #filters: BadgeFilters = new BadgeFilters();
-    #viewOptions: BadgeViewOptions|null = null;
+    readonly #controls: HTMLElement = document.createElement("div");
+    readonly #places: WeakMap<HTMLElement, number> = new WeakMap(); // in the order Steam sent the badges
+    #nextPlace: number = 0;
     #sortPage: (() => void)|null = null; // the last one chosen, when it changes with what's loaded
 
     constructor(context: CBadges) {
         super(context);
         this.#header = document.querySelector<HTMLElement>(".profile_badges_header")!;
+        this.#controls.className = "as-badge-controls";
     }
 
     override async isEnabled(): Promise<boolean> {
@@ -39,14 +45,28 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     override async apply(): Promise<void> {
         const state = this.context.myProfile ? getListState() : null;
-        this.#order = state?.order ?? null;
-        this.#filters.onlyDrops = state?.onlyDrops ?? false;
-        this.#filters.showFinished = state?.showFinished ?? !isForUnfinished(this.#order);
+        const choices = this.context.myProfile ? getChoices() : {};
+        const chosen = state ?? choices;
+        this.#order = chosen.order ?? null;
+        this.#native = choices.native ?? null;
+        if (this.#openNative()) {
+            holdPage(this.context.restored.done);
+            return;
+        }
+        this.#filters.onlyDrops = chosen.onlyDrops ?? false;
+        this.#filters.onlyDuplicates = chosen.onlyDuplicates ?? false;
+        this.#filters.onlyReady = chosen.onlyReady ?? false;
+        this.#filters.showFinished = chosen.showFinished ?? !isForUnfinished(this.#order);
+        if (choices.isBinder && !state && !window.location.hash) {
+            history.replaceState(history.state, "", "#binderview");
+        }
         this.#filters.hasOthers = this.context.hasUnloadedPages;
+        this.#header.append(this.#controls);
         this.#addSort();
         await this.#addFilter();
-        this.#addViewOptions();
+        this.#addView();
         if (!this.context.myProfile) {
+            this.context.restored.finish();
             return;
         }
         keepPlaceInMemory();
@@ -56,6 +76,8 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 saveListState({
                     order: this.#order,
                     onlyDrops: this.#filters.onlyDrops,
+                    onlyDuplicates: this.#filters.onlyDuplicates,
+                    onlyReady: this.#filters.onlyReady,
                     showFinished: this.#filters.showFinished,
                     pages: this.context.addedPages,
                     isComplete: !this.context.hasUnloadedPages
@@ -63,10 +85,38 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             }
         });
         SavedPages.clearOld().catch(e => console.error(e));
-        if (state) {
-            this.#restore(state).catch(e => console.error(e)).finally(() => isRestoring = false);
-        } else if (getShowOthers()) {
-            this.context.addSavedPages().catch(e => console.error(e));
+        const restoring = state ? this.#restore(state) : this.#start();
+        restoring.catch(e => console.error(e)).finally(() => {
+            isRestoring = false;
+            this.context.restored.finish();
+        });
+        holdPage(this.context.restored.done);
+    }
+
+    /** Only Steam can put all pages in one of its own orders. A link to the list says none. */
+    #openNative(): boolean {
+        const active = this.#header.querySelector<HTMLAnchorElement>(".profile_badges_sortoptions a.active");
+        if (!this.#native || !active || window.location.search || isFromHistory() || new URL(active.href).searchParams.get("sort") === this.#native) {
+            return false;
+        }
+        window.location.replace(`?sort=${encodeURIComponent(this.#native)}${window.location.hash}`);
+        return true;
+    }
+
+    /** A new visit, with what the user chose on the last one. Sends nothing. */
+    async #start(): Promise<void> {
+        if (getShowOthers() || isForUnfinished(this.#order)) {
+            await this.context.addSavedPages().catch(e => console.error(e));
+        }
+        if (this.#order) {
+            this.#sort(this.#order);
+        }
+    }
+
+    #saveChoices(): void {
+        if (this.context.myProfile) {
+            const {onlyDrops, onlyDuplicates, onlyReady, showFinished, isBinder} = this.#filters;
+            saveChoices({order: this.#order, native: this.#native, onlyDrops, onlyDuplicates, onlyReady, showFinished, isBinder});
         }
     }
 
@@ -97,14 +147,34 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 return cards ? cards.size - cards.collected : Infinity;
             });
         }
+        this.#putFreeFirst();
+    }
+
+    /** With only the duplicates in the list, the badges with one to trade now come before those that are all locked */
+    #putFreeFirst(): void {
+        if (this.#filters.onlyDuplicates) {
+            this.#sortBadgeRows(1, ({dataset}) => Number(!(Number(dataset.asFreeDuplicates) > 0)));
+        }
+    }
+
+    /** The chosen order, without what #putFreeFirst changed */
+    #sortAgain(): void {
+        this.#sortBadgeRows(1, node => this.#places.get(node) ?? Infinity);
+        if (this.#order) {
+            this.#sort(this.#order);
+        } else {
+            this.#putFreeFirst();
+        }
     }
 
     #choose(order: BadgeOrder): void {
+        this.#native = null;
         if (isForUnfinished(order) !== isForUnfinished(this.#order)) {
             this.#filters.showFinished = !isForUnfinished(order);
         }
         this.#sort(order);
         this.#applyFilters();
+        this.#saveChoices();
     }
 
     #addSort(): void {
@@ -126,14 +196,18 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         const activeText = sortOptions.querySelector(".active")!.textContent!.trim();
 
         mount(BadgeSort, {
-            target: this.#header,
-            anchor: this.#header.firstElementChild ?? undefined,
+            target: this.#controls,
             props: {
                 filters: this.#filters,
                 isOwnProfile,
                 native,
                 activeText,
                 order: this.#order,
+                onnative: (sort: string) => {
+                    this.#order = null;
+                    this.#native = sort;
+                    this.#saveChoices();
+                },
                 onoutbid: () => this.#choose("outbid"),
                 oncost: () => this.#loadPages(true).then(() => this.#choose("cost")),
                 ondrops: () => this.#loadPages().then(() => this.#choose("drops")),
@@ -141,7 +215,10 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             }
         });
 
-        this.context.bidsUpdateEvent.subscribe(() => this.#sortPage?.());
+        this.context.bidsUpdateEvent.subscribe(() => {
+            this.#sortPage?.();
+            this.#putFreeFirst();
+        });
     }
 
     #sortCost(): void {
@@ -176,8 +253,10 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             ? (a, b) => a[1] - b[1]
             : (a, b) => b[1] - a[1]);
 
-        for (const row of badgeRows) {
-            sheetNode.append(row[0]);
+        // Nothing moves when they're in that order already
+        const rows = sheetNode.querySelectorAll(".badge_row");
+        if (badgeRows.some(([row], i) => row !== rows[i])) {
+            sheetNode.append(...badgeRows.map(([row]) => row));
         }
     }
 
@@ -189,12 +268,21 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         this.#applyFilters();
 
         mount(BadgeFilter, {
-            target: this.#header,
-            anchor: this.#header.firstElementChild ?? undefined,
+            target: this.#controls,
             props: {
                 filters,
                 isOwnProfile: this.context.myProfile,
                 onchange: () => this.#changeFilters().catch(e => console.error(e)),
+                ononly: () => {
+                    this.#saveChoices();
+                    this.#applyFilters();
+                    this.#sortAgain();
+                },
+                onview: (isBinder: boolean) => {
+                    window.location.hash = isBinder ? "binderview" : "";
+                    this.#filters.isBinder = isBinder;
+                    this.#saveChoices();
+                },
                 ondrops: () => this.#changeDrops().catch(e => console.error(e)),
                 onothers: () => this.#changeOthers().catch(e => console.error(e))
             }
@@ -202,21 +290,28 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
         this.context.pageUpdateEvent.subscribe(() => this.#updateOthers());
         for (const event of [this.context.pageUpdateEvent, this.context.marketsUpdateEvent, this.context.outlinesUpdateEvent]) {
-            event.subscribe(() => this.#applyFilters());
+            event.subscribe(() => {
+                this.#applyFilters();
+                this.#putFreeFirst();
+            });
         }
         const count = () => this.#countRequests().catch(e => console.error(e));
-        count();
-        this.context.pageUpdateEvent.subscribe(count);
+        this.context.restored.done.then(() => { // the saved pages don't count then
+            count();
+            this.context.pageUpdateEvent.subscribe(count);
+        });
     }
 
     async #changeFilters(): Promise<void> {
         const {showClosed, showCovered} = this.#filters;
+        this.#saveChoices();
         this.#applyFilters();
         await LocalStorage.set("show_closed_badges", showClosed);
         await LocalStorage.set("hide_covered_badges", !showCovered);
     }
 
     async #changeDrops(): Promise<void> {
+        this.#saveChoices();
         this.#applyFilters();
         if (this.#filters.onlyDrops) {
             await this.#loadPages(); // does nothing when they're all in the list
@@ -248,25 +343,34 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     #applyFilters(): void {
         const filters = this.#filters;
-        const {classList} = document.body;
-        classList.toggle("as-only-drops", filters.onlyDrops);
-        classList.toggle("as-hide-closed", !filters.showClosed);
-        classList.toggle("as-hide-covered", !filters.showCovered);
-        classList.toggle("as-hide-finished", !filters.showFinished);
-
-        let closed = 0, covered = 0, finished = 0, hidden = 0;
+        const isFiltered = filters.onlyDrops || filters.onlyDuplicates || filters.onlyReady;
+        let closed = 0, covered = 0, finished = 0, duplicates = 0, ready = 0, total = 0, shown = 0;
         for (const row of document.querySelectorAll<HTMLElement>(".badge_row")) {
-            row.classList.toggle("as-has-drops", this.#hasDrops(row));
+            if (!this.#places.has(row)) {
+                this.#places.set(row, this.#nextPlace++);
+            }
             const isClosed = row.classList.contains("as-closed-badge");
             const isCovered = row.classList.contains("as-bids-highest");
             const isFinished = !isWanted(row);
-            row.classList.toggle("as-finished-badge", isFinished);
+            const canCraft = isReady(row);
+            const hasDuplicates = row.dataset.asFreeDuplicates !== undefined;
+            const isOpen = !isClosed || filters.showClosed;
+
+            // A finished badge can have duplicates to trade, and crafting needs no market
+            const isShown = isFiltered
+                ? (filters.onlyReady && canCraft) || (isOpen && ((filters.onlyDuplicates && hasDuplicates) || (filters.onlyDrops && this.#hasDrops(row))))
+                : isOpen && (!isCovered || filters.showCovered) && (!isFinished || filters.showFinished);
+            row.classList.toggle("as-hidden-badge", !isShown);
+
+            total++;
+            shown += Number(isShown);
             finished += Number(isFinished);
             closed += Number(isClosed);
             covered += Number(isCovered);
-            hidden += Number((isClosed && !filters.showClosed) || (isCovered && !filters.showCovered) || (isFinished && !filters.showFinished));
+            ready += Number(canCraft);
+            duplicates += Number(hasDuplicates && isOpen);
         }
-        Object.assign(filters, {closed, covered, finished, hidden});
+        Object.assign(filters, {closed, covered, finished, ready, total, shown, duplicates: this.context.areItemsKnown ? duplicates : null});
     }
 
     #hasDrops(row: HTMLElement): boolean {
@@ -274,16 +378,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         return !isMade && /\d+/.test(row.querySelector(".progress_info_bold")?.textContent ?? "");
     }
 
-    #addViewOptions(): void {
-        this.#viewOptions = mount(BadgeViewOptions, {
-            target: this.#header,
-            anchor: this.#header.firstElementChild ?? undefined,
-            props: {
-                ondefault: () => window.location.hash = "",
-                onbinder: () => window.location.hash = "binderview"
-            }
-        }) as BadgeViewOptions;
-
+    #addView(): void {
         this.context.pageUpdateEvent.subscribe(() => {
             if (this.#isBinderView) {
                 this.#addBinderLines();
@@ -338,7 +433,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         const isBinderView = this.#isBinderView;
 
         mainNode.classList.toggle("as_binder_view", isBinderView);
-        this.#viewOptions?.update(isBinderView);
+        this.#filters.isBinder = isBinderView;
 
         if (isBinderView) {
             this.#addBinderLines();

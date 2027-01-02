@@ -5,11 +5,11 @@ import findCards, {canPrice, type BadgeRow} from "@Content/Features/Community/Ba
 import getBadgeCost, {type BadgeCost} from "@Content/Features/Community/Badges/badgeCost";
 import getDuplicates, {type BadgeDuplicates} from "@Content/Features/Community/Badges/badgeDuplicates";
 import checkBadge, {isCardName, isNormalCard, type BadgeBids} from "@Content/Features/Community/Badges/badgeBids";
-import {eachGameRow, getBadgeBar, getBadgeName, getCardIcon, getCollected, isFoilBadge, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
+import {eachGameRow, getBadgeBar, getBadgeName, getCardIcon, getCollected, isFoilBadge, isReady, isSaleName, isUnfinished} from "@Content/Features/Community/Badges/badgeRows";
 import type CBadges from "@Content/Features/Community/Badges/CBadges";
 import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
 import {SavedPages} from "@Content/Features/Community/Badges/badgeListState";
-import BadgeLevels, {getBadgeKey} from "@Content/Modules/Community/BadgeLevels";
+import BadgeLevels, {getBadgeKey, MaxLevel, type BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
 import BadgeVisits from "@Content/Modules/Community/BadgeVisits";
 import {getPageTimes} from "@Content/Modules/Community/pageTime";
 import {getItemRequests, getItemsError} from "@Content/Modules/Community/itemsLoad";
@@ -97,6 +97,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             props: {
                 steamId: this.context.user.steamId,
                 loads: this.context.loads,
+                ready: this.context.marked.done,
                 loadPages: () => this.context.addPages(true, true),
                 refresh: (useLatest: boolean) => this.#refresh(useLatest),
                 loadItems: () => this.#loadItems(),
@@ -118,6 +119,12 @@ export default class FBadgeBids extends Feature<CBadges> {
         const getIcons = (type: string) => Array.from(row.querySelectorAll<HTMLImageElement>(`.badge_progress_card.${type} img`))
             .flatMap(img => getCardIcon(img) ?? []);
         return {appid, ...cards, ownedIcons: getIcons("owned"), missingIcons: getIcons("unowned")};
+    }
+
+    /** Whether the badge can go up two levels. The cards of a sale can always make another one. */
+    #canMakeTwo(appid: number, row: HTMLElement, isFoil: boolean, levels: BadgeLevelMap): boolean {
+        const level = levels[getBadgeKey(appid, isFoil)]?.level;
+        return isSaleName(getBadgeName(row)) || (!isFoil && level !== undefined && level + 2 <= MaxLevel);
     }
 
     #groupByGame<T>(list: T[], getAppid: (value: T) => number): Map<number, T[]> {
@@ -163,6 +170,8 @@ export default class FBadgeBids extends Feature<CBadges> {
         };
         const purchasesByGame = this.#groupByGame(purchases, ({marketHash}) => parseInt(marketHash));
         const now = Date.now();
+        this.#hasNewOutlines ||= this.context.areItemsKnown !== (inventory !== null);
+        this.context.areItemsKnown = inventory !== null;
         const ordersByGame = this.#groupByGame(
             latest?.filter(({appid}) => appid === CommunityAppid) ?? [],
             ({marketHash}: TBuyOrder) => parseInt(marketHash)
@@ -220,7 +229,8 @@ export default class FBadgeBids extends Feature<CBadges> {
                         owned.has(marketHash) || (!isFoil && isCard(marketHash, collected?.size ?? Infinity) === true)) ?? [],
                     collected: collected?.collected ?? null,
                     pageAt: this.context.getRowTime(row) ?? this.#pageTimes[0]!,
-                    craftedAt: levels[getBadgeKey(appid, isFoil)]?.changedAt ?? 0
+                    craftedAt: levels[getBadgeKey(appid, isFoil)]?.changedAt ?? 0,
+                    size: this.#canMakeTwo(appid, row, isFoil, levels) ? collected?.size ?? (isReady(row) ? owned.size : null) : null
                 }, now);
             }
             const badge = markets.get(appid) === false || sales.has(appid) || isSaleName(getBadgeName(row)) ? null : this.#read(row, appid);
@@ -382,6 +392,13 @@ export default class FBadgeBids extends Feature<CBadges> {
             delete row.dataset.asBids;
         } else {
             row.dataset.asBids = standing;
+        }
+        const free = duplicates ? String(duplicates.free) : undefined;
+        this.#hasNewOutlines ||= row.dataset.asFreeDuplicates !== free;
+        if (free === undefined) {
+            delete row.dataset.asFreeDuplicates;
+        } else {
+            row.dataset.asFreeDuplicates = free;
         }
         for (const [state, name] of Object.entries(Classes)) {
             row.classList.toggle(name, bids?.state === state);

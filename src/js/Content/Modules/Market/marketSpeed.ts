@@ -14,6 +14,14 @@ export function getSpeedAge(salesPerDay: number|null): number {
         : StaleAges.slow;
 }
 
+const read = () => Promise.all([LocalStorage.get("sales_history"), LocalStorage.get("sold_counts")]);
+let reading: ReturnType<typeof read>|null = null;
+
+/** They're long, and one list asks for them several times at once. Nothing may change what this returns. */
+function readSales(): ReturnType<typeof read> {
+    return reading ??= read().finally(() => reading = null);
+}
+
 /** Sales a day, null when nothing says how often the item sells */
 export type GetSalesRate = (marketHash: string) => number|null;
 
@@ -22,7 +30,7 @@ export type GetSalesRate = (marketHash: string) => number|null;
  * How often an item sells changes slowly, so old sales are as good as new ones here.
  */
 export async function getSalesRates(appid: number): Promise<GetSalesRate> {
-    const [histories, counts] = await Promise.all([LocalStorage.get("sales_history"), LocalStorage.get("sold_counts")]);
+    const [histories, counts] = await readSales();
     return marketHash => {
         const key = `${appid}/${marketHash}`;
         const history = histories?.[key];

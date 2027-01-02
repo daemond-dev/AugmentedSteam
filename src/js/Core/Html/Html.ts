@@ -33,6 +33,13 @@ export default class HTML {
         return template.content;
     }
 
+    /** Only for the HTML of something toDom() made. Cleaning a long page again takes longer than everything else done with it. */
+    static fromClean(html: string): DocumentFragment {
+        const template = document.createElement("template");
+        template.innerHTML = html;
+        return template.content;
+    }
+
     static toElement<T extends Element>(html: string): T|null {
         // @ts-ignore
         return HTML.toDom(html).firstElementChild;

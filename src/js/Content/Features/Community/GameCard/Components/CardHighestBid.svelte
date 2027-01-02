@@ -2,7 +2,7 @@
     import {L} from "@Core/Localization/Localization";
     import {__loading} from "@Strings/_strings";
     import Price from "@Content/Modules/Currency/Price";
-    import {getTopCopies} from "@Content/Modules/Market/bidPrice";
+    import {formatCopies, getTopCopies} from "@Content/Modules/Market/bidPrice";
     import {formatAge} from "@Content/Modules/Market/age";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
@@ -14,7 +14,6 @@
 
     let { bids, card }: Props = $props();
 
-    const wanted = $derived(card.bid ? getTopCopies(card.bid) : null);
 </script>
 
 
@@ -29,7 +28,7 @@
 <div>
     <span>Highest bid:</span>
     {#if card.bid}
-        {card.bid.amount > 0 ? new Price(card.bid.amount / 100, card.bid.currency).toString() + (wanted === null ? "" : ` (${wanted.toLocaleString("en-US")} wanted)`) : "No bids"}
+        {card.bid.amount > 0 ? formatCopies(new Price(card.bid.amount / 100, card.bid.currency), getTopCopies(card.bid)) : "None"}
     {:else}
         {@render load("Show")}
     {/if}
@@ -37,7 +36,7 @@
 {#if card.bid && card.isOld}
     <div>
         <span>{card.loadedAt ? formatAge(card.loadedAt, bids.now) : ""}</span>
-        {@render load("Show newer")}
+        {@render load("Update")}
     </div>
 {/if}
 {#if card.error}

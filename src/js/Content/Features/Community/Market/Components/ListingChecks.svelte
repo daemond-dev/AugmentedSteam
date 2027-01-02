@@ -2,6 +2,7 @@
     import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
     import type {ListingsSummary} from "@Content/Features/Community/Market/FListingCheck";
     import {formatChecked} from "@Content/Modules/Market/age";
+    import {holdPage} from "@Content/Modules/Context/pageHold";
     import {onMount} from "svelte";
 
     interface Props {
@@ -61,7 +62,7 @@
                 update(); // other tabs save prices too
             }
         };
-        update();
+        holdPage(update());
         const timer = setInterval(onvisible, AgeInterval);
         document.addEventListener("visibilitychange", onvisible);
         return () => {

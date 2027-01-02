@@ -24,7 +24,7 @@
                 {/if}
                 {#if isPriceOld}
                     <button type="button" class="btn_grey_grey btn_small_thin" disabled={prices.isLoading} onclick={() => prices.load()}>
-                        <span>{prices.isLoading ? "Loading…" : "Show newer prices (1 request)"}</span>
+                        <span>{prices.isLoading ? "Loading…" : "Update prices (1 request)"}</span>
                     </button>
                 {/if}
                 {#if prices.error}

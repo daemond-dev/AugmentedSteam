@@ -30,19 +30,19 @@
         {#if foils.gems === 0}
             <div>Foil cards of this game can't be turned into gems.</div>
         {:else if foils.isKnown}
-            <div>Each foil card gives {foils.gems!.toLocaleString("en-US")} gems, {format(foils.value)} at the price of a sack.</div>
+            {@const gems = `(${foils.gems!.toLocaleString("en-US")} gems, ${format(foils.value)})`}
             {#if foils.cheap.length > 0}
-                <div>{foils.cheap.length === 1 ? "1 foil card is" : `${foils.cheap.length} foil cards are`} listed for less:</div>
+                <div>Foil cards that cost less than their gems {gems}:</div>
                 <ul>
                     {#each foils.cheap as {marketHash, price, forSale, saved} (marketHash)}
                         <li>
-                            <a href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(marketHash)}" target="_blank">{getName(marketHash)}</a>
-                            at {format(price)}, <span class="saved">{format(saved)} less</span>{forSale === null ? "" : `, ${forSale.toLocaleString("en-US")} for sale at any price`}
+                            <a href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(marketHash)}" target="_blank">{getName(marketHash)}</a>: {format(price)},
+                            <span class="saved">saves {format(saved)}</span>{forSale === null ? "" : ` (${forSale.toLocaleString("en-US")} for sale)`}
                         </li>
                     {/each}
                 </ul>
             {:else}
-                <div>No foil card is listed for less.</div>
+                <div>No foil card costs less than its gems {gems}.</div>
             {/if}
         {:else if foils.isLoading}
             <div role="status">Loading the gem value of the foil cards</div>

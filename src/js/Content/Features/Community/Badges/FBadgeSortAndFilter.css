@@ -3,15 +3,42 @@
     position: relative; /* for the lists that open from them */
 }
 
+.profile_badges_header:has(.as-badge-controls) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 18px;
+}
+
+.as-badge-controls {
+    display: flex;
+    gap: 8px;
+}
+
+/* A row of its own under the title, each as wide as its text needs and then some */
+@media (max-width: 600px) {
+    .as-badge-controls {
+        flex: 1 0 100%;
+
+        & > .as-dropdown {
+            flex: 1 1 auto;
+        }
+
+        & .as-active {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+    }
+}
+
 .as_badge_progress_info,
 .as_game_stats {
     display: none !important;
 }
 
-.as-hide-finished .badge_row.as-finished-badge,
-.as-hide-closed .badge_row.as-closed-badge,
-.as-hide-covered .badge_row.as-bids-highest,
-.as-only-drops .badge_row:not(.as-has-drops) {
+.badge_row.as-hidden-badge {
     display: none !important;
 }
 
