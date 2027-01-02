@@ -134,7 +134,15 @@
         }
     }
 
-    ul :global(li) {
+    /* A line that says something about the choices below it */
+    ul :global(li.as-note) {
+        margin: 6px 20px 2px;
+        font-size: 12px;
+        color: #c6d4df;
+        pointer-events: none;
+    }
+
+    ul :global(li:not(.as-note)) {
         color: #e5e4dc;
         margin: 0 8px;
 

@@ -8,7 +8,8 @@ import Settings from "@Core/Storage/Settings.svelte";
 export default class FCardExtraLinks extends Feature<CGameCard> {
 
     override async isEnabled(): Promise<boolean> {
-        return Settings.misc_community;
+        // The other games have these links under More, see FCardMarketLinks
+        return Settings.misc_community && this.context.saleAppids.includes(this.context.appid);
     }
 
     override async apply(): Promise<void> {

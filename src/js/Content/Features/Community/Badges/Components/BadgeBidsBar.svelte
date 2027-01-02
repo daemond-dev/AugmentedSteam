@@ -88,17 +88,37 @@
     const allCosts = $derived.by(() => summary?.unpriced.length ? null : summary?.allCosts ?? null);
     const areAllCurrent = $derived.by(() => allCosts !== null && !isStale(allCosts, now));
 
+    const toRange = (time: number): TimeRange => ({oldest: time, newest: time});
+
+    /** What's shown, each with its own time under More */
+    const ages = $derived.by(() => {
+        const list: Array<{kind: Kind, range: TimeRange, text: string}> = [];
+        const add = (kind: Kind, range: TimeRange|null|undefined, text: string, end: string = "") => {
+            if (range) {
+                list.push({kind, range, text: `${text} ${getAge(range)}${end}`});
+            }
+        };
+        add("orders", summary?.ordersAt ? toRange(summary.ordersAt) : null, "Buy orders loaded");
+        add("bids", summary?.bidsAt, "Bids checked");
+        if (allCosts && areAllCurrent) {
+            add("costs", allCosts, "Costs for all unfinished badges updated");
+        } else {
+            add("costs", summary?.costsAt, "Costs updated");
+        }
+        if (summary?.itemsAt && hasUnmatched && canLoadItems) {
+            add("items", toRange(summary.itemsAt), "Inventory loaded", `, ${count(summary.unmatched + summary.outdated)} changed since`);
+        }
+        return list;
+    });
+
+    /** The newest one too, or a click that updates only some of them seems to do nothing */
     const timesText = $derived.by(() => {
-        const bids = summary?.bidsAt && `bids checked ${getAge(summary.bidsAt)}`;
-        const costs = allCosts && areAllCurrent
-            ? `costs for all unfinished badges updated ${getAge(allCosts)}`
-            : summary?.costsAt && `costs updated ${getAge(summary.costsAt)}`;
-        const orders = summary?.ordersAt && isOld(summary.ordersAt, now) ? `buy orders loaded ${formatAge(summary.ordersAt, now)}` : null;
-        const items = hasUnmatched && canLoadItems && summary?.itemsAt
-            ? `inventory loaded ${formatAge(summary.itemsAt, now)}, ${count(summary.unmatched + summary.outdated)} changed since`
-            : null;
-        const text = [bids, costs, orders, items].filter(part => part).join(", ");
-        return text.charAt(0).toUpperCase() + text.slice(1);
+        if (ages.length === 0) {
+            return "";
+        }
+        const [newest, oldest] = [Math.max(...ages.map(({range}) => range.newest)), Math.min(...ages.map(({range}) => range.oldest))]
+            .map(time => getAge(toRange(time))) as [string, string];
+        return newest === oldest ? `Updated ${newest}` : `Updated ${newest}, oldest numbers from ${oldest}`;
     });
 
     /** What the button for it can't solve, or not for long */
@@ -253,7 +273,10 @@
         }
     }
 
+    type Kind = "orders"|"bids"|"costs"|"items"|"markets";
+
     interface Load {
+        kind: Kind,
         text: string,
         requests: number,
         run: () => Promise<void>
@@ -264,29 +287,29 @@
             return [];
         }
         const list: Load[] = [];
-        const add = (text: string, requests: number, run: () => Promise<void>) => {
+        const add = (kind: Kind, text: string, requests: number, run: () => Promise<void>) => {
             if (requests > 0) {
-                list.push({text, requests, run});
+                list.push({kind, text, requests, run});
             }
         };
         if (!summary.isCurrent) {
             const requests = summary.orderRequests ?? 1;
-            add(getButtonText("Load buy orders", requests), requests, loadOrders);
+            add("orders", getButtonText("Load buy orders", requests), requests, loadOrders);
         }
         const bids = nameBatches.length + unchecked.length;
-        add(getButtonText(uncheckedText, bids), bids, () => checkBids(unchecked));
-        add(getCostsText("Load", unpriced), countBatches(unpriced), () => loadCosts(unpriced));
-        add(getCostsText("Update", outdatedPrices), countBatches(outdatedPrices), () => loadCosts(outdatedPrices));
+        add("bids", getButtonText(uncheckedText, bids), bids, () => checkBids(unchecked));
+        add("costs", getCostsText("Load", unpriced), countBatches(unpriced), () => loadCosts(unpriced));
+        add("costs", getCostsText("Update", outdatedPrices), countBatches(outdatedPrices), () => loadCosts(outdatedPrices));
         if (hasUnmatched && canLoadItems) {
-            add(getLoadItemsText(summary.itemRequests), summary.itemRequests ?? 1, loadAllItems);
+            add("items", getLoadItemsText(summary.itemRequests), summary.itemRequests ?? 1, loadAllItems);
         }
         if (loads.markets) {
             const {text, requests, isAtLeast} = loads.markets;
-            add(getButtonText(text, requests).replace("(", isAtLeast ? "(at least " : "("), requests, checkMarkets);
+            add("markets", getButtonText(text, requests).replace("(", isAtLeast ? "(at least " : "("), requests, checkMarkets);
         }
         // Nothing but costs: together, that can take one request less
         return list.length === 2 && unpriced.length > 0 && outdatedPrices.length > 0
-            ? [{text: getCostsText("Update", duePrices), requests: countBatches(duePrices), run: () => loadCosts(duePrices)}]
+            ? [{kind: "costs", text: getCostsText("Update", duePrices), requests: countBatches(duePrices), run: () => loadCosts(duePrices)}]
             : list;
     });
 
@@ -294,10 +317,10 @@
     const optional: Load[] = $derived.by(() => {
         const list: Load[] = [];
         if (allBids.length > unchecked.length) {
-            list.push({text: getButtonText("Check all bids", allBids.length), requests: allBids.length, run: () => checkBids(allBids)});
+            list.push({kind: "bids", text: getButtonText("Check all bids", allBids.length), requests: allBids.length, run: () => checkBids(allBids)});
         }
         if (summary?.hasOtherPages && !areAllCurrent) {
-            list.push({text: allCostsText, requests: 0, run: loadAllCosts});
+            list.push({kind: "costs", text: allCostsText, requests: 0, run: loadAllCosts});
         }
         return list;
     });
@@ -309,7 +332,12 @@
         const isRough = !summary?.isCurrent || (hasUnmatched && canLoadItems) || loads.markets?.isAtLeast; // what those need after it isn't known yet
         return getButtonText("Update bids and costs", requests).replace("(", isRough ? "(about " : "(");
     });
-    const menu = $derived(due.length > 1 ? [...due, ...optional] : optional);
+    const menu = $derived.by(() => {
+        const loads = due.length > 1 ? [...due, ...optional] : optional; // a single one has its own button
+        return (["orders", "bids", "costs", "items", "markets"] as const)
+            .map(kind => ({kind, age: ages.find(age => age.kind === kind)?.text, loads: loads.filter(load => load.kind === kind)}))
+            .filter(({age, loads}) => age || loads.length > 0);
+    });
 
     function stop(): void {
         if (abort) {
@@ -368,8 +396,13 @@
             {/if}
             {#if menu.length > 0}
                 <HoverDropdown activeText="More">
-                    {#each menu as {text, run} (text)}
-                        <li><button type="button" onclick={run}>{text}</button></li>
+                    {#each menu as {kind, age, loads} (kind)}
+                        {#if age}
+                            <li class="as-note">{age}</li>
+                        {/if}
+                        {#each loads as {text, run} (text)}
+                            <li><button type="button" onclick={run}>{text}</button></li>
+                        {/each}
                     {/each}
                 </HoverDropdown>
             {/if}

@@ -193,6 +193,7 @@
     const packs = $derived(!account ? allPacks : allPacks.filter(({isMine, others}) =>
         account === accounts[0]!.steamId ? isMine : others.some(({steamId}) => steamId === account)));
     let isLoading: boolean = $state(false);
+    let expanded: ReadonlySet<number> = $state.raw(new Set()); // rows that show everything
 
     // Without bids for sacks there's only the listing to go by
     // Buying a pack and selling it again takes no gems, so the choice isn't there
@@ -609,6 +610,30 @@
         sortColumn = column;
     }
 
+    /** From the list on a phone, which has both directions of each */
+    function pickSort(value: string): void {
+        const [column, direction] = value.split(" ") as [SortColumn, string];
+        sortColumn = column;
+        isDescending = direction === "down";
+    }
+
+    function toggle(appid: number): void {
+        const rows = new Set(expanded);
+        if (!rows.delete(appid)) {
+            rows.add(appid);
+        }
+        expanded = rows;
+    }
+
+    /** When the oldest number of a row was loaded, null when all are from the last hour. The opened row has a time at each. */
+    function getOldest(row: PackRow): number|null {
+        const times = view === "open"
+            ? [row.isBought ? row.listingAt : null, row.cardsAt, row.cardSalesAt, row.openBid !== null ? row.bidAt : null, row.openBid !== null && row.soldRecently !== null ? row.salesAt : null]
+            : [hasPriceOnly(row) ? row.listingAt : row.bidAt, row.soldRecently !== null ? row.salesAt : null, view === "flip" && getFlip(row).way === "listing" ? row.listingAt : null];
+        const old = times.filter(time => time !== null && isOld(time, now)) as number[];
+        return old.length > 0 ? Math.min(...old) : null;
+    }
+
     function countOf(amount: number, unit: string): string {
         return `${amount.toLocaleString("en-US")} ${unit}${amount === 1 ? "" : "s"}`;
     }
@@ -686,17 +711,17 @@
 
 {#snippet age(what: string, loadedAt: number|null)}
     {#if loadedAt !== null && isOld(loadedAt, now)}
-        <div class="note age">{what} loaded {formatAge(loadedAt, now)}</div>
+        <div class="note age extra">{what} loaded {formatAge(loadedAt, now)}</div>
     {/if}
 {/snippet}
 
 <!-- What the user's accounts already have for sale and want to buy, from the last time each of them was signed in -->
 {#snippet listings(row: PackRow)}
     {#each row.ownListings as {steamId, name, copies, loadedAt} (steamId)}
-        <div class="note own">{getAccountLabel({steamId, name})} had {copies.toLocaleString("en-US")} for sale {formatAge(loadedAt, now)}</div>
+        <div class="note own extra">{getAccountLabel({steamId, name})} had {copies.toLocaleString("en-US")} for sale {formatAge(loadedAt, now)}</div>
     {/each}
     {#if row.ownListings.length > 1}
-        <div class="note own">Your accounts compete here.</div>
+        <div class="note own extra">Your accounts compete here.</div>
     {/if}
 {/snippet}
 
@@ -709,9 +734,9 @@
     {#if row.ownBids.length > 0}
         <div class="note own">
             The highest bid may be your own.
-            {#each row.ownBids as own (own.steamId)}{@render order(own)}{/each}
+            <span class="extra">{#each row.ownBids as own (own.steamId)}{@render order(own)}{/each}</span>
         </div>
-        <div class="note own">
+        <div class="note own extra">
             {#if row.otherBid === null}
                 Other bids aren't known.
             {:else if row.otherBid === 0}
@@ -746,17 +771,17 @@
 {#snippet forSale(row: PackRow)}
     {row.forSale?.toLocaleString("en-US") ?? ""}
     {#if row.stockDays !== null && row.forSale}
-        <div class="note stock" title="The copies for sale, at any price, divided by the sales per day of the last 30 days.">
+        <div class="note stock extra" title="The copies for sale, at any price, divided by the sales per day of the last 30 days.">
             {row.stockDays < 1 ? "Under a day of sales listed" : `About ${countOf(row.stockDays, "day")} of sales listed`}
         </div>
     {/if}
     {#if row.fewListed}
-        <div class="note thin">
+        <div class="note thin extra">
             {row.forSale === 1 ? "One listing sets the price" : `${row.forSale} listings set the price`}
         </div>
     {/if}
     {#if row.listingRatio !== null}
-        <div class="note thin" title="The usual price is what people paid in the last 90 days.">
+        <div class="note thin extra" title="The usual price is what people paid in the last 90 days.">
             Lowest listing is {row.listingRatio.toFixed(1)} times the usual price
         </div>
     {/if}
@@ -766,7 +791,7 @@
 <!-- They aren't counted as buyers, so the numbers differ from Steam's page -->
 {#snippet lowerOrders(row: PackRow)}
     {#each row.ownOrders as own (own.steamId)}
-        <div class="note own">{@render order(own)}</div>
+        <div class="note own extra">{@render order(own)}</div>
     {/each}
 {/snippet}
 
@@ -778,13 +803,13 @@
             <div class="note copies">Only {row.wantedByOthers} wanted{hasOwn ? " by others" : ""}, {row.crafters} accounts can craft it</div>
             {@render lowerOrders(row)}
         {:else if row.profitForAll !== null && row.nextBid !== null}
-            <div class="note copies" title="Each pack sold to the best bid that's left, after fees and the gems.">
+            <div class="note copies extra" title="Each pack sold to the best bid that's left, after fees and the gems.">
                 {formatProfit(row.profitForAll, currency)} for {row.crafters} packs
             </div>
-            <div class="note copies">{row.topCopies} wanted at the highest bid, the next bid{hasOwn ? " by others" : ""} is {formatPackPrice(row.nextBid / 100, currency)}</div>
+            <div class="note copies extra">{row.topCopies} wanted at the highest bid, the next bid{hasOwn ? " by others" : ""} is {formatPackPrice(row.nextBid / 100, currency)}</div>
             {@render lowerOrders(row)}
         {:else if row.topCopies !== null && row.topCopies < row.crafters}
-            <div class="note copies">{row.topCopies} wanted at the highest bid, {row.crafters} accounts can craft it</div>
+            <div class="note copies extra">{row.topCopies} wanted at the highest bid, {row.crafters} accounts can craft it</div>
             {@render lowerOrders(row)}
         {/if}
     {/if}
@@ -797,10 +822,10 @@
     {#if way === "listing"}
         <div class="note under">Buy at {formatPackPrice(row.listing! / 100, currency)}</div>
         {#if row.listingCopies !== null}
-            <div class="note under">{row.listingCopies.toLocaleString("en-US")} for sale at this price</div>
+            <div class="note under extra">{row.listingCopies.toLocaleString("en-US")} for sale at this price</div>
         {/if}
         {#if row.flipProfit !== null && row.flipProfit > 0}
-            <div class="note under">{formatProfit(row.flipProfit, currency)} with a bid of {formatPackPrice(row.bid! / 100, currency)}</div>
+            <div class="note under extra">{formatProfit(row.flipProfit, currency)} with a bid of {formatPackPrice(row.bid! / 100, currency)}</div>
         {/if}
     {:else if profit !== null}
         <div class="note under">Bid {formatPackPrice(row.bid! / 100, currency)}</div>
@@ -808,17 +833,17 @@
     {#if (hasProfit || row.isCheap) && row.usualPrice !== null && row.listing !== null}
         {#if way === "bid"}
             {#if hasProfit}
-                <div class="note under">{formatProfit(row.buyProfit!, currency)} if bought at the lowest listing</div>
+                <div class="note under extra">{formatProfit(row.buyProfit!, currency)} if bought at the lowest listing</div>
             {/if}
-            <div class="note under">
+            <div class="note under extra">
                 {row.listingCopies !== null ? `${row.listingCopies.toLocaleString("en-US")} for sale at` : "Listed at"} {formatPackPrice(row.listing / 100, currency)}
             </div>
             {#if hasProfit && row.nextListing !== null}
-                <div class="note under">Next listing {formatPackPrice(row.nextListing / 100, currency)}</div>
+                <div class="note under extra">Next listing {formatPackPrice(row.nextListing / 100, currency)}</div>
             {/if}
         {/if}
         {#if row.isSellingLess && row.soldRecently !== null && row.soldLong !== null}
-            <div class="note under">Sells less than before: {row.soldRecently.toLocaleString("en-US")} in 30 days, {row.soldLong.toLocaleString("en-US")} in 90 days</div>
+            <div class="note under extra">Sells less than before: {row.soldRecently.toLocaleString("en-US")} in 30 days, {row.soldLong.toLocaleString("en-US")} in 90 days</div>
         {/if}
         {#if !row.isListingFromBid}
             {@render age("Price", row.listingAt)}
@@ -831,7 +856,7 @@
         <!-- In whole percents, 1.15 - 1 is a little under 0.15 -->
         {@const change = Math.round(row.trend * 100) - 100}
         {#if Math.abs(change) >= TrendStep}
-            <div class="note trend" title="The middle price of the last 30 days against the one of the last 90 days.">
+            <div class="note trend extra" title="The middle price of the last 30 days against the one of the last 90 days.">
                 Sells {Math.abs(change)}% {change < 0 ? "lower" : "higher"} than over 90 days
             </div>
         {/if}
@@ -849,13 +874,13 @@
                 <div class="note">{row.soldLong.toLocaleString("en-US")} in 90 days</div>
             {/if}
             {#if row.sellingDays !== null && row.soldRecently > 0}
-                <div class="note rhythm">Sold on {row.sellingDays} of 30 days</div>
+                <div class="note rhythm extra">Sold on {row.sellingDays} of 30 days</div>
             {/if}
             {#if row.lastSaleAt !== null && getDaysSince(row.lastSaleAt, now) >= 2}
-                <div class="note rhythm">Last sale {getDaysSince(row.lastSaleAt, now)} days ago</div>
+                <div class="note rhythm extra">Last sale {getDaysSince(row.lastSaleAt, now)} days ago</div>
             {/if}
             {#if getLongGap(row.longestGap, row.lastSaleAt, now) !== null}
-                <div class="note rhythm">Longest gap {row.longestGap} days</div>
+                <div class="note rhythm extra">Longest gap {row.longestGap} days</div>
             {/if}
             {#if row.listPrice === null}
                 {@render age("Sales", row.salesAt)}
@@ -960,14 +985,13 @@
         {/if}
         <!-- In place of the column names on a phone -->
         <div class="sort-by">
-            <select aria-label="Sort by" value={sortColumn} onchange={e => sortBy(e.currentTarget.value as SortColumn)}>
+            <select aria-label="Sort by" value="{sortColumn} {isDescending ? "down" : "up"}" onchange={e => pickSort(e.currentTarget.value)}>
                 {#each columns as {key, label} (key)}
-                    <option value={key}>Sort by {label.toLowerCase()}</option>
+                    {#each key === "name" ? ["up", "down"] : ["down", "up"] as direction (direction)}
+                        <option value="{key} {direction}">Sort by {label.toLowerCase()}, {key === "name" ? (direction === "up" ? "A to Z" : "Z to A") : direction === "down" ? "highest first" : "lowest first"}</option>
+                    {/each}
                 {/each}
             </select>
-            <button type="button" class="btn_grey_grey btn_medium" onclick={() => sortBy(sortColumn)}>
-                <span>Show {sortColumn === "name" ? (isDescending ? "A to Z" : "Z to A") : isDescending ? "lowest first" : "highest first"}</span>
-            </button>
         </div>
     </div>
 
@@ -983,11 +1007,14 @@
                             </button>
                         </th>
                     {/each}
+                    <td></td>
                 </tr>
             </thead>
             <tbody>
                 {#each shown.slice(0, limit) as row (row.appid)}
-                    <tr>
+                    {@const isExpanded = expanded.has(row.appid)}
+                    {@const oldest = getOldest(row)}
+                    <tr class:expanded={isExpanded}>
                         <td>
                             <div class="name">
                                 <a class="market btn_grey_grey btn_small_thin" href={getMarketUrl(row.appid, row.hash, row.status === "not-found")}
@@ -1000,15 +1027,18 @@
                                         <span class="note">Crafted already{accounts.length > 0 ? ` on ${getAccountLabel(accounts[0]!)}` : ""}.{getReadyNote(row)}{row.readyAt && row.readyAt <= now ? " Reload this page to craft it." : ""}</span>
                                     {/if}
                                     {#if accounts.length > 0}
-                                        <div class="note">Craft with {getCrafters(row)}</div>
+                                        <div class="note" class:extra={view !== "craft"}>Craft with {getCrafters(row)}</div>
                                         {#each row.others.filter(({availableAt}) => availableAt !== null) as other (other.steamId)}
                                             <div class="note">Crafted already on {getAccountLabel(other)}.{getReadyNote(other)}</div>
                                         {/each}
                                     {/if}
+                                    {#if oldest !== null && !isExpanded}
+                                        <div class="note oldest">Oldest numbers from {formatAge(oldest, now)}</div>
+                                    {/if}
                                     {#if view !== "open" && getEarlierProfits(row) > 0}
-                                        <div class="note past">{getPastNote(row)}</div>
+                                        <div class="note past" class:extra={!isBeforeOnly}>{getPastNote(row)}</div>
                                         {#if view === "craft"}
-                                            <div class="note past">{getPastKinds(row)}</div>
+                                            <div class="note past" class:extra={!isBeforeOnly}>{getPastKinds(row)}</div>
                                         {/if}
                                     {/if}
                                     {#if notMine === row.appid}
@@ -1033,15 +1063,15 @@
                             </div>
                         </td>
                         {#if view === "flip"}
-                            <td class="number" data-label="For sale">{@render forSale(row)}</td>
-                            <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number detail" data-label="For sale">{@render forSale(row)}</td>
+                            <td class="number detail" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
                             <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
                             <td class="number" data-label="Highest bid">
                                 {#if row.bid !== null}
                                     {@const top = bids[row.hash] ? getTopCopies(bids[row.hash]!) : null}
                                     {@render packPrice(row.bid)}
                                     {#if top !== null}
-                                        <div class="note top">{top.toLocaleString("en-US")} wanted at this price</div>
+                                        <div class="note top extra">{top.toLocaleString("en-US")} wanted at this price</div>
                                     {/if}
                                     {@render age("Bid", row.bidAt)}
                                 {/if}
@@ -1057,10 +1087,10 @@
                             </td>
                             {@const flip = getFlip(row)}
                             {@const isFlipStale = isProfitStale(row, flip.way === "listing" ? "buyProfit" : "flipProfit")}
-                            <td class="number" data-label="You receive">
+                            <td class="number detail" data-label="You receive">
                                 {@render packPrice(flip.received)}
                                 {#if flip.cheaper !== null}
-                                    <div class="note under">Counted at the {flip.way === "listing" ? "next" : "lowest"} listing, {formatPackPrice(flip.cheaper / 100, currency)}</div>
+                                    <div class="note under extra">Counted at the {flip.way === "listing" ? "next" : "lowest"} listing, {formatPackPrice(flip.cheaper / 100, currency)}</div>
                                 {/if}
                             </td>
                             <td class="number" data-label="Profit" class:profit={(flip.profit ?? 0) > 0 && !isFlipStale} class:stale={flip.profit !== null && isFlipStale}>
@@ -1090,7 +1120,7 @@
                             <td class="number" data-label="3 average cards">
                                 {#if row.cards}
                                     {@render packPrice(row.openReceived)}
-                                    <div class="note">Listed from {formatAmount(row.cards.low)} to {formatAmount(row.cards.high)}</div>
+                                    <div class="note extra">Listed from {formatAmount(row.cards.low)} to {formatAmount(row.cards.high)}</div>
                                     {#if row.cards.listed < getSetSize(row)}
                                         <div class="note">{row.cards.listed} of {getSetSize(row)} cards for sale</div>
                                     {/if}
@@ -1098,10 +1128,10 @@
                                         <div class="note">{row.cards.unchecked.length} {row.cards.unchecked.length === 1 ? "price" : "prices"} not checked</div>
                                     {/if}
                                     {#if row.cards.lowered > 0}
-                                        <div class="note">{row.cards.lowered} overpriced, counted for less</div>
+                                        <div class="note extra">{row.cards.lowered} overpriced, counted for less</div>
                                     {/if}
                                     {#if row.cards.thin > 0}
-                                        <div class="note thin">
+                                        <div class="note thin extra">
                                             {row.cards.thin} of {row.cards.listed} {row.cards.listed === 1 ? "card has" : "cards have"} {FewListings} or fewer for sale
                                         </div>
                                     {/if}
@@ -1109,7 +1139,7 @@
                                     {@render age("Card sales", row.cardSalesAt)}
                                 {/if}
                             </td>
-                            <td class="number" data-label="Bid up to" class:profit={row.canBidToOpen && !isDue(row, "cards") && !isDue(row, "bid")}>
+                            <td class="number" data-label="Bid up to" class:detail={!row.canBidToOpen && !orders.has(row.hash) && !getOlderOrder(row)} class:profit={row.canBidToOpen && !isDue(row, "cards") && !isDue(row, "bid")}>
                                 {#if row.openBidLimit !== null || row.openBidMost !== null}
                                     {@const hasOldCards = isOld(row.cardsAt, now)}
                                     {@const isMissing = row.openBid === null && notFound.has(row.hash)}
@@ -1134,7 +1164,7 @@
                                     {#if !hasOrder && row.canBidToOpen}
                                         {@const smart = formatSmartBid(getSmartBid(bids[row.hash]!, getRate(row.hash)), formatPackPrice((row.openBid ?? 0) / 100, currency), currency)}
                                         <div class="bid-buttons">
-                                            <button type="button" class="btn_darkblue_white_innerfade btn_medium" disabled={bidding !== null || hasOldCards}
+                                            <button type="button" class="btn_blue_steamui btn_medium" disabled={bidding !== null || hasOldCards}
                                                     title="Opens Steam's order page with this bid"
                                                     onclick={() => bidToOpen(row, "smart")}>
                                                 <span>Smart bid</span>
@@ -1143,7 +1173,7 @@
                                         {#if !hasOldCards && smart}
                                             <div class="note bid-note">{smart}</div>
                                         {/if}
-                                        <div class="bid-buttons">
+                                        <div class="bid-buttons extra">
                                             {#each ["lowest", "above"] as const as type (type)}
                                                 <button type="button" class="btn_grey_grey btn_small_thin" disabled={bidding !== null || hasOldCards}
                                                         title="Opens Steam's order page with this bid"
@@ -1194,12 +1224,12 @@
                             </td>
                         {:else}
                             {@const bidProfit = getBidProfit(row)}
-                            <td class="number" data-label="Gems">{row.gems.toLocaleString("en-US")}</td>
+                            <td class="number detail" data-label="Gems">{row.gems.toLocaleString("en-US")}</td>
                             <td class="number" data-label={GemLabels[basis].cost}>{@render packPrice(row.cost)}</td>
-                            <td class="number" data-label="For sale">{@render forSale(row)}</td>
-                            <td class="number" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
+                            <td class="number detail" data-label="For sale">{@render forSale(row)}</td>
+                            <td class="number detail" data-label="Wanted">{row.wanted?.toLocaleString("en-US") ?? ""}</td>
                             <td class="number" data-label="Sold in 24 hours">{@render sales(row)}</td>
-                            <td class="number" data-label="You receive">{@render packPrice(getBidReceived(row))}</td>
+                            <td class="number detail" data-label="You receive">{@render packPrice(getBidReceived(row))}</td>
                             <td class="number" data-label={GemLabels[basis].profit} class:profit={(bidProfit ?? 0) > 0 && !isProfitStale(row, "profit")} class:stale={bidProfit !== null && isProfitStale(row, "profit")}>
                                 {#if bidProfit !== null}
                                     {formatProfit(bidProfit, currency)}
@@ -1234,10 +1264,14 @@
                                 {/if}
                             </td>
                         {/if}
+                        <td class="toggle">
+                            <button type="button" class="btn_grey_grey btn_small_thin" aria-expanded={isExpanded} aria-label="{isExpanded ? "Less" : "More"} about {row.name}"
+                                    onclick={() => toggle(row.appid)}><span>{isExpanded ? "Less" : "More"}</span></button>
+                        </td>
                     </tr>
                 {:else}
                     <tr>
-                        <td colspan={columns.length}>
+                        <td colspan={columns.length + 1}>
                             {#if packs.length === 0}
                                 {getAccountLabel(accounts.find(({steamId}) => steamId === account) ?? accounts[0]!)} has no packs to craft. Pick another account.
                             {:else if search.trim()}
@@ -1369,7 +1403,15 @@
 
     .sort-by {
         display: none;
-        gap: 8px;
+    }
+
+    tr:not(.expanded) .extra {
+        display: none;
+    }
+
+    .toggle {
+        text-align: right;
+        vertical-align: middle;
     }
 
     .sort-by select {

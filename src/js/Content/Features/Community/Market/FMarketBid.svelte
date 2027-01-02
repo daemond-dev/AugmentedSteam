@@ -82,8 +82,14 @@
         }
     }
 
+    /* Blue like on badge pages */
     .main {
         min-width: 150px;
+        background: #2870bd;
+
+        &:hover {
+            background: #3585d6;
+        }
     }
 
     .others {
