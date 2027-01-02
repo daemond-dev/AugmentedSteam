@@ -1,12 +1,13 @@
 <script lang="ts">
     import Price from "@Content/Modules/Currency/Price";
     import {OrdersChanged} from "@Content/Features/Community/Market/FBuyOrders";
-    import {formatAge, formatAgeRange, isOld, isStale, ListAge} from "@Content/Modules/Market/age";
+    import {formatAge, formatChecked, isOld, isStale, ListAge} from "@Content/Modules/Market/age";
     import BuyOrders, {type TBuyOrder} from "@Content/Modules/Market/BuyOrders";
     import {getLoadError} from "@Content/Modules/Market/loadError";
-    import {checkOrders, isPackHash, type CheckedOrder, type CheckedOrders} from "@Content/Modules/Market/orderCheck";
-    import {formatPackPrice} from "@Content/Modules/Market/packPrice";
+    import {checkOrders, type CheckedOrder, type CheckedOrders} from "@Content/Modules/Market/orderCheck";
     import {getOverdue, type CheckItem} from "@Content/Features/Community/Market/checkItems";
+    import getOrderStatus, {formatItemPrice, isFlagged} from "@Content/Features/Community/Market/orderStatus";
+    import {getBookKey} from "@Content/Modules/Market/bookItem";
     import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
     import {onMount} from "svelte";
 
@@ -22,15 +23,15 @@
     let node = $state() as HTMLElement;
     let checked: CheckedOrders|null = $state.raw(null);
     let loadedAt: number|null = $state(null); // of the list of orders
+    let shownKeys: Set<string> = $state.raw(new Set());
     let isReady: boolean = $state(false);
     let isLoading: boolean = $state(false);
     let error: string|null = $state(null);
     let now: number = $state(Date.now());
 
     const orders = $derived.by((): CheckedOrder[] => checked?.orders ?? []);
-    const found = $derived(orders.filter(({check, owned}) =>
-        check.isClosed || check.outbid !== null || check.loss || check.gems || owned > 0
-    ));
+    // The rows on the page say it themselves
+    const elsewhere = $derived(orders.filter(item => isFlagged(item) && !shownKeys.has(getBookKey(item.order))));
     const totals = $derived.by(() => {
         const sums: Map<string, number> = new Map();
         for (const {order: {price, quantity, currency}} of orders) {
@@ -38,8 +39,6 @@
         }
         return Array.from(sums, ([currency, amount]) => new Price(amount / 100, currency).toString()).join(" and ");
     });
-    const highest = $derived(orders.filter(({check, bid}) => check.isHighest && bid && !isStale(bid, now)));
-    const wasHighest = $derived(orders.filter(({check, bid}) => check.isHighest && bid && isStale(bid, now)));
     const outdated = $derived.by((): CheckItem[] => orders
         .filter(({check, bid}) => !check.isClosed && (check.isHighest === null || (bid && isStale(bid, now))))
         .map(({order, check, bid, outdatedBidAt}) => ({
@@ -48,14 +47,31 @@
             overdue: getOverdue(check.isHighest === null ? null : bid, now),
             isBeaten: check.outbid !== null
         })));
-    const unknown = $derived(orders.filter(({check}) => check.isHighest === null && !check.isClosed).length);
+    const summary = $derived.by(() => {
+        const count = (amount: number, what: string) => amount > 0 ? [`${amount.toLocaleString("en-US")} ${what}`] : [];
+        const open = orders.filter(({check}) => !check.isClosed);
+        const unchecked = open.filter(({bid}) => !bid).length;
+        const states = [
+            unchecked === orders.length ? "none checked yet" : `${orders.filter(({check}) => check.outbid !== null).length || "none"} outbid`,
+            ...count(orders.length - open.length, "closed"),
+            ...unchecked < orders.length ? count(unchecked, "not checked") : []
+        ];
+        return [
+            `${orders.length.toLocaleString("en-US")} ${orders.length === 1 ? "buy order" : "buy orders"}, ${states.join(", ")}.`,
+            `Up to ${totals} in total.`,
+            formatChecked(open.flatMap(({bid}) => bid ? [bid.loadedAt] : []), now)
+        ].filter(Boolean).join(" ");
+    });
+
+    /** @param keys Of the orders with a row on the page, Steam's list has several pages */
+    export function showRows(keys: string[]): void {
+        if (keys.length !== shownKeys.size || keys.some(key => !shownKeys.has(key))) {
+            shownKeys = new Set(keys);
+        }
+    }
 
     export function isConnected(): boolean {
         return node?.isConnected ?? true; // not set until the first render
-    }
-
-    function format(amount: number, {currency, marketHash}: Pick<TBuyOrder, "currency"|"marketHash">): string {
-        return isPackHash(marketHash) ? formatPackPrice(amount / 100, currency) : new Price(amount / 100, currency).toString();
     }
 
     function getUrl({appid, marketHash}: TBuyOrder): string {
@@ -64,17 +80,6 @@
 
     function getName({appid, marketHash}: TBuyOrder): string {
         return appid === 753 ? marketHash.replace(/^\d+-/, "") : marketHash;
-    }
-
-    function getBidAge({bid}: CheckedOrder): string {
-        return bid && isOld(bid.loadedAt, now) ? ` Bid loaded ${formatAge(bid.loadedAt, now)}.` : "";
-    }
-
-    /** When the bids of these orders were loaded, empty when that was in the last hour */
-    function getBidAges(list: CheckedOrder[]): string {
-        const times = list.flatMap(({bid}) => bid ? [bid.loadedAt] : []);
-        const oldest = Math.min(...times);
-        return isOld(oldest, now) ? formatAgeRange(oldest, Math.max(...times), now) : "";
     }
 
     /** Sends nothing. What the page itself knows about the orders is saved before this is called again. */
@@ -134,61 +139,33 @@
     {#if checked && orders.length === 0}
         <p>You have no active buy orders.</p>
     {:else if checked}
-        <p>
-            {orders.length.toLocaleString("en-US")} {orders.length === 1 ? "buy order" : "buy orders"} for up to {totals}.
-        </p>
-        {#if found.length > 0}
-            <ul>
-                {#each found as item (item.order.id)}
-                    {@const {order, check, owned} = item}
-                    <li>
-                        <div class="item">
-                            <a href={getUrl(order)}>{getName(order)}</a>
-                            <div>{order.quantity.toLocaleString("en-US")} at {format(order.price, order)}</div>
-                        </div>
-                        <div class="found">
-                            {#if check.isClosed}
-                                <div class="bad">Can't be filled. This item can no longer be bought or sold.</div>
-                            {/if}
-                            {#if check.loss}
-                                <div class="bad">
-                                    People usually pay {format(check.loss.usual, order)}.
-                                    {check.loss.amount > 0 ? `Selling at that loses ${format(check.loss.amount, order)} after fees.` : "Selling at that earns nothing after fees."}
-                                    {isOld(check.loss.loadedAt, now, ListAge) ? `Sales loaded ${formatAge(check.loss.loadedAt!, now)}.` : ""}
-                                </div>
-                            {/if}
-                            {#if owned > 0}
-                                <div class="bad">You already have {owned === 1 ? "this card" : `${owned.toLocaleString("en-US")} of this card`}.</div>
-                            {/if}
-                            {#if check.outbid !== null}
-                                <div>Outbid by {format(check.outbid, order)}. The highest bid is {format(item.bid!.amount, order)}.{item.isOtherAccount ? " It may be from your other account." : ""}{getBidAge(item)}</div>
-                            {/if}
-                            {#if check.gems}
-                                <div class="good">Turns into {check.gems.count.toLocaleString("en-US")} gems, {format(check.gems.saved, order)} cheaper than in a sack.</div>
-                            {/if}
-                        </div>
-                    </li>
-                {/each}
-            </ul>
-        {:else}
-            <p>{unknown > 0 ? "No problems found yet." : "The saved prices show no problems."}</p>
+        <p>{summary}</p>
+        {#if elsewhere.length > 0}
+            <details>
+                <summary>{elsewhere.length.toLocaleString("en-US")} to look at on other pages</summary>
+                <ul>
+                    {#each elsewhere as item (item.order.id)}
+                        {@const {order} = item}
+                        <li>
+                            <div class="item">
+                                <a href={getUrl(order)}>{getName(order)}</a>
+                                <div>{order.quantity.toLocaleString("en-US")} at {formatItemPrice(order.price, order.marketHash, order.currency)}</div>
+                            </div>
+                            <div class="found">
+                                {#each getOrderStatus(item, now) as {text, type} (text)}
+                                    <div class={type}>{text}</div>
+                                {/each}
+                            </div>
+                        </li>
+                    {/each}
+                </ul>
+            </details>
         {/if}
-        <p class="note">
-            {#if highest.length > 0}
-                {highest.length.toLocaleString("en-US")} at the highest bid{getBidAges(highest) && `, checked ${getBidAges(highest)}`}.
-            {/if}
-            {#if wasHighest.length > 0}
-                {wasHighest.length.toLocaleString("en-US")} {wasHighest.length === 1 ? "was" : "were"} at the highest bid when last checked, {getBidAges(wasHighest)}.
-            {/if}
-            {#if unknown > 0}
-                Highest bid not known for {unknown.toLocaleString("en-US")} {unknown === 1 ? "order" : "orders"}.
-            {/if}
-            {#if checked.itemsLoadedAt === null}
-                Load your inventory to see the cards you already have.
-            {:else if isOld(checked.itemsLoadedAt, now, ListAge)}
-                Your inventory is from {formatAge(checked.itemsLoadedAt, now)}.
-            {/if}
-        </p>
+        {#if checked.itemsLoadedAt === null}
+            <p class="note">Load your inventory to see the cards you already have.</p>
+        {:else if isOld(checked.itemsLoadedAt, now, ListAge)}
+            <p class="note">Your inventory is from {formatAge(checked.itemsLoadedAt, now)}.</p>
+        {/if}
         <CheckButton what="bids" items={outdated} onupdate={refresh}/>
     {/if}
     {#if isReady && (!checked || (loadedAt !== null && isOld(loadedAt, now)))}
@@ -231,6 +208,15 @@
 
     p:last-child {
         margin-bottom: 0;
+    }
+
+    details {
+        margin: 0 0 8px;
+    }
+
+    summary {
+        width: fit-content;
+        cursor: pointer;
     }
 
     ul {

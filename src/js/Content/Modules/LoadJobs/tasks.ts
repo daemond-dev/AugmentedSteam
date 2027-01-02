@@ -1,8 +1,13 @@
 import {getMaxPrice} from "@Content/Features/Community/BoosterCreator/gemList";
 import {recordPackResults} from "@Content/Features/Community/BoosterCreator/packResults";
 import type {LoadJob, LoadTask} from "@Content/Modules/LoadJobs/types";
+import {getCardName} from "@Content/Modules/Community/MissingCards";
+import RequestData from "@Content/Modules/Data/RequestData";
+import HTML from "@Core/Html/Html";
 import {isOld} from "@Content/Modules/Market/age";
 import CardValues, {type CardPages} from "@Content/Modules/Market/CardValues";
+import CardNames from "@Content/Modules/Market/CardNames";
+import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import GemItems from "@Content/Modules/Market/GemItems";
 import {SackHash} from "@Content/Modules/Market/sackHash";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
@@ -11,7 +16,7 @@ import {MaxResultsPerPage} from "@Content/Modules/Market/MarketSearch";
 import MarketHistory, {EventsPerPage} from "@Content/Modules/Market/MarketHistory";
 import MarketStatus from "@Content/Modules/Market/MarketStatus";
 import SoldCounts from "@Content/Modules/Market/SoldCounts";
-import type {QueueOptions} from "@Content/Modules/Market/SteamQueue";
+import SteamQueue, {type QueueOptions} from "@Content/Modules/Market/SteamQueue";
 
 const CommunityAppid = 753;
 const MaxMisses = 5; // in a row, by then something else could be wrong
@@ -22,6 +27,7 @@ export interface TaskResult {
     isPartial?: boolean, // ended before everything was loaded, so nothing says that it was
     isUseless?: boolean, // see LoadJob.useless
     pages?: CardPages|null,
+    hash?: string, // see LoadJob.hash
     start?: number,
     more?: number, // requests, 1 unless it says so
     left?: number // games of this task
@@ -46,13 +52,7 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
             return {isDone: true};
         case "cards":
             return getSearchResult(await CardValues.loadPage(task.games, job.pages, options));
-        case "status":
-            await MarketStatus.getSavedOrFetch(CommunityAppid, task.hash, options).catch(e => {
-                if (!(e instanceof ItemNotFoundError)) { // renamed games' packs keep their old name
-                    throw e;
-                }
-            });
-            return {isDone: true};
+        case "markets": return checkMarkets(task, job, options);
         case "prices":
             return getSearchResult(await ItemPrices.loadPage(task.search, job.pages, options));
         case "ownSack":
@@ -78,6 +78,64 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
         case "bid": return loadBid(task, job, options);
         default: throw new Error("This kind of load isn't known"); // from another version
     }
+}
+
+/** The start is 0 for the search and then the number of the game, from 1 */
+async function checkMarkets({games}: LoadTask & {type: "markets"}, {start, hash: card}: LoadJob, options: RunOptions): Promise<TaskResult> {
+    const packs = await ItemPrices.getSavedPacks();
+    if (start === 0 && games.some(({appid}) => !packs.has(appid))) {
+        await ItemPrices.loadPacks(games, options);
+        return goOn(1);
+    }
+
+    for (let number = Math.max(start, 1); number <= games.length; number++) {
+        const {appid, hash, url} = games[number - 1]!;
+        if (!await isOpenQuestion(appid)) {
+            continue;
+        }
+        if (!(await MarketBids.getAllMissing(CommunityAppid)).has(hash)) {
+            await loadStatus(hash, options);
+            return goOn(number); // comes back for a card when Steam doesn't know this name
+        }
+        // Packs of renamed games keep the old name, a card's name is current
+        const name = (number === start && card) || (await CardNames.getSaved())[appid]?.[0];
+        if (!name) {
+            const found = await loadCardHash({appid, url}, options);
+            return found ? {...await goOn(number), isDone: false, hash: found} : goOn(number + 1);
+        }
+        await loadStatus(name, options);
+        return goOn(number + 1);
+    }
+    return {isDone: true};
+
+    /** Nobody sells its packs and nothing says whether that's because of a closed market */
+    async function isOpenQuestion(appid: number): Promise<boolean> {
+        return (await ItemPrices.getSavedPacks()).get(appid)?.value === null && !(await GameMarkets.getSaved()).has(appid);
+    }
+
+    async function goOn(next: number): Promise<TaskResult> {
+        const open = await Promise.all(games.slice(next - 1).map(({appid}) => isOpenQuestion(appid)));
+        const more = open.filter(Boolean).length;
+        return {isDone: more === 0, start: next, more};
+    }
+}
+
+async function loadStatus(hash: string, options: RunOptions): Promise<void> {
+    await MarketStatus.getSavedOrFetch(CommunityAppid, hash, options).catch(e => {
+        if (!(e instanceof ItemNotFoundError)) { // renamed games' packs keep their old name
+            throw e;
+        }
+    });
+}
+
+/** The name of a card on its badge page. Steam's link to buy the missing ones has exact names, the cards themselves are in the user's language. */
+async function loadCardHash({appid, url}: {appid: number, url: string}, options: RunOptions): Promise<string|null> {
+    const dom = HTML.toDom(await SteamQueue.run(() => RequestData.getText(new URL(url)), options));
+    const link = dom.querySelector<HTMLAnchorElement>('a[href*="/market/multibuy"]');
+    const exact = link && new URL(link.href).searchParams.get("items[]");
+    const card = dom.querySelector(".badge_card_set_card");
+    const name = card && getCardName(card);
+    return exact || (name ? `${appid}-${name}` : null);
 }
 
 function getSearchResult(pages: CardPages|null): TaskResult {

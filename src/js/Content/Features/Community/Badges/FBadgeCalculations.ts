@@ -24,6 +24,9 @@ export default class FBadgeCalculations extends Feature<CBadges> {
             target,
             props: {
                 multipage: this.context.hasUnloadedPages,
+                // One more for the booster packs
+                getRequests: async () => (await this.context.countRequests(false, false) ?? 0) + 1,
+                onpage: (handler: () => void) => this.context.pageUpdateEvent.subscribe(handler),
                 getDropCounts: () => this.#countDrops(),
                 getBoosterCountEligibility: () => this.#getBoosterCountEligibility()
             }

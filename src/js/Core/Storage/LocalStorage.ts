@@ -52,6 +52,7 @@ export interface LocalStorageSchema extends StorageSchema {
         lastEvent: string|null, // newest one that's included in the totals
         totals: Record<string, MarketTotals>, // by currency
         isComplete: boolean,
+        loadedAt?: number, // the last time nothing was left to load, older versions didn't save it
         pending: { // not added to the totals until every page is loaded
             newestEvent: string|null,
             totals: Record<string, MarketTotals>,
@@ -156,6 +157,7 @@ export interface LocalStorageSchema extends StorageSchema {
         expiry: number // an hour after it was loaded. It stays saved for a day, see ItemPrices.getKeptPacks.
     }>,
     show_closed_badges: boolean, // on the page with all badges, hidden by default
+    hide_covered_badges: boolean, // the same, for those with the highest bid on every missing card. Shown by default.
     game_markets: Record<string, CacheEntry<boolean>>, // by app id, false when its cards can no longer be bought or sold, whatever the expiry
     market_status: Record<string, CacheEntry<boolean>>, // false when it can no longer be bought or sold, whatever the expiry
     missing_items: Record<string, number>, // expiry of market items Steam doesn't know, a day after the answer

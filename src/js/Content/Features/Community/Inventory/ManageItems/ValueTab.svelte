@@ -2,12 +2,11 @@
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
     import Price from "@Content/Modules/Currency/Price";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
-    import ItemPrices, {type ItemPriceMap, type KeptPrice} from "@Content/Modules/Market/ItemPrices";
-    import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
-    import getPriceTasks from "@Content/Modules/LoadJobs/priceTasks";
+    import type {ItemPriceMap, KeptPrice} from "@Content/Modules/Market/ItemPrices";
+    import type PriceLoad from "@Content/Features/Community/Inventory/ManageItems/priceLoad.svelte";
+    import PriceLoadBox from "@Content/Features/Community/Inventory/ManageItems/PriceLoadBox.svelte";
     import getGameValues, {type GameValue} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
     import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
-    import {tick} from "svelte";
     import {SvelteSet} from "svelte/reactivity";
 
     const PageSize = 200;
@@ -17,10 +16,10 @@
         setSizes: Map<number, number>,
         prices: ItemPriceMap,
         kept: Record<string, KeptPrice>, // also older ones
-        onprices: (prices: ItemPriceMap) => void
+        priceLoad: PriceLoad
     }
 
-    let { items, setSizes, prices, kept, onprices }: Props = $props();
+    let { items, setSizes, prices, kept, priceLoad }: Props = $props();
 
     const ticked: SvelteSet<number> = new SvelteSet();
     let search: string = $state("");
@@ -32,8 +31,8 @@
     const priced = $derived(games.filter(game => game.unknown < game.items.length));
     const partial = $derived(priced.filter(game => game.unknown > 0).length);
 
-    const toLoad = $derived(games.filter(({appid}) => ticked.has(appid)).flatMap(({unloaded}) => unloaded));
-    const requests = $derived(ItemPrices.estimateRequests(toLoad, setSizes));
+    // Everything that's listed, until games are ticked
+    const toLoad = $derived((ticked.size > 0 ? games.filter(({appid}) => ticked.has(appid)) : shown).flatMap(({unloaded}) => unloaded));
 
     const total = $derived(games.reduce((sum, {value}) => sum + value, 0));
     const loadedAt = $derived(getOldest(games.map(game => game.loadedAt)));
@@ -45,46 +44,16 @@
         }
     }
 
-    const follower = new JobFollower({
-        sources: ["itemPrices"],
-        onchange: async() => onprices(await ItemPrices.getSaved()),
-        onend: async() => {
-            await tick();
-            // Otherwise they'd be loaded again with the next ones when their prices expire
+    // Otherwise they'd be loaded again with the next ones when their prices expire
+    $effect(() => {
+        if (!priceLoad.follower.isLoading) {
             games.filter(({unloaded}) => unloaded.length === 0).forEach(({appid}) => ticked.delete(appid));
-        },
-        getFailure: () => "Couldn't load all prices. Wait a minute, then try again."
-    });
-    const message = $derived(follower.limit ?? follower.error);
-
-    function onclick(): void {
-        if (follower.isLoading) {
-            follower.stop();
-        } else if (toLoad.length > 0) {
-            follower.start({source: "itemPrices", what: "prices"}, () => getPriceTasks(toLoad, setSizes));
         }
-    }</script>
+    });
+</script>
 
 
-<div class="bar" {@attach follower.control}>
-    <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
-    <!-- One button for both, the keyboard focus would leave the panel if it was replaced -->
-    <button type="button" class="btn_medium {follower.isLoading ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"
-            class:btn_disabled={!follower.isLoading && toLoad.length === 0} aria-disabled={!follower.isLoading && toLoad.length === 0} {onclick}>
-        <span>
-            {#if follower.isLoading}
-                Stop
-            {:else}
-                Load prices{requests > 0 ? ` (about ${requests} ${requests === 1 ? "request" : "requests"})` : ""}
-            {/if}
-        </span>
-    </button>
-    <span role="status">{follower.progress ?? (toLoad.length === 0 ? "Tick the games you want prices for." : "")}</span>
-</div>
-
-{#if message}
-    <div class="error" role="alert">{message}</div>
-{/if}
+<input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
 
 {#if total > 0 || unlisted > 0}
     <p>
@@ -98,9 +67,13 @@
         {/if}
         {#if loadedAt !== null && isOld(loadedAt, now)}
             Oldest price from {formatAge(loadedAt, now)}.
+        {:else if toLoad.length === 0 && !priceLoad.follower.isLoading}
+            All prices are up to date.
         {/if}
     </p>
 {/if}
+
+<PriceLoadBox {priceLoad} unpriced={toLoad} {prices} {setSizes} />
 
 <table>
     <thead>
@@ -119,7 +92,7 @@
                         <div class="loaded">{game.game}</div>
                     {:else}
                         <label>
-                            <input type="checkbox" checked={ticked.has(game.appid)} disabled={follower.isLoading} onchange={() => toggle(game)}>
+                            <input type="checkbox" checked={ticked.has(game.appid)} disabled={priceLoad.follower.isLoading} onchange={() => toggle(game)}>
                             {game.game}
                         </label>
                     {/if}
@@ -128,7 +101,7 @@
                 <td class="number">
                     {#if game.unknown < game.items.length}
                         {new Price(game.value).toString()}{#if game.unknown > 0}<span>, {game.unknown} not loaded</span>{/if}
-                        {#if isLoaded}<span class="age">up to date</span>{:else if game.loadedAt !== null && isOld(game.loadedAt, now)}<span class="age">{formatAge(game.loadedAt, now)}</span>{/if}
+                        {#if game.loadedAt !== null && isOld(game.loadedAt, now)}<span class="age">{formatAge(game.loadedAt, now)}</span>{/if}
                     {/if}
                 </td>
             </tr>
@@ -148,13 +121,6 @@
 
 
 <style>
-    .bar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px 16px;
-    }
-
     input[type="search"] {
         width: 220px;
         padding: 6px 8px;
@@ -163,15 +129,6 @@
         background: #1b1d22;
         color: #dfe3e6;
         font: inherit;
-    }
-
-    .error {
-        margin-top: 12px;
-        padding: 10px;
-        border: 1px solid #ff7b7b;
-        border-radius: 3px;
-        background: #1b1d22;
-        color: #ffb3b3;
     }
 
     p {

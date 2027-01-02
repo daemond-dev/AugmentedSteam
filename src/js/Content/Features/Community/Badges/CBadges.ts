@@ -15,6 +15,7 @@ import BadgeLevels from "@Content/Modules/Community/BadgeLevels";
 import {isOld, ListAge} from "@Content/Modules/Market/age";
 import {getLoadError} from "@Content/Modules/Market/loadError";
 import SteamQueue, {BulkDelay} from "@Content/Modules/Market/SteamQueue";
+import {BadgeLoads} from "@Content/Features/Community/Badges/badgeLoads.svelte";
 import FMarketStatus from "@Content/Features/Community/Badges/FMarketStatus";
 import FBadgeBids from "@Content/Features/Community/Badges/FBadgeBids";
 import {type BadgeCostsLoad, type BadgeListState, getBadgeKey, type LoadedPage, SavedPages} from "@Content/Features/Community/Badges/badgeListState";
@@ -32,7 +33,9 @@ export default class CBadges extends Context {
     readonly pageUpdateEvent: ASEventHandler<void>
     readonly marketsUpdateEvent: ASEventHandler<void>; // when other badges are marked as closed than before
     readonly bidsUpdateEvent: ASEventHandler<void>; // after the user loaded something about the bids, or more badges
+    readonly outlinesUpdateEvent: ASEventHandler<void>; // when the bids on some badges have another state than before
     levelsSaved: Promise<unknown> = Promise.resolve(); // once the levels on every page that's shown are
+    readonly loads: BadgeLoads = new BadgeLoads();
     readonly #pages: Map<number, LoadedPage> = new Map(); // for as long as this page is open
     readonly #addedPages: Set<number> = new Set(); // their badges are in the list already
     readonly #rowTimes: WeakMap<Element, number> = new WeakMap();
@@ -48,6 +51,7 @@ export default class CBadges extends Context {
         this.pageUpdateEvent = new ASEventHandler();
         this.marketsUpdateEvent = new ASEventHandler();
         this.bidsUpdateEvent = new ASEventHandler();
+        this.outlinesUpdateEvent = new ASEventHandler();
     }
 
     /** The inventory page needs them, and every page shown is a request it doesn't have to make */
@@ -142,6 +146,31 @@ export default class CBadges extends Context {
             }
         }
         this.#append(sheet, added, isComplete);
+    }
+
+    /** How many requests addPages() would send, at most. Null when there is nothing to add. */
+    async countRequests(onlyUnfinished: boolean, useSaved: boolean): Promise<number|null> {
+        if (!(onlyUnfinished ? this.hasUnloadedUnfinished : this.hasUnloadedPages)) {
+            return null;
+        }
+        const canStop = onlyUnfinished && this.#isUnfinishedFirst;
+        let count = 0;
+        for (let p = 1; p <= this.#pageCount; p++) {
+            if (p === this.#currentPage || this.#addedPages.has(p)) {
+                continue;
+            }
+            const page = this.#pages.get(p) ?? (useSaved ? await this.#getSavedPage(this.#getPageUrl(p)) : null);
+            if (!page) {
+                count++;
+            } else if (canStop && !Array.from(this.#parse(page).querySelectorAll<HTMLElement>(".badge_row")).some(isUnfinished)) {
+                break; // the load ends here too
+            }
+        }
+        return count;
+    }
+
+    get #pageCount(): number {
+        return Number(DOMHelper.selectLastNode(document, ".pagelink")?.textContent ?? 0);
     }
 
     get addedPages(): number[] {

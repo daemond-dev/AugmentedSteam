@@ -1,8 +1,8 @@
 import {SaleAppids} from "@Content/Modules/Market/CardSets";
 import AppId from "@Content/Modules/GameId/AppId";
 
-// "Summer Sale 2026". Its badge stays in the list long after the sale.
-const SaleName = /^(?:Steam )?(Spring|Summer|Autumn|Fall|Winter) Sale (\d{4})$/i;
+// "Summer Sale 2026" or "Winter Collection - 2025". Its badge stays in the list long after the sale.
+const SaleName = /^(?:Steam )?(Spring|Summer|Autumn|Fall|Winter) (?:Sale|Collection)(?: -)? (\d{4})$/i;
 // Months after the start of that year, with some time to spare. A winter sale runs into January.
 const SaleEnds: Record<string, number> = {spring: 4, summer: 7, autumn: 11, fall: 11, winter: 13};
 

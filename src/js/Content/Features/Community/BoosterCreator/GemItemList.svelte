@@ -189,14 +189,17 @@
     {/if}
 {/snippet}
 
-<div class="bar" role="radiogroup" aria-label="Items to turn into gems">
-    <label><input type="radio" name="as-gem-kind" value="items" bind:group={kind} disabled={isLoading}> Backgrounds and emoticons</label>
-    <label><input type="radio" name="as-gem-kind" value="foils" bind:group={kind} disabled={isLoading}> Foil cards</label>
-</div>
+<label class="kind">
+    Items
+    <select name="as-gem-kind" bind:value={kind} disabled={isLoading}>
+        <option value="items">Backgrounds and emoticons</option>
+        <option value="foils">Foil cards</option>
+    </select>
+</label>
 
 <p class="intro">
     What 1,000 gems cost from each game's cheapest {kind === "foils" ? "foil card" : "item"}.
-    {sack && sack.lowestListing > 0 ? `A sack costs ${format(sack.lowestListing)}.` : ""}
+    {sack && sack.lowestListing > 0 ? `A sack costs ${format(sack.lowestListing)}${isSackOld ? `, loaded ${formatAge(sack.loadedAt, now)}` : ""}.` : ""}
 </p>
 <details>
     <summary>Which items are checked</summary>
@@ -211,10 +214,6 @@
 
 <LoadBar {step} {what} {requests} {leftOut} delay={RequestDelay} source="gemItems" {getTasks} games={toPrice.length} onchange={loadSaved} {onloaded}
          note={unknown > 0 ? `No gem value for ${countOf(unknown, "item")}. Try again in half an hour.` : ""} bind:isLoading />
-
-{#if sack && isSackOld}
-    <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}.</p>
-{/if}
 
 <div class="bar">
     <input type="search" placeholder="Search by game" aria-label="Search by game" bind:value={search}>
@@ -311,6 +310,23 @@
 
 
 <style>
+    .kind {
+        display: grid;
+        gap: 4px;
+        max-width: 300px;
+        margin-bottom: 12px;
+        color: #acb2b8;
+    }
+
+    .kind select {
+        padding: 6px 8px;
+        border: 1px solid #000000;
+        border-radius: 3px;
+        background: #1b1d22;
+        color: #dfe3e6;
+        font: inherit;
+    }
+
     p {
         margin: 4px 0 12px;
     }

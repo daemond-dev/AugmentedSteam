@@ -168,6 +168,7 @@ export default class MarketHistory {
                 }
                 saved.lastEvent = pending.newestEvent;
                 saved.isComplete = true;
+                saved.loadedAt = Date.now();
                 saved.pending = null;
             }
             await this.save(saved);

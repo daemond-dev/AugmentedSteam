@@ -1,9 +1,17 @@
+.profile_badges_header,
+.as-badge-bar {
+    position: relative; /* for the lists that open from them */
+}
+
 .as_badge_progress_info,
 .as_game_stats {
     display: none !important;
 }
 
-.as-hide-finished .badge_row.as-finished-badge {
+.as-hide-finished .badge_row.as-finished-badge,
+.as-hide-closed .badge_row.as-closed-badge,
+.as-hide-covered .badge_row.as-bids-highest,
+.as-only-drops .badge_row:not(.as-has-drops) {
     display: none !important;
 }
 

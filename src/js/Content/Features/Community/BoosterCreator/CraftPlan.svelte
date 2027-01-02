@@ -16,6 +16,7 @@
     interface Props {
         rows: PackRow[], // of all accounts
         accounts: Array<{steamId: string, name: string}>, // the one that's signed in comes first
+        shown: string, // the Steam ID of the picked account, empty for all. The plan is still made for all of them.
         others: CraftAccount[],
         held: GemBalance|null, // of the one that's signed in
         sack: TMarketBid,
@@ -29,7 +30,7 @@
         pick: (row: PackRow) => void // in Steam's form
     }
 
-    let { rows, accounts, others, held, sack, currency, now, step, basis, isStale, canSwitch, switchTo, pick }: Props = $props();
+    let { rows, accounts, shown, others, held, sack, currency, now, step, basis, isStale, canSwitch, switchTo, pick }: Props = $props();
 
     const plan = $derived(getCraftPlan(rows, accounts.map(({steamId}, i) => (
         {steamId, gems: i === 0 ? held : others.find(other => other.steamId === steamId)?.gems ?? null}
@@ -175,13 +176,10 @@
     {/if}
     <div class="accounts">
         {#each plan as account, i (account.steamId)}
+            {#if !shown || account.steamId === shown}
             {@const {steamId, lines, gems, bidProfit, listProfit} = account}
-            {@const seen = others.find(other => other.steamId === steamId)?.savedAt}
             <div class="crafter" data-account={steamId}>
                 <h5>{getLabel(steamId)}{i === 0 ? " (signed in)" : ""}</h5>
-                {#if seen !== undefined}
-                    <div class="note">Seen {formatAge(seen, now)}</div>
-                {/if}
                 <div>{count(lines.length, "pack")}{lines.length > 0 ? `, ${count(gems, "gem")}` : ""}</div>
                 {#if lines.some(({isListed}) => !isListed)}
                     {@render total(`${formatProfit(bidProfit, currency)} from the saved bids`, lines, false)}
@@ -212,9 +210,10 @@
                     {/if}
                 {/if}
             </div>
+            {/if}
         {/each}
     </div>
-    {#each moves as {from, to, sacks} (from + to)}
+    {#each moves.filter(({from, to}) => !shown || from === shown || to === shown) as {from, to, sacks} (from + to)}
         <p class="sacks">
             {getLabel(from)} can trade {count(sacks, "sack")} of gems to {getLabel(to)}.
             {sack.lowestListing > 0 ? `Buying ${sacks === 1 ? "it" : "them"} costs ${formatSacks(sacks)}.` : ""}
@@ -225,7 +224,7 @@
             </button>
         {/if}
     {/each}
-    {#each plan.filter(account => getMissing(account) > 0) as account (account.steamId)}
+    {#each plan.filter(account => getMissing(account) > 0 && (!shown || account.steamId === shown)) as account (account.steamId)}
         {@const sacks = getMissing(account)}
         <p class="sacks">
             {getLabel(account.steamId)} {moves.some(({to}) => to === account.steamId) ? "still needs" : "needs"} {count(sacks, "more sack")} of gems{sack.lowestListing > 0 ? `, ${formatSacks(sacks)} at the lowest listing` : ""}.
@@ -289,10 +288,13 @@
             grid-template-columns: 1fr auto;
         }
 
+        .notes {
+            grid-column: 1;
+        }
+
         .links {
-            grid-column: 1 / -1;
             order: 1;
-            margin-top: 6px;
+            align-self: start;
         }
     }
 

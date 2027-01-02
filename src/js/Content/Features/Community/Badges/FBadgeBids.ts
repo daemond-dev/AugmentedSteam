@@ -79,6 +79,7 @@ export interface BidsSummary {
 export default class FBadgeBids extends Feature<CBadges> {
 
     readonly #pageTimes: number[] = getPageTimes(); // the first one first
+    #hasNewOutlines: boolean = false;
     #loaded: InventorySummary|null = null; // on this page, they can be too many to save
 
     override async isEnabled(): Promise<boolean> {
@@ -95,6 +96,7 @@ export default class FBadgeBids extends Feature<CBadges> {
             anchor: bar.firstChild ?? undefined,
             props: {
                 steamId: this.context.user.steamId,
+                loads: this.context.loads,
                 loadPages: () => this.context.addPages(true, true),
                 refresh: (useLatest: boolean) => this.#refresh(useLatest),
                 loadItems: () => this.#loadItems(),
@@ -284,6 +286,10 @@ export default class FBadgeBids extends Feature<CBadges> {
             }
             this.#mark(row, result, cost, duplicates);
         }
+        if (this.#hasNewOutlines) {
+            this.#hasNewOutlines = false;
+            this.context.outlinesUpdateEvent.dispatch();
+        }
         const bids = this.#sortBids(all, getItem, getStaleAge, now);
         const toCheck = new Set(unchecked.map(({marketHash}) => marketHash));
         summary.unchecked = bids.filter(({marketHash}) => toCheck.has(marketHash));
@@ -368,6 +374,7 @@ export default class FBadgeBids extends Feature<CBadges> {
     }
 
     #mark(row: HTMLElement, bids: BadgeBids|null, cost: BadgeCost|null, duplicates: BadgeDuplicates|null): void {
+        this.#hasNewOutlines ||= row.classList.contains(Classes.highest) !== (bids?.state === "highest");
         for (const [state, name] of Object.entries(Classes)) {
             row.classList.toggle(name, bids?.state === state);
         }

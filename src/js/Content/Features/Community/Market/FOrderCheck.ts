@@ -10,9 +10,14 @@ import {getBookKey} from "@Content/Modules/Market/bookItem";
 import type {CheckedOrder} from "@Content/Modules/Market/orderCheck";
 import Settings from "@Core/Storage/Settings.svelte";
 
+interface OrderPanel extends Panel {
+    showRows(keys: string[]): void
+}
+
 /** What's worth knowing about the user's buy orders, above Steam's own list of them and in each of its rows */
 export default class FOrderCheck extends Feature<CMarket> {
 
+    #panel: OwnListPanel<OrderPanel>|null = null;
     #checked: Map<string, CheckedOrder>|null = null; // Steam allows one order for each item
 
     override async isEnabled(): Promise<boolean> {
@@ -24,7 +29,7 @@ export default class FOrderCheck extends Feature<CMarket> {
             this.message("Not signed in");
             return;
         }
-        const panel = new OwnListPanel(this.context, MarketPage.BuyOrders, place => mount(OrderChecks, {
+        const panel = this.#panel = new OwnListPanel<OrderPanel>(this.context, MarketPage.BuyOrders, place => mount(OrderChecks, {
             ...place,
             props: {
                 steamId: this.context.user.steamId,
@@ -33,7 +38,7 @@ export default class FOrderCheck extends Feature<CMarket> {
                     this.#mark();
                 }
             }
-        }) as unknown as Panel);
+        }) as unknown as OrderPanel);
         this.context.onPageUpdate.subscribe(() => {
             panel.update();
             this.#mark();
@@ -46,7 +51,9 @@ export default class FOrderCheck extends Feature<CMarket> {
             return;
         }
         const now = Date.now();
-        for (const row of getOwnRows("buyorders")) {
+        const rows = getOwnRows("buyorders");
+        this.#panel?.panel?.showRows(rows.map(row => getBookKey(row)));
+        for (const row of rows) {
             const checked = this.#checked.get(getBookKey(row)); // none for an order that was just cancelled
             setStatus(row, checked ? getOrderStatus(checked, now) : []);
         }

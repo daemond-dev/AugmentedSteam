@@ -1,4 +1,5 @@
 <script lang="ts">
+    import {getRequestsText, type BadgeFilters} from "@Content/Features/Community/Badges/badgeFilters.svelte";
     import type {BadgeOrder} from "@Content/Features/Community/Badges/badgeListState";
     import {untrack} from "svelte";
     import {L} from "@Core/Localization/Localization";
@@ -7,6 +8,7 @@
     import BadgeControl from "@Content/Features/Community/Badges/Components/BadgeControl.svelte";
 
     interface Props {
+        filters: BadgeFilters,
         isOwnProfile: boolean,
         native: Array<[string, string]>,
         activeText: string,
@@ -18,9 +20,10 @@
     }
 
     const OutbidText = "Outbid first (this page)";
-    const CostText = "Lowest cost first (unfinished)";
+    const CostText = "Lowest cost first";
 
     let {
+        filters,
         isOwnProfile,
         native,
         activeText,
@@ -66,10 +69,10 @@
         {/each}
 
         {#if isOwnProfile}
-            <li><button type="button" onclick={ondrops}>{L(__mostDrops)}</button></li>
-            <li><button type="button" onclick={onremain}>{L(__cardsRemain)}</button></li>
+            <li><button type="button" onclick={ondrops}>{L(__mostDrops)}{getRequestsText(filters.allPages)}</button></li>
+            <li><button type="button" onclick={onremain}>{L(__cardsRemain)}{getRequestsText(filters.allPages)}</button></li>
             <li><button type="button" onclick={onoutbid}>{OutbidText}</button></li>
-            <li><button type="button" onclick={oncost}>{CostText}</button></li>
+            <li><button type="button" onclick={oncost}>{CostText}{getRequestsText(filters.unfinishedPages, true)}</button></li>
         {/if}
     </HoverDropdown>
 </BadgeControl>

@@ -7,16 +7,46 @@
     }
 
     let { activeText, children }: Props = $props();
+
+    let root: HTMLElement|undefined = $state();
+    let isOpen: boolean = $state(false);
+
+    /** A mouse opens the list by pointing at it, so its click changes nothing. Keys have a detail of 0. */
+    function toggle(e: MouseEvent): void {
+        if (e.detail === 0 || !window.matchMedia("(hover: hover)").matches) {
+            isOpen = !isOpen;
+        }
+    }
+
+    /** A tick leaves the list open for the next one */
+    function closeAfterPick(e: MouseEvent): void {
+        if (e.target instanceof Element && e.target.closest("button, a")) {
+            isOpen = false;
+        }
+    }
+
+    function closeOutside(e: Event): void {
+        if (isOpen && e.target instanceof Node && !root?.contains(e.target)) {
+            isOpen = false;
+        }
+    }
 </script>
 
+<svelte:window onclick={closeOutside} onkeydown={e => {
+    if (e.key === "Escape") {
+        isOpen = false;
+    }
+}} />
 
-<div class="as-dropdown">
-    <div class="as-active">
+
+<div class="as-dropdown" class:open={isOpen} bind:this={root}>
+    <button type="button" class="as-active" aria-expanded={isOpen} onclick={toggle}>
         <span>{activeText}</span>
         <i></i>
-    </div>
+    </button>
 
-    <ul>
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+    <ul onclick={closeAfterPick}>
         {@render children()}
     </ul>
 </div>
@@ -25,7 +55,15 @@
     .as-dropdown {
         position: relative;
 
-        &:hover ul {
+        &.open ul, &:has(:focus-visible) ul {
+            opacity: 1;
+            pointer-events: auto;
+        }
+    }
+
+    /* On a touchscreen this would stay after the tap that closes the list */
+    @media (hover: hover) {
+        .as-dropdown:hover ul {
             opacity: 1;
             pointer-events: auto;
         }
@@ -34,11 +72,16 @@
     .as-active {
         cursor: pointer;
         background: hsla(from var(--as-accent) h s l / 0.4);
+        border: 0;
+        font-family: inherit;
         font-size: 12px;
         color: var(--as-accent);
         line-height: 29px;
         padding: 0 7px;
         display: block;
+        width: 100%;
+        text-align: left;
+        white-space: nowrap;
 
         &:hover {
             color: #ffffff;
@@ -74,6 +117,21 @@
         z-index: 200;
         pointer-events: none;
         transition: opacity 200ms;
+    }
+
+    /* As wide as the screen when it has to be, wherever its button is */
+    @media (max-width: 600px) {
+        .as-dropdown {
+            position: static;
+        }
+
+        ul {
+            right: 8px;
+            left: 8px;
+            box-sizing: border-box;
+            width: fit-content;
+            margin-left: auto;
+        }
     }
 
     ul :global(li) {

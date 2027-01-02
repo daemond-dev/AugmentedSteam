@@ -13,6 +13,7 @@ export interface BadgeListState {
     savedAt: number,
     order: BadgeOrder|null, // null is the order Steam sent
     onlyDrops: boolean,
+    showFinished?: boolean, // missing in what an older version saved
     pages: number[], // whose badges were added to the list
     isComplete: boolean, // false when pages with only finished badges were left out
     badges: string[],
@@ -91,8 +92,12 @@ export function keepInPlace({badge, offset}: {badge: string, offset: number}): v
         return;
     }
     const scroll = () => {
-        const row = find();
-        if (row && row.offsetHeight > 0) {
+        let row: Element|null|undefined = find();
+        // It can be hidden since, like after bidding on its cards. The next one takes its place then.
+        while (row && (row as HTMLElement).offsetHeight === 0) {
+            row = row.nextElementSibling;
+        }
+        if (row) {
             window.scrollBy({top: row.getBoundingClientRect().top - offset, behavior: "instant"});
         }
     };

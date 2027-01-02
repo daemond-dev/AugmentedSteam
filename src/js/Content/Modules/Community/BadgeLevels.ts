@@ -9,6 +9,9 @@ export function getBadgeKey(appid: number, isFoil: boolean): string {
     return isFoil ? `${appid}-foil` : String(appid);
 }
 
+// Saved next to the levels once every page was loaded, so that it goes wherever they go and is removed with them
+const AllLoaded = "all";
+
 /** Levels of the user's own game badges, saved from the pages they open */
 export default class BadgeLevels {
 
@@ -41,6 +44,15 @@ export default class BadgeLevels {
             }
             await LocalStorage.set("badge_levels", {steamId, levels: saved});
         });
+    }
+
+    /** Steam lists every badge the user made. After every page was loaded, the other ones are at level 0. */
+    static async saveAllLoaded(steamId: string): Promise<void> {
+        await this.save(steamId, {[AllLoaded]: 0});
+    }
+
+    static isAllLoaded(levels: BadgeLevelMap): boolean {
+        return AllLoaded in levels;
     }
 
     /** Null when the page doesn't say */

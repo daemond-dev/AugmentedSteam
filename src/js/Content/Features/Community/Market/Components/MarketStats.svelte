@@ -10,6 +10,7 @@
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import MarketHistory, {type TotalsByCurrency} from "@Content/Modules/Market/MarketHistory";
+    import {formatAge, isOld} from "@Content/Modules/Market/age";
     import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
     import {onMount} from "svelte";
     import LargeSteamButton from "@Content/Steam/LargeSteamButton.svelte";
@@ -26,6 +27,7 @@
     let { steamId, loadOnMount = false }: Props = $props();
 
     let totals: TotalsByCurrency|null = $state.raw(null);
+    let loadedAt: number|null = $state(null);
     let node = $state() as HTMLElement;
 
     // Usually only one, unless the currency of the wallet was changed
@@ -49,6 +51,7 @@
         const saved = await MarketHistory.getSaved(steamId);
         if (saved?.isComplete) {
             totals = saved.totals;
+            loadedAt = saved.loadedAt ?? null;
         }
     }
 
@@ -90,14 +93,16 @@
                 </SmallSteamButton>
             </div>
         {:else if totals}
-            <SmallSteamButton onclick={() => load()}>Update</SmallSteamButton>
+            <div>
+                {#if loadedAt !== null}Loaded {isOld(loadedAt, Date.now(), 60 * 1000) ? formatAge(loadedAt, Date.now()) : "just now"}{/if}
+                <SmallSteamButton onclick={() => load()}>Update (1 request for every 50)</SmallSteamButton>
+            </div>
         {/if}
     </header>
 
     {#if !totals && !follower.isLoading && !message}
         <div>
-            <LargeSteamButton onclick={() => load()}>{L(__market_loadMarketStats)}</LargeSteamButton>
-            <p>Loads 50 transactions every 2 seconds.</p>
+            <LargeSteamButton onclick={() => load()}>{L(__market_loadMarketStats)} (1 request for every 50)</LargeSteamButton>
         </div>
     {:else if totals}
         {#each rows as [currency, {buyEvents, buyTotal, sellEvents, sellTotal}] (currency)}
@@ -164,12 +169,6 @@
         & img {
             height: 1em;
         }
-    }
-
-    p {
-        color: var(--color-text-body-body);
-        font-size: var(--text-size-4);
-        margin: var(--spacing-1) 0 0;
     }
 
     ul + ul {
