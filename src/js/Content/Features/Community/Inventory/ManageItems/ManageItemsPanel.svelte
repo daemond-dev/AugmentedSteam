@@ -2,10 +2,14 @@
     import LoadJobBar from "@Content/Modules/LoadJobs/LoadJobBar.svelte";
     import {type InventorySummary, ItemType} from "@Background/Modules/Inventory/_types";
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+    import PriceLoad from "@Content/Features/Community/Inventory/ManageItems/priceLoad.svelte";
+    import PriceLoadBox from "@Content/Features/Community/Inventory/ManageItems/PriceLoadBox.svelte";
+    import BadgeLevelsLoad from "@Content/Modules/Community/BadgeLevelsLoad.svelte";
+    import {getItemRequests} from "@Content/Modules/Community/itemsLoad";
+    import {addUnmade} from "@Content/Modules/Community/loadBadgeLevels";
     import BadgeLevels, {type BadgeLevelMap} from "@Content/Modules/Community/BadgeLevels";
     import ItemPrices, {type ItemPriceMap} from "@Content/Modules/Market/ItemPrices";
     import CardSets from "@Content/Modules/Market/CardSets";
-    import {SackHash} from "@Content/Modules/Market/GemCosts";
     import GemValues, {resolveGemValues, type SavedGems} from "@Content/Modules/Market/GemValues";
     import ItemActions from "@Content/Modules/Market/ItemActions";
     import {getReloadMessage} from "@Content/Modules/Market/loadError";
@@ -25,7 +29,7 @@
     import DuplicateSummary from "@Content/Features/Community/Inventory/ManageItems/DuplicateSummary.svelte";
     import getDuplicateValues, {getSetValue, sortByValue} from "@Content/Features/Community/Inventory/ManageItems/duplicateValues";
     import PackList from "@Content/Features/Community/Inventory/ManageItems/PackList.svelte";
-    import {getLastPrice} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
+    import {getLastPrice, getUnpriced} from "@Content/Features/Community/Inventory/ManageItems/gameValues";
     import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
     import getOwnedPacks from "@Content/Features/Community/Inventory/ManageItems/packValues";
     import SetValueNote from "@Content/Features/Community/Inventory/ManageItems/SetValueNote.svelte";
@@ -35,12 +39,12 @@
     import ShowFilter from "@Content/Features/Community/Inventory/ManageItems/ShowFilter.svelte";
     import TypeFilter from "@Content/Features/Community/Inventory/ManageItems/TypeFilter.svelte";
     import {
-        countForTotal, filterItems, filterTypes, findDuplicates, getOwnedCards, getTypes, groupItems, limitGroups, type ItemFilter, type SortBy
+        countForTotal, countUnknownLevels, filterItems, filterTypes, findDuplicates, getOwnedCards, getTypes, groupItems, limitGroups, type ItemFilter, type SortBy
     } from "@Content/Features/Community/Inventory/ManageItems/itemList";
     import compareWithGems from "@Content/Features/Community/Inventory/ManageItems/worthMoreAsGems";
     import Modal from "@Core/Modals/Contained/Modal.svelte";
     import ErrorParser from "@Core/Errors/ErrorParser";
-    import {onMount, tick} from "svelte";
+    import {onMount, tick, untrack} from "svelte";
 
     const PageSize = 200;
     const MaxAge = 5 * 60 * 1000; // someone can accept a trade offer at any time
@@ -53,7 +57,7 @@
     let { user, onclose }: Props = $props();
 
     let summary = $state.raw<InventorySummary|null>(null);
-    let levels: BadgeLevelMap = $state.raw({});
+    let savedLevels: BadgeLevelMap = $state.raw({});
     let setSizes: Map<number, number> = $state.raw(new Map());
     let panel = $state() as HTMLElement;
     let isLoading: boolean = $state(false);
@@ -86,11 +90,13 @@
     let limit: number = $state(PageSize);
 
     const items = $derived(summary?.items ?? []);
+    const levels = $derived(addUnmade(savedLevels, items, user.steamId));
     // What was used while the items loaded can still be in them
     const readAt = $derived(summary?.startedAt ?? summary?.loadedAt ?? 0);
     // A card counts with the gems of another card of its game, which Steam gives the same
     const gemValues = $derived(resolveGemValues(items, savedGems.saved, savedGems.listGems, savedGems.cardGems).values);
     const types = $derived(getTypes(items));
+    const requests = $derived(summary ? getItemRequests(summary, {}) : 0);
 
     const comparison = $derived(compareWithGems(canCompare ? items : [], prices, gemValues, sackPrice));
     const listed = $derived(filterItems(items, filter, comparison.worthMore));
@@ -108,9 +114,13 @@
     const worthMoreOpened = $derived(new Map(canCompare
         ? packs.filter(({best}) => best === "open").map(({item, loadedAt}) => [item.hash, getOldest(Object.values(loadedAt))] as const)
         : []));
-    const gamesWithoutLevel = $derived(
-        new Set(duplicates.filter(d => d.extraAfterBadge === "unknown").map(d => d.item.appid)).size
-    );
+    const unknownGames = $derived(countUnknownLevels(items, levels));
+    const isComparing = $derived(filter.moreAsGemsOnly && canCompare);
+    // The comparison with gems only uses current prices, the tiles also show older ones
+    const unpricedItems = $derived(getUnpriced(filterItems(items, {...filter, moreAsGemsOnly: false}).map(({item}) => item), prices, isComparing ? {} : market.prices));
+    const unpricedDuplicates = $derived(duplicates.map(({item}) => item).filter(item => canCompare
+        ? duplicateValues.get(item.hash)?.needsPrice
+        : prices[item.hash] === undefined && item.assets.some(({isMarketable}) => isMarketable)));
 
     const total = $derived(tab === "items" ? listed.length : duplicates.length);
     const selectedCopies = $derived(countSelected(items, selection));
@@ -150,7 +160,7 @@
 
     async function loadSaved(): Promise<void> {
         await loadSackPrice();
-        [levels, setSizes, prices, savedGems, market] = await Promise.all([
+        [savedLevels, setSizes, prices, savedGems, market] = await Promise.all([
             BadgeLevels.getSaved(user.steamId),
             CardSets.getSavedSizes(),
             ItemPrices.getSaved(),
@@ -158,6 +168,9 @@
             getSavedMarket(user.steamId)
         ]);
     }
+
+    const priceLoad = new PriceLoad({onload: loadSaved});
+    const levelsLoad = new BadgeLevelsLoad({user: untrack(() => user), onload: loadSaved});
 
     // The keyboard would end up in Steam's page when the button that was just used is gone
     $effect(() => {
@@ -323,9 +336,8 @@
                 {:else}
                     {#if summary}<span>Loaded {formatTime(summary.loadedAt)}</span>{/if}
                     <button type="button" class="btn_grey_grey btn_small" class:btn_disabled={isBusy} disabled={isBusy}
-                            onclick={() => load(summary !== null)}
-                            title="Sends Steam one request for every 2,000 items.">
-                        <span>{summary ? "Refresh" : "Load items"}</span>
+                            onclick={() => load(summary !== null)}>
+                        <span>{summary ? `Refresh (about ${requests} ${requests === 1 ? "request" : "requests"})` : "Load items (1 request for every 2,000)"}</span>
                     </button>
                 {/if}
             </div>
@@ -366,16 +378,14 @@
                 {#if filter.moreAsGemsOnly && comparison.notCompared > 0}
                     <div class="summary">
                         {comparison.notCompared.toLocaleString("en-US")} {comparison.notCompared === 1 ? "item" : "items"} not compared yet.
-                        {#if sackPrice === null}
-                            Open <a href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(SackHash)}" target="_blank">Sack of Gems</a> for its price.
-                        {/if}
-                        Load prices on the Value tab and gem values in Review gems.
+                        Gem values load in Review gems.
                     </div>
                 {/if}
 
                 <div class="summary">
                     {listed.length.toLocaleString("en-US")} different {listed.length === 1 ? "item" : "items"}, {totalCopies.toLocaleString("en-US")} counting copies
                 </div>
+                <PriceLoadBox {priceLoad} unpriced={unpricedItems} {prices} {setSizes} needsSack={isComparing && sackPrice === null} />
 
                 {#each limitGroups(groups, limit) as group (group.key)}
                     <section>
@@ -401,15 +411,8 @@
                     {/if}
                 {/each}
             {:else if tab === "duplicates"}
-                {#if gamesWithoutLevel > 0}
-                    <div class="summary">
-                        Badge level unknown for {gamesWithoutLevel} {gamesWithoutLevel === 1 ? "game" : "games"}.
-                        Open each page of <a href="{user.profileUrl.replace(/\/$/, "")}/badges/" target="_blank">your badges</a>.
-                    </div>
-                {/if}
 
-                {#if duplicates.length > 0}
-                    <div class="summary"><DuplicateSummary values={duplicateValues} {extraAfterOne} {extraAfterBadge} onselect={select} /></div>
+                {#if allDuplicates.length > 0}
 
                     <div class="filters extras">
                         {#if canCompare}
@@ -423,7 +426,10 @@
                         {#if duplicateTypes.length > 1}<TypeFilter types={duplicateTypes} bind:selected={shownTypes} />{/if}
                     </div>
                 {/if}
-
+                {#if duplicates.length > 0 || unknownGames > 0}
+                    <div class="summary"><DuplicateSummary values={duplicateValues} {extraAfterOne} {extraAfterBadge} {unknownGames} {levelsLoad} onselect={select} /></div>
+                {/if}
+                <PriceLoadBox {priceLoad} unpriced={unpricedDuplicates} {prices} {setSizes} />
                 {#each limitGroups(duplicateGroups, limit) as group (group.key)}
                     {@const setValue = canCompare && group.appid !== null ? getSetValue(items, group.appid, setSizes.get(group.appid), levels[group.appid]?.level, market) : null}
                     <section>
@@ -439,14 +445,10 @@
 
             <!-- These stay in the page, prices keep loading while another tab is open -->
             <div hidden={tab !== "value" || action !== null}>
-                <ValueTab {items} {setSizes} {prices} kept={market.prices} onprices={loaded => {
-                    prices = loaded;
-                    loadSackPrice().catch(e => console.error(e)); // can be one of them
-                    getSavedMarket(user.steamId).then(saved => market = saved).catch(e => console.error(e)); // cards of the same games
-                }} />
+                <ValueTab {items} {setSizes} {prices} kept={market.prices} {priceLoad} />
             </div>
             <div hidden={tab !== "packs" || action !== null}>
-                <PackList {packs} {market} {setSizes} {levels} profileUrl={user.profileUrl} steamId={user.steamId} onload={loadSaved} />
+                <PackList {packs} {market} {setSizes} {levels} profileUrl={user.profileUrl} {selection} onselect={select} onload={loadSaved} />
             </div>
 
             {#if action === null && (tab === "items" || tab === "duplicates") && total > limit}
@@ -456,7 +458,7 @@
             {/if}
 
             {#if action === null && selectedCopies > 0}
-                <SelectionBar count={selectedCopies} onreview={kind => action = kind} onclear={() => selection = new Map()} />
+                <SelectionBar count={selectedCopies} {items} {selection} steamId={user.steamId} onreview={kind => action = kind} onclear={() => selection = new Map()} />
             {/if}
         {/if}
     </div>
@@ -536,11 +538,6 @@
 
     .summary {
         margin: 12px 0;
-    }
-
-    .summary a {
-        color: #66c0f4;
-        text-decoration: underline;
     }
 
     .error {

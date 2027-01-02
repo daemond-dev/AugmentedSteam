@@ -1,5 +1,6 @@
 <script lang="ts">
     import {onMount} from "svelte";
+    import {formatAge, isOld} from "@Content/Modules/Market/age";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 
@@ -39,6 +40,14 @@
         ownedLoading = null;
     }
 
+    const hasMissing = $derived(missingLoading !== null || missingLeft > 0);
+    const hasOwned = $derived(isOwn && (ownedLoading !== null || ownedLeft > 0));
+    const loadedText = $derived.by(() => {
+        const times = [...bids.missing, ...isOwn ? bids.owned : []].filter(({bid}) => bid).map(({loadedAt}) => loadedAt ?? bids.now);
+        const oldest = Math.min(...times);
+        return times.length === 0 ? null : `Card bids loaded ${isOld(oldest, bids.now, 60 * 1000) ? formatAge(oldest, bids.now) : "just now"}.`;
+    });
+
     onMount(() => {
         const onvisible = () => {
             if (document.visibilityState === "visible") {
@@ -51,11 +60,11 @@
 </script>
 
 
-{#if bids.missing.length > 0}
+{#if hasMissing}
     <button type="button"
             class="btn_grey_grey btn_medium"
-            class:btn_disabled={missingLoading || missingLeft === 0}
-            disabled={missingLoading !== null || missingLeft === 0}
+            class:btn_disabled={missingLoading}
+            disabled={missingLoading !== null}
             title="Shows the highest bid for each card that's missing"
             onclick={handleClick}>
         <span>
@@ -67,11 +76,11 @@
         </span>
     </button>
 {/if}
-{#if isOwn && bids.owned.length > 0}
+{#if hasOwned}
     <button type="button"
             class="btn_grey_grey btn_medium"
-            class:btn_disabled={ownedLoading || ownedLeft === 0}
-            disabled={ownedLoading !== null || ownedLeft === 0}
+            class:btn_disabled={ownedLoading}
+            disabled={ownedLoading !== null}
             title="Shows the highest bid for each card you have"
             onclick={handleOwnedClick}>
         <span>
@@ -83,9 +92,18 @@
         </span>
     </button>
 {/if}
+{#if !hasMissing && !hasOwned && loadedText}
+    <div class="loaded" role="status">{loadedText}</div>
+{/if}
 
 
 <style>
+    .loaded {
+        margin: 8px 3px;
+        color: #8f98a0;
+        font-size: 12px;
+    }
+
     button {
         margin-left: 3px;
     }

@@ -2,7 +2,7 @@
     import type {InventoryItem} from "@Background/Modules/Inventory/_types";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import PackOptions from "@Content/Features/Community/Inventory/ManageItems/PackOptions.svelte";
-    import SendPacks from "@Content/Features/Community/Inventory/ManageItems/SendPacks.svelte";
+    import type {Selection} from "@Content/Features/Community/Inventory/ManageItems/bulk";
     import type {OwnedPack} from "@Content/Features/Community/Inventory/ManageItems/packValues";
     import {type BadgeLevelMap, MaxLevel} from "@Content/Modules/Community/BadgeLevels";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
@@ -26,7 +26,8 @@
         setSizes: ReadonlyMap<number, number>,
         levels: BadgeLevelMap,
         profileUrl: string,
-        steamId: string, // of the account that's signed in
+        selection: Selection,
+        onselect: (changes: Array<[string, number]>) => void,
         onload: () => Promise<void>, // reads what's saved again
         onstart?: (signal: AbortSignal) => Promise<boolean>, // before the first request, finds the currency. False when it can't go on.
         onfailed?: (e: unknown) => Promise<void>,
@@ -34,7 +35,7 @@
         onshow?: (item: InventoryItem) => void, // opens a window about it, the name leads to the market without this
     }
 
-    let { packs, market, setSizes, levels, profileUrl, steamId, onload, onstart, onfailed, getError, onshow }: Props = $props();
+    let { packs, market, setSizes, levels, profileUrl, selection, onselect, onload, onstart, onfailed, getError, onshow }: Props = $props();
 
     let now: number = $state(Date.now());
     let limit: number = $state(PageSize);
@@ -185,12 +186,17 @@
             : `${ownedCards} ${ownedCards === 1 ? "card" : "cards"} owned`;
         return `${badge} · ${cards}`;
     }
+
+    const unselected = $derived(packs.filter(({item}) => !selection.has(item.hash)));
+
+    function setCopies(input: HTMLInputElement, hash: string, copies: number): void {
+        const count = Math.min(copies, Math.max(1, Math.floor(input.valueAsNumber) || 1));
+        input.value = String(count);
+        onselect([[hash, count]]);
+    }
 </script>
 
 
-{#if packs.length > 0}
-    <SendPacks {packs} {steamId} />
-{/if}
 {#if packs.length === 0}
     <p>You don't have any booster packs.</p>
 {:else if !canCompare}
@@ -198,16 +204,32 @@
 {:else}
     <p class="intro">After fees. Opening counts 3 average cards at their lowest listings.</p>
     <LoadBar {step} {requests} delay={step === "sales" || step === "newer sales" ? SalesDelay : RequestDelay} source="ownPacks" {getTasks} {prepare} {onchange} {onloaded} {getError} />
+    {#if packs.length > 1 && unselected.length > 0}
+        <button type="button" class="btn_grey_grey btn_medium" onclick={() => onselect(unselected.map(({item, copies}) => [item.hash, copies]))}>
+            <span>Select all</span>
+        </button>
+    {/if}
 
     {#each packs.slice(0, limit).map(pack => ({pack, item: pack.item, copies: pack.copies, hold: getHold(pack)})) as {pack, item, copies, hold} (item.hash)}
         <section aria-label={item.name}>
             <div class="about">
+                <label class="tick">
+                    <input type="checkbox" checked={selection.has(item.hash)} aria-label="Select {item.name}"
+                           onchange={e => onselect([[item.hash, e.currentTarget.checked ? copies : 0]])}>
+                </label>
                 {#if onshow}
                     <button type="button" class="name" onclick={() => onshow(item)}>{item.name}</button>
                 {:else}
                     <a class="name" href="https://steamcommunity.com/market/listings/753/{encodeURIComponent(item.hash)}" target="_blank">{item.name}</a>
                 {/if}
-                <span>{copies.toLocaleString("en-US")} {copies === 1 ? "copy" : "copies"}</span>
+                <span class="copies">
+                    {#if copies > 1 && selection.has(item.hash)}
+                        <input type="number" inputmode="numeric" min="1" max={copies} value={Math.min(selection.get(item.hash)!, copies)}
+                               aria-label="Selected copies of {item.name}" onchange={e => setCopies(e.currentTarget, item.hash, copies)}>
+                        of
+                    {/if}
+                    {copies.toLocaleString("en-US")} {copies === 1 ? "copy" : "copies"}
+                </span>
             </div>
             <a class="badge" href="{profileUrl.replace(/\/$/, "")}/gamecards/{item.appid}/" target={onshow ? undefined : "_blank"}>{getBadgeText(pack)}</a>
             {#if hold}<p class="hold">{hold}</p>{/if}
@@ -244,6 +266,34 @@
 
     .about span, .hold {
         color: var(--quiet, #acb2b8);
+    }
+
+    .tick {
+        display: flex;
+        align-self: stretch;
+        align-items: center;
+        cursor: pointer;
+    }
+
+    .copies input {
+        width: 56px;
+        padding: 6px 8px;
+        border: 1px solid var(--line, #000000);
+        border-radius: 3px;
+        background: var(--surface, #1b1d22);
+        color: var(--text, #dfe3e6);
+        font: inherit;
+    }
+
+    @media (max-width: 700px) {
+        .tick {
+            min-width: 32px;
+            min-height: 44px;
+        }
+
+        .copies input {
+            min-height: 44px;
+        }
     }
 
     .name {

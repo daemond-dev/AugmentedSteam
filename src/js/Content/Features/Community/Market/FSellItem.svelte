@@ -38,7 +38,7 @@
     let isLoading = $state(false);
     let isReading = $state(false); // the bid and the lowest listing
     let readAt = 0;
-    let filledFrom: PriceSource|null = null; // null when the user typed the price
+    let filledFrom: PriceSource|null = $state(null); // null when the user typed the price
     let bid: TMarketBid|null = $state.raw(null);
     let usual: number|null = $state.raw(null); // what people pay
     let text = $state("");
@@ -227,9 +227,17 @@
                 <span>Buyer pays</span>
                 <input type="text" inputmode="decimal" bind:value={text} disabled={isSelling} oninput={() => filledFrom = null}>
             </label>
-            {#each options as option (option.from)}
-                <button type="button" class="fill" disabled={isSelling} onclick={() => fill(option)}>{option.label} {format(option.amount)}</button>
-            {/each}
+            {#if options.length > 0}
+                <div class="prices" role="radiogroup" aria-label="Price">
+                    {#each options as option (option.from)}
+                        <label class:picked={filledFrom === option.from}>
+                            <input type="radio" name="as-sell-price" checked={filledFrom === option.from} disabled={isSelling} onclick={() => fill(option)}>
+                            <span>{option.label}</span>
+                            <span class="price">{format(option.amount)}</span>
+                        </label>
+                    {/each}
+                </div>
+            {/if}
             {#if assets.length > 1}
                 <label>
                     <span>Copies</span>
@@ -248,8 +256,10 @@
                     You receive {format(received)}{count > 1 ? ` for each, ${new Price(received * count / 100, currency).toString()} in total` : ""}
                 {/if}
             </p>
-            <button type="submit" class={buttonClass} disabled={isSelling || isReading || paid === null}>{isSelling ? "Putting up for sale" : "Put up for sale"}</button>
-            <button type="button" class="fill" disabled={isSelling} onclick={() => isOpen = false}>Cancel</button>
+            <div class="actions">
+                <button type="button" class="fill" disabled={isSelling} onclick={() => isOpen = false}>Cancel</button>
+                <button type="submit" class={buttonClass} disabled={isSelling || isReading || paid === null}>{isSelling ? "Putting up for sale" : "Put up for sale"}</button>
+            </div>
         </form>
     {:else if assets.length > 0}
         <button type="button" class={buttonClass} disabled={isReading} onclick={open}>Sell</button>
@@ -289,7 +299,7 @@
         gap: 10px;
     }
 
-    input {
+    input:not([type="radio"]) {
         width: 110px;
         min-height: 44px;
         padding: 0 10px;
@@ -299,6 +309,51 @@
         color: #fff;
         font: inherit;
         font-size: 16px;
+    }
+
+    .prices {
+        width: 100%;
+        max-width: 360px;
+        border: 1px solid var(--color-dull-8, #3d4450);
+        border-radius: 3px;
+    }
+
+    .prices label {
+        min-height: 44px;
+        padding: 0 12px;
+        font-size: 14px;
+        cursor: pointer;
+    }
+
+    .prices label + label {
+        border-top: 1px solid var(--color-dull-8, #3d4450);
+    }
+
+    .prices .picked {
+        background: rgb(103 193 245 / 15%);
+        color: #fff;
+    }
+
+    .prices input {
+        flex: none;
+        margin: 0;
+    }
+
+    .price {
+        margin-left: auto;
+        white-space: nowrap;
+    }
+
+    .actions {
+        display: flex;
+        gap: 10px;
+        width: 100%;
+        max-width: 360px;
+    }
+
+    .actions button {
+        flex: 1;
+        min-width: 0;
     }
 
     button {

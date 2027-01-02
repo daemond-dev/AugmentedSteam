@@ -1,6 +1,6 @@
 import type {StatusLine} from "@Content/Features/Community/Market/ownRows";
 import Price from "@Content/Modules/Currency/Price";
-import {formatAge, isOld, isStale} from "@Content/Modules/Market/age";
+import {formatAge, isOld, isStale, ListAge} from "@Content/Modules/Market/age";
 import {isPackHash, type CheckedOrder} from "@Content/Modules/Market/orderCheck";
 import {formatPackPrice} from "@Content/Modules/Market/packPrice";
 
@@ -16,19 +16,43 @@ export function formatCounts(counts: Array<[count: number|null|undefined, what: 
         .join(" · ");
 }
 
-/** How a buy order stands against the highest bid that was loaded last */
-export default function getOrderStatus({order, check, bid, isOtherAccount}: CheckedOrder, now: number): StatusLine[] {
+/** What else speaks for or against the order */
+function getFacts({order: {marketHash, currency}, check: {loss, gems}, owned}: CheckedOrder, now: number): StatusLine[] {
+    const format = (amount: number) => formatItemPrice(amount, marketHash, currency);
+    const lines: StatusLine[] = [];
+    if (loss) {
+        const sale = loss.amount > 0 ? `Selling at that loses ${format(loss.amount)} after fees.` : "Selling at that earns nothing after fees.";
+        const age = isOld(loss.loadedAt, now, ListAge) ? ` Sales loaded ${formatAge(loss.loadedAt!, now)}.` : "";
+        lines.push({text: `People usually pay ${format(loss.usual)}. ${sale}${age}`, type: "bad"});
+    }
+    if (owned > 0) {
+        lines.push({text: `You already have ${owned === 1 ? "this card" : `${owned.toLocaleString("en-US")} of this card`}.`, type: "bad"});
+    }
+    if (gems) {
+        lines.push({text: `Turns into ${gems.count.toLocaleString("en-US")} gems, ${format(gems.saved)} cheaper than in a sack.`, type: "good"});
+    }
+    return lines;
+}
+
+/** Whether its row says more than how high the bid is */
+export function isFlagged({check, owned}: CheckedOrder): boolean {
+    return check.isClosed || check.outbid !== null || check.loss !== null || check.gems !== null || owned > 0;
+}
+
+/** How a buy order stands against the highest bid that was loaded last, and what else there is to know about it */
+export default function getOrderStatus(checked: CheckedOrder, now: number): StatusLine[] {
+    const {order, check, bid, isOtherAccount} = checked;
     const {price, quantity, currency, marketHash} = order;
     if (check.isClosed) {
         return [{text: "This item can no longer be bought or sold.", type: "bad"}];
     }
     if (check.isHighest === null || !bid) {
-        return [{text: bid ? "Highest bid not known" : "Highest bid not checked", type: "note"}];
+        return [{text: bid ? "Highest bid not known" : "Highest bid not checked", type: "note"}, ...getFacts(checked, now)];
     }
 
     const age = isOld(bid.loadedAt, now) ? ` ${formatAge(bid.loadedAt, now)}` : "";
     const counts = formatCounts([[bid.wanted, "wanted"], [bid.forSale, "for sale"]]);
-    const notes: StatusLine[] = counts ? [{text: counts, type: "note"}] : [];
+    const notes: StatusLine[] = [...getFacts(checked, now), ...counts ? [{text: counts, type: "note" as const}] : []];
     if (check.outbid !== null) {
         const highest = formatItemPrice(bid.amount, marketHash, currency);
         return [{

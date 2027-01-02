@@ -147,6 +147,13 @@
         window.dispatchEvent(new Event(PacksChanged));
     }
 
+    const requests = $derived.by(() => {
+        const needsBid = !bid || isBidStale || isOld(bid.loadedAt, Date.now());
+        const count = Math.max(1, Number(needsBid) + Number(sold === null));
+        // Another one when it isn't sure that the pack can still be sold
+        return needsBid ? `${count} or ${count + 1} requests` : "1 request";
+    });
+
     async function load(selected: Pack|null, delay: number, isAsked: boolean = false): Promise<void> {
         abort?.abort();
         const {signal} = abort = new AbortController();
@@ -313,7 +320,7 @@
         {/if}
         {#if error || (!isLoading && !isMissing && !isClosed && (!bid || isBidStale || sold === null))}
             <button type="button" class="btn_grey_grey btn_medium" onclick={() => load(pack, 0, true)}>
-                <span>{error ? "Try again" : "Load prices"}</span>
+                <span>{error ? "Try again" : "Load prices"} ({requests})</span>
             </button>
         {/if}
     </section>

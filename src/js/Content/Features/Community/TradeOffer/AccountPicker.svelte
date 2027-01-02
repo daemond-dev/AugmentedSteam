@@ -25,12 +25,9 @@
         }
     }
 
-    async function setMain(steamId: string): Promise<void> {
-        main = steamId;
-        if (others.some(other => other.steamId === steamId)) {
-            await pick(steamId);
-        }
-        await (steamId ? LocalStorage.set("main_account", steamId) : LocalStorage.remove("main_account"));
+    async function toggleMain(isMain: boolean): Promise<void> {
+        main = isMain ? receiver.steamId : "";
+        await (isMain ? LocalStorage.set("main_account", main) : LocalStorage.remove("main_account"));
     }
 
     onMount(async() => {
@@ -50,13 +47,8 @@
         </select>
     </label>
     <label>
+        <input type="checkbox" checked={receiver.steamId === main} onchange={e => toggleMain(e.currentTarget.checked)}>
         Main account
-        <select value={accounts.some(({steamId}) => steamId === main) ? main : ""} onchange={e => setMain(e.currentTarget.value)}>
-            <option value="">Not set</option>
-            {#each accounts as account (account.steamId)}
-                <option value={account.steamId}>{getAccountLabel(account)}</option>
-            {/each}
-        </select>
     </label>
 </div>
 {#if !hasLink}
@@ -93,7 +85,7 @@
     }
 
     @media (max-width: 700px) {
-        select {
+        select, label {
             min-height: 44px;
         }
     }

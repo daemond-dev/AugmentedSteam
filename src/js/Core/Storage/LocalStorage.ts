@@ -52,6 +52,7 @@ export interface LocalStorageSchema extends StorageSchema {
         lastEvent: string|null, // newest one that's included in the totals
         totals: Record<string, MarketTotals>, // by currency
         isComplete: boolean,
+        loadedAt?: number, // the last time nothing was left to load, older versions didn't save it
         pending: { // not added to the totals until every page is loaded
             newestEvent: string|null,
             totals: Record<string, MarketTotals>,

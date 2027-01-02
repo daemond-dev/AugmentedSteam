@@ -58,6 +58,11 @@ export function formatAgeRange(oldest: number, newest: number, now: number): str
     return `${to.includes(unit.replace(/s$/, "")) ? count : from.replace(/ ago$/, "")} to ${to}`;
 }
 
+/** "Checked just now.", for the line above a list whose rows have their own times when they're older */
+export function formatChecked(times: number[], now: number): string {
+    return times.length > 0 ? `Checked ${formatAgeRange(Math.min(...times), Math.max(...times), now)}.` : "";
+}
+
 /** Whole days since then, 0 for today */
 export function getDaysSince(time: number, now: number): number {
     return Math.max(0, Math.floor((now - time) / Day));

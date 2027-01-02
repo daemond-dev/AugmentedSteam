@@ -168,3 +168,10 @@ export function getOwnedCards(items: InventoryItem[], appid: number): string[] {
         .map(item => item.hash)
         .sort();
 }
+
+/** Games whose badge level isn't known. Single cards count too, they're extra when the badge is at the highest level. */
+export function countUnknownLevels(items: InventoryItem[], levels: BadgeLevelMap): number {
+    return new Set(items
+        .filter(item => item.type === ItemType.TradingCard && !item.isEvent && !levels[getBadgeKey(item.appid, item.isFoil)])
+        .map(({appid}) => appid)).size;
+}

@@ -61,9 +61,8 @@
                 <span>Your cards have changed. Refresh to update your items.</span>
             {/if}
         {:else if !setSize || owned.length < setSize}
-            <button type="button" class="btn_grey_grey btn_small" class:btn_disabled={isLoading} disabled={isLoading}
-                    title="Sends Steam one request." onclick={showMissing}>
-                <span>{isLoading ? "Loading…" : "Show missing cards"}</span>
+            <button type="button" class="btn_grey_grey btn_small" class:btn_disabled={isLoading} disabled={isLoading} onclick={showMissing}>
+                <span>{isLoading ? "Loading…" : "Show missing cards (1 request)"}</span>
             </button>
         {/if}
         {#if error}

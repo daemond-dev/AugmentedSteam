@@ -24,6 +24,9 @@
 
     let { step, what = step ?? "", requests, delay, note = "", leftOut = "", source, getTasks, games, prepare, keepSack = false, onchange, onloaded, getError, isLoading = $bindable(false) }: Props = $props();
 
+    let hasLoaded: boolean = $state(false); // since the page was opened
+    let rest: HTMLElement|undefined = $state();
+    let hadFocus = false;
     let limitedUntil: number|null = $state(null); // saved, so it's still known after a reload
 
     const duration = $derived.by(() => {
@@ -35,6 +38,7 @@
         sources: untrack(() => [source]),
         onchange: async job => onchange?.(job?.skipped ?? []),
         onend: async() => {
+            hasLoaded = true;
             await refresh();
             await onloaded();
         },
@@ -56,6 +60,19 @@
             );
         }
     }
+
+    // The button is gone when nothing is left, the keyboard goes on from the text in its place
+    $effect.pre(() => {
+        if (!isLoading && !step) {
+            hadFocus = Boolean(document.activeElement?.closest(".as-load-button"));
+        }
+    });
+    $effect(() => {
+        if (rest && hadFocus) {
+            hadFocus = false;
+            rest.focus({preventScroll: true});
+        }
+    });
 
     async function refresh(): Promise<void> {
         try {
@@ -79,18 +96,19 @@
 
 <div class="bar" {@attach follower.control}>
     <!-- One button for all steps, the keyboard focus would be lost if it was replaced -->
-    <button type="button" class="btn_medium {isLoading ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}"
-            class:btn_disabled={!isLoading && !step} aria-disabled={!isLoading && !step} {onclick}>
-        <span>
-            {#if isLoading}
-                Stop
-            {:else if step}
-                Load {what} ({requests.toLocaleString("en-US")} {requests === 1 ? "request" : "requests"}{duration})
-            {:else}
-                All loaded
-            {/if}
-        </span>
-    </button>
+    {#if isLoading || step}
+        <button type="button" class="as-load-button btn_medium {isLoading ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}" {onclick}>
+            <span>
+                {#if isLoading}
+                    Stop
+                {:else}
+                    Load {what} ({requests.toLocaleString("en-US")} {requests === 1 ? "request" : "requests"}{duration})
+                {/if}
+            </span>
+        </button>
+    {:else}
+        <span class="rest" tabindex="-1" bind:this={rest}>All loaded{hasLoaded ? " just now" : ""}.</span>
+    {/if}
     <span role="status">
         {#if follower.progress}
             {follower.progress}
@@ -119,6 +137,11 @@
         align-items: center;
         gap: 8px 16px;
         margin-bottom: 12px;
+    }
+
+    .rest {
+        color: #acb2b8;
+        outline: 0;
     }
 
     .left-out {

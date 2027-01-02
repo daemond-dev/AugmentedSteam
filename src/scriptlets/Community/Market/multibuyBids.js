@@ -86,8 +86,6 @@
         };
 
         const currency = window.GetCurrencyCode(window.g_rgWalletInfo.wallet_currency);
-        const left = [];
-        const ordered = [];
         for (let i = 0; i < ids.length; i++) {
             const price = document.querySelector(`#buy_${ids[i]}_price`);
             const quantity = document.querySelector(`#buy_${ids[i]}_qty`);
@@ -96,13 +94,13 @@
             }
             if (placed.includes(names[i])) {
                 quantity.value = 0;
-                ordered.push(names[i].replace(/^\d+-/, ""));
+                setStatus(ids[i], "note", "Already ordered");
                 continue;
             }
             const bid = prices[names[i]];
             if (!bid) {
                 quantity.value = 0;
-                left.push(names[i].replace(/^\d+-/, ""));
+                setStatus(ids[i], "note", "No saved bid. Press the bid button on the badge page again.");
                 continue;
             }
             // Someone could be selling it for less by now
@@ -116,17 +114,7 @@
         }
         window.UpdateOrderTotal();
 
-        const note = addNote("Prices are " + (type === "above" ? "just above" : "the same as") + " the highest bids from the last hour. Your bids stay open until someone sells to you or you <a href=\"https://steamcommunity.com/market/buyorders\">cancel them</a>.");
-        if (ordered.length > 0) {
-            const line = document.createElement("div");
-            line.textContent = `You already ordered ${ordered.join(", ")}, so the quantity is 0.`;
-            note.append(line);
-        }
-        if (left.length > 0) {
-            const line = document.createElement("div");
-            line.textContent = `No saved bids for ${left.join(", ")}, so the quantity is 0. Press the bid button on the badge page again.`;
-            note.append(line);
-        }
+        addNote(`Prices are ${type === "above" ? "just above" : "the same as"} the highest bids from the last hour. <a href="https://steamcommunity.com/market/buyorders">Buy orders</a>`);
     }
 
     // After Steam's own code

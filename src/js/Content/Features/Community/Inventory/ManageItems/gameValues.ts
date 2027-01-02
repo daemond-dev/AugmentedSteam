@@ -1,5 +1,6 @@
 import type {InventoryItem} from "@Background/Modules/Inventory/_types";
 import {countCopies} from "@Content/Features/Community/Inventory/ManageItems/itemList";
+import {isStale} from "@Content/Modules/Market/age";
 import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
 import type {ItemPriceMap, KeptPrice} from "@Content/Modules/Market/ItemPrices";
 
@@ -62,4 +63,12 @@ export default function getGameValues(items: InventoryItem[], prices: ItemPriceM
         }
     }
     return Array.from(games.values()).sort((a, b) => b.copies - a.copies || a.game.localeCompare(b.game));
+}
+
+/** Items that can be sold without a current price. @param kept Older prices that still count until they're stale */
+export function getUnpriced(items: InventoryItem[], prices: ItemPriceMap, kept: Record<string, KeptPrice>): InventoryItem[] {
+    const now = Date.now();
+    return items.filter(({hash, assets}) => prices[hash] === undefined
+        && (!kept[hash] || isStale(kept[hash], now))
+        && assets.some(({isMarketable}) => isMarketable));
 }

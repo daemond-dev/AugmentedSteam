@@ -10,9 +10,8 @@ import FBadgePageLink from "@Content/Features/Community/Market/FBadgePageLink";
 import FBackgroundPreviewLink from "@Content/Features/Community/Market/FBackgroundPreviewLink";
 import FMarketBid from "@Content/Features/Community/Market/FMarketBid";
 import FBuyOrders from "@Content/Features/Community/Market/FBuyOrders";
-import FGemCost from "@Content/Features/Community/Market/FGemCost";
+import FMarketNumbers from "@Content/Features/Community/Market/FMarketNumbers";
 import FFoilGemValue from "@Content/Features/Community/Market/FFoilGemValue";
-import FFlipLine from "@Content/Features/Community/Market/FFlipLine";
 import FOrderCheck from "@Content/Features/Community/Market/FOrderCheck";
 import FListingCheck from "@Content/Features/Community/Market/FListingCheck";
 import FSellItem from "@Content/Features/Community/Market/FSellItem";
@@ -193,9 +192,8 @@ export async function run(): Promise<void> {
         FBackgroundPreviewLink,
         FMarketBid,
         FBuyOrders,
-        FGemCost,
+        FMarketNumbers,
         FFoilGemValue,
-        FFlipLine,
         FOrderCheck,
         FListingCheck,
         FReceivedPrices,

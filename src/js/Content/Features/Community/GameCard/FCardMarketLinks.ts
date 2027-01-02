@@ -153,37 +153,33 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             // "Buy remaining cards on the Market", below the owned cards
             document.querySelector(".badge_cards_to_collect > .gamecards_inventorylink")
         ];
-        for (const [index, target] of boosterTargets.entries()) {
-            if (!target) {
-                continue;
-            }
+        for (const [index, target] of boosterTargets.filter(target => target !== null).entries()) {
 
             // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
             const nativeButton = target.querySelector(":scope > a:last-of-type");
             const anchor = nativeButton?.nextSibling ?? undefined;
             this.#addRemaining(target, anchor, shown, bids, orders, ordersLoaded);
+            if (index > 0) {
+                continue; // everything else is there once
+            }
+            mount(MissingCardBids, {target, anchor, props: {bids, isOwn: CommunityUtils.userIsOwner(this.context.user)}});
             mount(BoosterPackPrice, {target, anchor, props: {
                 get pack() { return shown.view.pack; }
             }});
             mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
-            if (index === 0) {
-                mount(MissingCardBids, {target, anchor, props: {bids, isOwn: CommunityUtils.userIsOwner(this.context.user)}});
-            }
             mount(BoosterPackBid, {target, props: {
                 bids,
                 orders,
                 sales,
                 get pack() { return shown.view.pack; },
                 get isClosed() { return shown.view.isClosed; }
-            }}); // on its own line, both show the same bid
-            if (index === 0) {
-                mount(BoosterPackCraftNote, {target, props: {craft}});
-                if (foils) {
-                    mount(FoilGemsNote, {target, props: {foils}});
-                }
-                if (orders) {
-                    mount(BuyOrdersError, {target, props: {orders}});
-                }
+            }}); // on its own line
+            mount(BoosterPackCraftNote, {target, props: {craft}});
+            if (foils) {
+                mount(FoilGemsNote, {target, props: {foils}});
+            }
+            if (orders) {
+                mount(BuyOrdersError, {target, props: {orders}});
             }
         }
 
