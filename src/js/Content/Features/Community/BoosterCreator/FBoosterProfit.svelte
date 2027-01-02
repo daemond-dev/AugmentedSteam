@@ -3,7 +3,6 @@
     import GemItemList from "@Content/Features/Community/BoosterCreator/GemItemList.svelte";
     import LoadBar from "@Content/Features/Community/BoosterCreator/LoadBar.svelte";
     import CardValues, {type CardGame, type PricedCard} from "@Content/Modules/Market/CardValues";
-    import SendGems from "@Content/Features/Community/BoosterCreator/SendGems.svelte";
     import CraftPlan from "@Content/Features/Community/BoosterCreator/CraftPlan.svelte";
     import {getAccountLabel, type CraftAccount, type GemBalance} from "@Content/Modules/Market/CraftablePacks";
     import {getPackChecks, getSavedPackData} from "@Content/Features/Community/BoosterCreator/packResults";
@@ -841,28 +840,40 @@
 
 <section aria-labelledby="as-pack-profit">
     <h3 id="as-pack-profit">Profit by booster pack</h3>
-    <fieldset>
-        <legend>Ways to profit</legend>
-        {#each Views as {key, label} (key)}
-            <label><input type="radio" name="as-profit-view" value={key} checked={view === key} onchange={() => pickView(key)}> {label}</label>
-        {/each}
-    </fieldset>
-
-    {#if accounts.length > 0}
-        <label class="account">
-            Account
-            <select bind:value={account} onchange={() => limit = PageSize}>
-                <option value="">All {accounts.length} accounts</option>
-                {#each accounts as {steamId, name}, i (steamId)}
-                    <option value={steamId}>{getAccountLabel({steamId, name})}{i === 0 ? " (signed in)" : ""}</option>
-                {/each}
+    <div class="settings">
+        <label>
+            Ways to profit
+            <select name="as-profit-view" value={view} onchange={e => pickView(e.currentTarget.value as View)}>
+                {#each Views as {key, label} (key)}<option value={key}>{label}</option>{/each}
             </select>
         </label>
-        {#each others as other (other.steamId)}
-            <p class="note seen">{getAccountLabel(other)}'s packs are from {formatAge(other.savedAt, now)}.</p>
-        {/each}
-        <SendGems {accounts} />
-    {/if}
+        {#if accounts.length > 0}
+            <label class="account">
+                Account
+                <select bind:value={account} onchange={() => limit = PageSize}>
+                    <option value="">All {accounts.length} accounts</option>
+                    {#each accounts as {steamId, name}, i (steamId)}
+                        <option value={steamId}>{getAccountLabel({steamId, name})}{i === 0 ? " (signed in)" : ""}</option>
+                    {/each}
+                </select>
+            </label>
+        {/if}
+        {#if sack && (view === "craft" || view === "open")}
+            <label>
+                Gems priced at
+                <select name="as-gem-price" value={basis} onchange={e => gemBasis = e.currentTarget.value as GemBasis}>
+                    {#each GemChoices as {key, label} (key)}
+                        {@const price = getSackPrice(sack, key)}
+                        <option value={key} disabled={price === null}>{label}{price !== null ? `, ${formatAmount(price)} per 1,000` : sack.isBidGone ? ", bid not known" : ", no bids"}</option>
+                    {/each}
+                </select>
+                {#if isSackOld}<span class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}.</span>{/if}
+            </label>
+        {/if}
+    </div>
+    {#each others.filter(({steamId}) => !account || steamId === account) as other (other.steamId)}
+        <p class="note seen">{getAccountLabel(other)}'s packs are from {formatAge(other.savedAt, now)}.</p>
+    {/each}
 
     {#if wasGemsOpened}
         <div hidden={view !== "gems"}>
@@ -900,36 +911,15 @@
         </p>
     </details>
 
-    {#if sack && view !== "flip"}
-        <fieldset class="gem-price">
-            <legend>Gems priced at</legend>
-            {#each GemChoices as {key, label} (key)}
-                {@const price = getSackPrice(sack, key)}
-                <label>
-                    <input type="radio" name="as-gem-price" value={key} checked={basis === key} disabled={price === null} onchange={() => gemBasis = key}>
-                    {label}{price !== null ? `, ${formatAmount(price)} per 1,000` : sack.isBidGone ? ", bid not known" : ", no bids"}
-                </label>
-            {/each}
-        </fieldset>
-        {#if basis === "held" && held}
-            <p class="note gem-note">{getHeldNote()}</p>
-        {/if}
+    {#if sack && basis === "held" && held && view !== "flip"}
+        <p class="note gem-note">{getHeldNote()}</p>
     {/if}
 
     <LoadBar {step} {what} {requests} {leftOut} delay={step?.endsWith("sales") ? SalesDelay : RequestDelay} source="packs" keepSack={step?.endsWith("bids")} {getTasks} {onchange} {onloaded} bind:isLoading
              note={view !== "open" && unchecked.length > 0 && (step === "prices" || step === "gem price") ? "Bids come next." : ""} />
 
-    {#if sack && isSackOld}
-        <p class="note sack-age">Gem price loaded {formatAge(sack.loadedAt, now)}.</p>
-    {/if}
-    {#if repeated > 0}
-        <p class="repeated">
-            {countOf(repeated, "pack")} had a profit{view === "flip" ? " if listed" : ""} on {RepeatChecks} or more of {MaxChecks} checked days.
-        </p>
-    {/if}
-
     {#if view === "craft" && accounts.length > 0 && sack}
-        <CraftPlan rows={allRows} {accounts} {others} {held} {sack} {currency} {now} {step} {basis} isStale={isProfitStale} canSwitch={id => appAccounts?.steamIds.includes(id) ?? false}
+        <CraftPlan rows={allRows} {accounts} shown={account} {others} {held} {sack} {currency} {now} {step} {basis} isStale={isProfitStale} canSwitch={id => appAccounts?.steamIds.includes(id) ?? false}
                    switchTo={(id, appid) => appAccounts?.switchTo(id, appid)} {pick} />
     {/if}
 
@@ -938,7 +928,7 @@
         <label><input type="checkbox" bind:checked={profitableOnly}> Profitable only</label>
         {#if view !== "open"}
             <label>
-                <input type="checkbox" class="before" bind:checked={profitableBefore}> Had a profit before
+                <input type="checkbox" class="before" bind:checked={profitableBefore}> Had a profit before{repeated > 0 ? ` (${repeated})` : ""}
             </label>
         {/if}
         <!-- In place of the column names on a phone -->
@@ -1268,26 +1258,30 @@
         max-width: 640px;
     }
 
-    fieldset {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px 16px;
+    .settings {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+        align-items: start;
+        gap: 8px 16px;
+        max-width: 860px;
         margin: 8px 0 12px;
-        padding: 0;
-        border: 0;
-    }
 
-    legend {
-        margin-bottom: 6px;
-        padding: 0;
-        color: #acb2b8;
-    }
+        & label {
+            display: grid;
+            gap: 4px;
+            min-width: 0;
+            color: #acb2b8;
+        }
 
-    fieldset label {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        cursor: pointer;
+        & select {
+            width: 100%;
+            padding: 6px 8px;
+            border: 1px solid #000000;
+            border-radius: 3px;
+            background: #1b1d22;
+            color: #dfe3e6;
+            font: inherit;
+        }
     }
 
     .bar {
@@ -1307,25 +1301,6 @@
 
     input[type="search"] {
         width: 220px;
-        padding: 6px 8px;
-        border: 1px solid #000000;
-        border-radius: 3px;
-        background: #1b1d22;
-        color: #dfe3e6;
-        font: inherit;
-    }
-
-    .account {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px;
-        margin-bottom: 12px;
-        color: #acb2b8;
-    }
-
-    .account select {
-        max-width: 100%;
         padding: 6px 8px;
         border: 1px solid #000000;
         border-radius: 3px;
@@ -1450,7 +1425,7 @@
         color: #a4d007;
     }
 
-    p.note, .repeated {
+    p.note, .seen {
         margin: 0 0 12px;
     }
 

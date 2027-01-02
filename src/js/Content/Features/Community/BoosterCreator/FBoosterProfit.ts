@@ -1,4 +1,5 @@
 import {mount} from "svelte";
+import SendGems from "@Content/Features/Community/BoosterCreator/SendGems.svelte";
 import self_ from "./FBoosterProfit.svelte";
 import type CBoosterCreator from "@Content/Features/Community/BoosterCreator/CBoosterCreator";
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
@@ -67,6 +68,15 @@ export default class FBoosterProfit extends Feature<CBoosterCreator> {
         const area = document.querySelector(".booster_creator_area");
         if (!area?.parentElement) {
             throw new MountTargetError();
+        }
+        // About the gems named there
+        const status = document.querySelector(".booster_creator_goostatus");
+        if (others.length > 0 && status?.parentElement) {
+            mount(SendGems, {
+                target: status.parentElement,
+                anchor: status.nextSibling ?? undefined,
+                props: {accounts: [{steamId: user.steamId, name}, ...others.map(({steamId, name}) => ({steamId, name}))]}
+            });
         }
         mount(self_, {target: area.parentElement, anchor: area.nextSibling ?? undefined, props: {
             own,
