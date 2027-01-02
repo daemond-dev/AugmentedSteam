@@ -9,6 +9,7 @@
     import getOrderStatus, {formatItemPrice, isFlagged} from "@Content/Features/Community/Market/orderStatus";
     import {getBookKey} from "@Content/Modules/Market/bookItem";
     import CheckButton from "@Content/Features/Community/Market/Components/CheckButton.svelte";
+    import {holdPage} from "@Content/Modules/Context/pageHold";
     import {onMount} from "svelte";
 
     const AgeInterval = 60 * 1000;
@@ -120,7 +121,7 @@
                 refresh();
             }
         };
-        refresh();
+        holdPage(refresh());
         const timer = setTimeout(() => isReady = true, 2000); // without word from the page, there's nothing to wait for
         const ages = setInterval(onvisible, AgeInterval);
         window.addEventListener(OrdersChanged, update);

@@ -1,8 +1,14 @@
 /* Keeps the part of the page that's about to change out of sight until showPage() in pageHold.ts. */
 /* After the delay it shows by itself, also when none of the scripts run. */
-html:not([data-as-shown]) .maincontent {
+html:not([data-as-shown]) :is(.maincontent, #mainContent) {
     visibility: hidden;
     animation: as-show 1ms 2.5s forwards;
+}
+
+/* The newer pages, where the content comes after the header. Their class names change with every version. */
+html:not([data-as-shown]) #CommunityTemplate header ~ div {
+    visibility: hidden;
+    animation: as-show 1ms 2s forwards;
 }
 
 @keyframes as-show {
