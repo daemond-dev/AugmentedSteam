@@ -27,6 +27,8 @@ export default class CardBids {
 
     missing: CardBid[] = $state([]);
     owned: CardBid[] = $state([]);
+    missingLoading: CardBid[]|null = $state.raw(null); // the ones asked for together, until the last one is done
+    ownedLoading: CardBid[]|null = $state.raw(null);
     now: number = $state(Date.now()); // when it was last compared with what's saved
 
     readonly #cards: Map<string, CardBid> = new Map();
@@ -140,12 +142,16 @@ export default class CardBids {
         return loadedAt === null || staleAt === null ? 0 : (this.now - loadedAt) / (staleAt - loadedAt);
     }
 
-    loadMissing(): Promise<void> {
-        return this.#loadAll(this.missingToLoad);
+    async loadMissing(): Promise<void> {
+        this.missingLoading = this.missingToLoad;
+        await this.#loadAll(this.missingLoading);
+        this.missingLoading = null;
     }
 
-    loadOwned(): Promise<void> {
-        return this.#loadAll(this.ownedToLoad);
+    async loadOwned(): Promise<void> {
+        this.ownedLoading = this.ownedToLoad;
+        await this.#loadAll(this.ownedLoading);
+        this.ownedLoading = null;
     }
 
     async #loadAll(cards: CardBid[]): Promise<void> {

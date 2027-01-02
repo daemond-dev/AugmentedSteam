@@ -21,9 +21,27 @@ export function getPauseText({what}: LoadJob): string {
     return `${capitalize(what)} paused. Open the market to go on.`;
 }
 
+/** What went wrong, from an error as it was thrown. Empty for one of our own, its text isn't for the user. */
+function getReason(cause: string): string {
+    const status = /^HTTP (\d+)/.exec(cause)?.[1];
+    if (status) {
+        return `Steam answered with error ${status}.`;
+    }
+    if (cause === "Failed to fetch") {
+        return "Steam couldn't be reached.";
+    }
+    return /^(?:Unsuccessful|Failed to load data|Unexpected|Steam didn't return)/.test(cause) ? "Steam's answer had no data." : "";
+}
+
+/** Between what failed and what to do about it */
+export function addReason(message: string, cause: string|null|undefined): string {
+    const reason = getReason(cause ?? "");
+    return !reason || message.includes(reason) ? message : message.replace(/ (?=(?:Wait a minute|Try again)\b)/, ` ${reason} `);
+}
+
 export function getEndText({verb, what, count, end}: LoadJob): string {
     return end?.reason === "failed"
-        ? `Couldn't ${verb} ${count === 1 ? "the" : "all"} ${what}. Wait a minute, then try again.`
+        ? addReason(`Couldn't ${verb} ${count === 1 ? "the" : "all"} ${what}. Wait a minute, then try again.`, end.cause)
         : `${capitalize(what)} ${verb === "check" ? "checked" : "loaded"}.`;
 }
 

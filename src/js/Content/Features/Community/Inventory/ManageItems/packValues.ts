@@ -1,5 +1,5 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
-import getCardAverage, {getMiddle} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import getCardAverage, {getOpenedPack, type OpenedPack} from "@Content/Features/Community/BoosterCreator/cardAverage";
 import {countCopies} from "@Content/Features/Community/Inventory/ManageItems/itemList";
 import getOldest from "@Content/Features/Community/Inventory/ManageItems/oldest";
 import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
@@ -39,7 +39,7 @@ export interface OwnedPack {
 
     open: { // undefined when the cards aren't loaded, null when none are for sale
         received: number, // three average cards
-        typical: number, // three cards of the middle price
+        oneCard: OpenedPack["oneCard"],
         listed: number, // different cards
         setSize: number|null,
         thin: number
@@ -56,8 +56,7 @@ export interface OwnedPack {
         cardSales: number|null // the oldest
     },
 
-    best: PackOption|null, // null when that isn't certain, or when two bring the same
-    isFromHighCard: boolean // opening brings the most, but not with cards of the middle price
+    best: PackOption|null // null when that isn't certain, or when two bring the same
 }
 
 function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: SavedMarket, setSizes: ReadonlyMap<number, number>): OwnedPack {
@@ -65,7 +64,7 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
     const pack: OwnedPack = {
         item, copies: countCopies(item), sellable: countCopies(item, {marketableOnly: true}), ownedCards: 0,
         bid: undefined, outdatedBidAt: null, listing: undefined, soldLong: null, usual: null, listReceived: null, listLimit: null,
-        open: undefined, checkable: [], cardSales: [], best: null, isFromHighCard: false,
+        open: undefined, checkable: [], cardSales: [], best: null,
         listingStaleAt: null,
         loadedAt: {bid: null, listing: null, sales: null, cards: null, cardSales: null}
     };
@@ -107,13 +106,12 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
     const average = getCardAverage(game?.cards ?? [], recent);
     let cardSales: string[] = [];
     if (game) {
-        const middle = getMiddle(game.cards.map(({price}) => price));
         cardSales = average?.checked ?? [];
         pack.loadedAt.cards = game.loadedAt;
         pack.loadedAt.cardSales = getOldest(cardSales.map(hash => recent[hash]!.loadedAt));
         pack.open = average && {
             received: Math.round(average.average * CardsPerBooster),
-            typical: getReceived(middle) * CardsPerBooster,
+            oneCard: null,
             listed: average.listed,
             setSize: setSizes.get(appid) ?? null,
             thin: average.thin
@@ -138,6 +136,9 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
     }
     const selling = Math.max(0, ...options.map(([, amount]) => amount));
     if (pack.open) {
+        // It could still bring as much as the lowest listing
+        const {received, oneCard} = getOpenedPack(average!, Math.max(selling, (pack.listLimit ?? 0) * copies, bidLimit) / copies);
+        pack.open = {...pack.open, received, oneCard};
         options.push(["open", pack.open.received * copies]);
     }
     options.sort((a, b) => b[1] - a[1]);
@@ -154,7 +155,6 @@ function getPack(item: InventoryItem, {bids, packs, cards, recent, ownOrders}: S
         && (first?.[0] !== "open" || Math.round(average!.lowest * CardsPerBooster) * copies <= next);
     if (first && next > 0 && first[1] > next && first[1] >= mostFromBid && pack.open !== undefined && !canCardsChangeIt) {
         pack.best = first[0];
-        pack.isFromHighCard = first[0] === "open" && pack.open!.typical * copies <= next;
     }
     return pack;
 }

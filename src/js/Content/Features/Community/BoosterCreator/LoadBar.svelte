@@ -1,6 +1,22 @@
+<script lang="ts" module>
+    import type {LoadTask} from "@Content/Modules/LoadJobs/types";
+
+    /** What can be loaded when nothing has to be: numbers over an hour old that are still good enough, and the ones that failed */
+    export interface Update {
+        target: string, // on the button, like "24 packs in this list". Empty when only failed ones are left.
+        what: string, // in the progress, like "newer prices and sales"
+        oldest: number|null, // when that one was loaded
+        failed?: string, // like "the sales of 2 cards"
+        tasks: LoadTask[],
+        keepSack?: boolean,
+        games?: number
+    }
+</script>
+
 <script lang="ts">
     import JobFollower from "@Content/Modules/LoadJobs/JobFollower.svelte";
-    import type {LoadSource, LoadTask} from "@Content/Modules/LoadJobs/types";
+    import {getDelay, type LoadJob, type LoadSource} from "@Content/Modules/LoadJobs/types";
+    import {formatAge} from "@Content/Modules/Market/age";
     import SteamQueue, {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import {onMount, untrack} from "svelte";
 
@@ -16,22 +32,44 @@
         games?: number, // shown as the progress, when nobody knows how many requests it takes
         prepare?: (signal: AbortSignal) => Promise<boolean>, // before those, false when it can't go on
         keepSack?: boolean,
+        update?: Update|null, // what can be loaded again when nothing is left
         onchange?: (skipped: string[]) => Promise<void>, // there's more to show. With the items whose sales failed to load.
         onloaded: () => Promise<void>, // also after it was stopped or failed
+        getGame?: (appid: number) => string|undefined, // its name, for an error about one card
         getError?: (e: unknown) => string|null, // its own message for some errors
         isLoading?: boolean
     }
 
-    let { step, what = step ?? "", requests, delay, note = "", leftOut = "", source, getTasks, games, prepare, keepSack = false, onchange, onloaded, getError, isLoading = $bindable(false) }: Props = $props();
+    let { step, what = step ?? "", requests, delay, note = "", leftOut = "", source, getTasks, games, prepare, keepSack = false, update = null, onchange, onloaded, getGame, getError, isLoading = $bindable(false) }: Props = $props();
 
     let hasLoaded: boolean = $state(false); // since the page was opened
     let rest: HTMLElement|undefined = $state();
     let hadFocus = false;
     let limitedUntil: number|null = $state(null); // saved, so it's still known after a reload
 
-    const duration = $derived.by(() => {
-        const minutes = Math.round(requests * delay / 60_000);
-        return minutes < 2 ? "" : `, about ${minutes} minutes`;
+    function getCount(requests: number, time: number): string {
+        const minutes = Math.round(time / 60_000);
+        return `(${requests.toLocaleString("en-US")} ${requests === 1 ? "request" : "requests"}${minutes < 2 ? "" : `, about ${minutes} minutes`})`;
+    }
+
+    const canUpdate = $derived(!step && update !== null && update.tasks.length > 0);
+
+    /** At the end of a load that got everything else */
+    function getSkippedError(job: LoadJob|null): string|null {
+        if (!job || job.next < job.count || job.skipped.length === 0) {
+            return null;
+        }
+        const [hash = ""] = job.skipped;
+        const name = hash.replace(/^\d+-/, "");
+        const game = getGame?.(parseInt(hash));
+        const items = job.skipped.length > 1 ? `${job.skipped.length} items` : game && !name.includes(game) ? `${name} from ${game}` : name;
+        return `Couldn't load the ${source === "gemItems" ? "gem value" : "sales"} of ${items}. Wait a minute, then try again.`;
+    }
+
+    const restText = $derived.by(() => {
+        const {failed, oldest} = canUpdate ? update! : {};
+        const age = oldest ? `Oldest numbers from ${formatAge(oldest, Date.now())}.` : "";
+        return failed ? `All loaded except ${failed}. ${age}`.trim() : age || `All loaded${hasLoaded ? " just now" : ""}.`;
     });
 
     const follower = new JobFollower({
@@ -42,7 +80,7 @@
             await refresh();
             await onloaded();
         },
-        getFailure: (e, job) => getError?.(e) ?? `Couldn't load ${requests === 1 ? "the" : "all"} ${job?.what ?? step}. Wait a minute, then try again.`
+        getFailure: (e, job) => getError?.(e) ?? getSkippedError(job) ?? `Couldn't load ${requests === 1 ? "the" : "all"} ${job?.what ?? step}. Wait a minute, then try again.`
     });
 
     $effect(() => {
@@ -58,12 +96,15 @@
                 {source, what: current, keepSack, ...games ? {games: {left: games, total: games}} : {}},
                 () => getTasks(current), prepare
             );
+        } else if (canUpdate) {
+            const {what, tasks, keepSack, games} = update!;
+            follower.start({source, what, keepSack, ...games ? {games: {left: games, total: games}} : {}}, () => tasks, prepare);
         }
     }
 
     // The button is gone when nothing is left, the keyboard goes on from the text in its place
     $effect.pre(() => {
-        if (!isLoading && !step) {
+        if (!isLoading && !step && !canUpdate) {
             hadFocus = Boolean(document.activeElement?.closest(".as-load-button"));
         }
     });
@@ -95,19 +136,22 @@
 
 
 <div class="bar" {@attach follower.control}>
+    {#if !isLoading && !step}
+        <span class="rest" tabindex="-1" bind:this={rest}>{restText}</span>
+    {/if}
     <!-- One button for all steps, the keyboard focus would be lost if it was replaced -->
-    {#if isLoading || step}
-        <button type="button" class="as-load-button btn_medium {isLoading ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}" {onclick}>
+    {#if isLoading || step || canUpdate}
+        <button type="button" class="as-load-button btn_medium {isLoading || !step ? "btn_grey_grey" : "btn_darkblue_white_innerfade"}" {onclick}>
             <span>
                 {#if isLoading}
                     Stop
+                {:else if step}
+                    Load {what} {getCount(requests, requests * delay)}
                 {:else}
-                    Load {what} ({requests.toLocaleString("en-US")} {requests === 1 ? "request" : "requests"}{duration})
+                    {update!.target ? `Update ${update!.target}` : "Try again"} {getCount(update!.tasks.length, update!.tasks.reduce((sum, task) => sum + getDelay(task), 0))}
                 {/if}
             </span>
         </button>
-    {:else}
-        <span class="rest" tabindex="-1" bind:this={rest}>All loaded{hasLoaded ? " just now" : ""}.</span>
     {/if}
     <span role="status">
         {#if follower.progress}

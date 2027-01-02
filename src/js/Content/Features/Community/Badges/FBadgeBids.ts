@@ -25,7 +25,7 @@ import {OrderMaxAge} from "@Content/Modules/Market/MarketBids";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import Purchases from "@Content/Modules/Market/Purchases";
 import {isStale, ListAge, StaleAges} from "@Content/Modules/Market/age";
-import {getStaleAges, type GetStaleAge} from "@Content/Modules/Market/marketSpeed";
+import {getSalesRates, getStaleAges, type GetStaleAge} from "@Content/Modules/Market/marketSpeed";
 import checkOrder from "@Content/Modules/Market/orderCheck";
 import {getCurrentItems, type CurrentItems} from "@Content/Modules/Market/savedMarket";
 import LocalStorage from "@Core/Storage/LocalStorage";
@@ -139,7 +139,7 @@ export default class FBadgeBids extends Feature<CBadges> {
         const [latest, ordersAt] = await Promise.all([BuyOrders.getLatest(steamId), BuyOrders.getLoadedAt(steamId)]);
         const isCurrent = useLatest ? latest !== null : await BuyOrders.getSaved(steamId, ListAge) !== null;
         await this.context.levelsSaved; // the ones on this page tell which badges were made since the items were loaded
-        const [levels, inventory, getItem, names, markets, sales, others, prices, visits, purchases, getStaleAge] = await Promise.all([
+        const [levels, inventory, getItem, names, markets, sales, others, prices, visits, purchases, getStaleAge, getRate] = await Promise.all([
             BadgeLevels.getSaved(steamId),
             this.#getInventory(steamId),
             getCurrentItems(CommunityAppid),
@@ -150,7 +150,8 @@ export default class FBadgeBids extends Feature<CBadges> {
             CardValues.getKept(),
             BadgeVisits.getAll(steamId),
             Purchases.get(steamId),
-            getStaleAges(CommunityAppid)
+            getStaleAges(CommunityAppid),
+            getSalesRates(CommunityAppid)
         ]);
         const items = inventory && this.#groupByGame(inventory.items.filter(isNormalCard), ({hash}) => parseInt(hash));
         const allCards = inventory && this.#groupByGame(inventory.items.filter(({type}) => type === ItemType.TradingCard), ({hash}) => parseInt(hash));
@@ -246,7 +247,7 @@ export default class FBadgeBids extends Feature<CBadges> {
                 // A finished badge without cards costs as much as the whole set. Only bids say that the user wants it again.
                 const isWanted = isUnfinished(row) || result !== null;
                 if (isWanted) {
-                    cost = getBadgeCost(cards, price ?? null, hash => this.#getPrice(getItem(hash).listing), getStaleAge, names[appid] ?? [], now);
+                    cost = getBadgeCost(cards, price ?? null, hash => this.#getPrice(getItem(hash).listing), getStaleAge, hash => getItem(hash).bid, getRate, names[appid] ?? [], now);
                 }
                 const isPriced = isWanted && cards.missing > 0 && canPrice(cards, now);
                 const costAt = cost?.loadedAt ?? price?.loadedAt ?? null;

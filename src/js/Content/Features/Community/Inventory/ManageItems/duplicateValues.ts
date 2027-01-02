@@ -11,6 +11,7 @@ import {getCurrent} from "@Content/Modules/Market/bidPrice";
 import {canBeBid} from "@Content/Modules/Market/OwnAccounts";
 import {getReceived} from "@Content/Modules/Market/profit";
 import {MaxLevel} from "@Content/Modules/Community/BadgeLevels";
+import getSmartCost from "@Content/Modules/Market/smartCost";
 import type {SavedMarket} from "@Content/Modules/Market/savedMarket";
 import {MinSales} from "@Content/Modules/Market/SoldCounts";
 
@@ -53,7 +54,8 @@ export interface SetValue {
     cards: number, // how many of them can be sold
     missing: number, // different cards
     missingListed: number, // the ones that are for sale
-    missingCost: number,
+    missingCost: number, // see getSmartCost
+    hasSmartBids: boolean,
     loadedAt: number // the oldest number
 }
 
@@ -221,13 +223,23 @@ export function getSetValue(
     if (held.length === 0 || missing.length > setSize - owned.size) {
         return null;
     }
+    // The names of cards nobody sells aren't known here
+    const smart = missing.length < setSize - owned.size ? null : getSmartCost(missing.map(({hash, price}) => {
+        const {bid, listing} = getCurrent(market.bids[hash], market.prices[hash], null);
+        return {
+            bid,
+            listing: listing && (listing.loadedAt ?? Infinity) >= game.loadedAt ? listing : {price, loadedAt: game.loadedAt},
+            salesPerDay: market.getRate(hash)
+        };
+    }), Date.now());
     return {
         received: held.reduce((sum, {received}) => sum + received, 0),
         isSure: held.every(({isSure}) => isSure),
         cards: held.length,
         missing: setSize - owned.size,
         missingListed: missing.length,
-        missingCost: missing.reduce((sum, {price}) => sum + price, 0),
-        loadedAt: getOldest([game.loadedAt, ...held.map(({loadedAt}) => loadedAt)])!
+        missingCost: smart?.amount ?? missing.reduce((sum, {price}) => sum + price, 0),
+        hasSmartBids: smart !== null,
+        loadedAt: getOldest([game.loadedAt, smart?.loadedAt, ...held.map(({loadedAt}) => loadedAt)])!
     };
 }

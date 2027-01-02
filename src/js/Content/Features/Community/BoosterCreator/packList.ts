@@ -1,5 +1,5 @@
 import type {BoosterData} from "@Content/Features/Community/BoosterCreator/FShowGemsCost";
-import getCardAverage, {FewListings, type CardAverage} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import getCardAverage, {FewListings, getOpenedPack, type CardAverage, type OpenedPack} from "@Content/Features/Community/BoosterCreator/cardAverage";
 import {isOld, ListAge, StaleAges} from "@Content/Modules/Market/age";
 import {getBidPrice, getCurrent, getStep} from "@Content/Modules/Market/bidPrice";
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
@@ -55,6 +55,7 @@ export interface PackRow extends Pack {
     cardSalesAt: number|null, // when the oldest sales that count for the cards were loaded
     openReceived: number|null, // from three average cards
     openProfit: number|null,
+    oneCard: OpenedPack["oneCard"],
     isListed: boolean,
     forSale: number|null, // copies, this and the ones below are null when they aren't loaded
     wanted: number|null,
@@ -243,7 +244,7 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
         listingAt: lowest?.loadedAt ?? null,
         listingStaleAt: (lowest?.isFromBid ? bid?.listingStaleAt : price?.staleAt) ?? null,
         isListingFromBid: lowest?.isFromBid ?? false,
-        hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], staleCardSales: [], cardSalesAt: null, openReceived: null, openProfit: null, isListed: false, potential: 0, status: "unknown",
+        hasCards: cards.has(pack.appid), cards: null, cardsToCheck: [], staleCardSales: [], cardSalesAt: null, openReceived: null, openProfit: null, oneCard: null, isListed: false, potential: 0, status: "unknown",
         forSale: lowest?.forSale ?? null,
         wanted: bid?.wanted ?? null,
         sold: sold[hash] ?? null,
@@ -356,19 +357,22 @@ function getRow(pack: Pack, {prices, bids, sold, recent, cards, notFound, isOpen
     if (row.cards && forOrder) {
         const times = row.cards.checked.map(hash => recent[hash]?.loadedAt).filter(time => time !== undefined);
         row.cardSalesAt = times.length > 0 ? Math.min(...times) : null;
-        row.openReceived = Math.round(row.cards.average * CardsPerBooster);
-        row.openProfit = row.openReceived - row.openCost;
+        const opened = getOpenedPack(row.cards, row.openCost);
+        row.openReceived = opened.received;
+        row.openProfit = opened.received - row.openCost;
+        row.oneCard = opened.oneCard;
         if (Math.round(row.cards.highest * CardsPerBooster) > row.openCost) {
             addCardSales(row.cards);
         }
         // A buy order is a third way to a pack. One step under what the cards bring, so that something is left.
+        // By the same rule as opening it, a bid has to pay without the dearest card.
         const step = getStep(sack.currency);
         const getLimit = (average: number) => {
             const limit = Math.floor(average * CardsPerBooster / step) * step - step;
             return limit >= getBidPrice({...sack, amount: 0}, "lowest") ? limit : null; // Steam takes no orders under that
         };
-        row.openBidLimit = getLimit(forOrder.average);
-        row.openBidMost = forOrder.unchecked.length > 0 ? getLimit(forOrder.highest) : null;
+        row.openBidLimit = getLimit(forOrder.dearest?.average ?? forOrder.average);
+        row.openBidMost = forOrder.unchecked.length > 0 ? getLimit(forOrder.highestForBid) : null;
     }
     if (bid && !isUnsure) {
         row.openBid = bid.amount;

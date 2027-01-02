@@ -16,7 +16,7 @@
     {#if value.missing > 0}
         <span>
             {#if value.missingListed > 0}
-                {value.missingListed} missing {value.missingListed === 1 ? "card" : "cards"}: {formatCardsPrice(value.missingCost / 100, value.missingListed)}{unlisted > 0 ? ` · ${unlisted} not for sale` : ""}
+                {value.missingListed} missing {value.missingListed === 1 ? "card" : "cards"}: {formatCardsPrice(value.missingCost / 100, value.missingListed)}{value.hasSmartBids ? " with smart bids" : ""}{unlisted > 0 ? ` · ${unlisted} not for sale` : ""}
             {:else}
                 {unlisted} missing {unlisted === 1 ? "card isn't" : "cards aren't"} for sale.
             {/if}

@@ -48,7 +48,7 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
             await ItemPrices.loadPacks(task.packs, options);
             return {isDone: true};
         case "sales":
-            await SoldCounts.loadRecent(CommunityAppid, task.hash, options);
+            await SoldCounts.loadRecent(CommunityAppid, task.hash, {...options, newerThan: task.newerThan});
             return {isDone: true};
         case "cards":
             return getSearchResult(await CardValues.loadPage(task.games, job.pages, options));

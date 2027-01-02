@@ -1,11 +1,13 @@
 <script lang="ts">
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+    import {CardsPerBooster} from "@Content/Modules/Market/GemCosts";
     import GameMarkets from "@Content/Modules/Market/GameMarkets";
     import ItemPrices from "@Content/Modules/Market/ItemPrices";
-    import MarketBids, {ItemNotFoundError, type KeptBid, type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import MarketBids, {ItemNotFoundError, type KeptBid, type KeptSack, type TMarketBid} from "@Content/Modules/Market/MarketBids";
     import {getCurrent, type CurrentItem} from "@Content/Modules/Market/bidPrice";
     import MarketStatus from "@Content/Modules/Market/MarketStatus";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
+    import {getGemsCost, getSackPrice} from "@Content/Modules/Market/profit";
     import SoldCounts, {type RecentSales} from "@Content/Modules/Market/SoldCounts";
     import {formatAge, getDaysSince, getLongGap, isOld} from "@Content/Modules/Market/age";
     import {getLoadError} from "@Content/Modules/Market/loadError";
@@ -30,6 +32,7 @@
     let listing: CurrentItem["listing"] = $state.raw(null); // can be newer than the bid
     let sold: number|null = $state(null);
     let recent = $state.raw<RecentSales|null>(null); // only what the list loaded, this panel doesn't ask for it
+    let sack = $state.raw<KeptSack|null>(null); // what's saved, the list below loads it
     let isMissing: boolean = $state(false);
     let isClosed: boolean = $state(false);
     let error: string|null = $state(null);
@@ -39,6 +42,19 @@
     const link = $derived(getMarketUrl(pack?.appid ?? 0, hash, isMissing));
 
     const isBidStale = $derived(bid?.staleAt !== undefined && bid.staleAt <= Date.now()); // the bid is read again every minute
+
+    /** In gems and at the lowest listing for a sack, like the button on badge pages */
+    const craft = $derived.by(() => {
+        if (!pack) {
+            return null;
+        }
+        const sackPrice = sack && getSackPrice(sack, "listing");
+        const [gems, perCard] = [pack.gems, pack.gems / CardsPerBooster].map(gems => Math.round(gems).toLocaleString("en-US"));
+        return {
+            price: sack && sackPrice !== null ? format(getGemsCost(pack.gems, sackPrice), sack.currency) : null,
+            gems: `${gems} gems · ${perCard}/card`
+        };
+    });
 
     function format(amount: number, currency: string): string {
         return formatPackPrice(amount / 100, currency);
@@ -154,6 +170,10 @@
         return needsBid ? `${count} or ${count + 1} requests` : "1 request";
     });
 
+    async function loadSack(): Promise<void> {
+        sack = await MarketBids.getKeptSack();
+    }
+
     async function load(selected: Pack|null, delay: number, isAsked: boolean = false): Promise<void> {
         abort?.abort();
         const {signal} = abort = new AbortController();
@@ -172,6 +192,7 @@
             return;
         }
 
+        loadSack().catch(e => console.error(e));
         try {
             await loadAll(selected, delay, isAsked, signal);
         } catch (e) {
@@ -194,6 +215,9 @@
     /** The list could have loaded this pack, and prices expire. Sends nothing. */
     async function refresh(): Promise<void> {
         const selected = pack;
+        if (selected) {
+            await loadSack();
+        }
         if (!selected || isLoading || document.visibilityState !== "visible") {
             return;
         }
@@ -262,12 +286,20 @@
             <a href={link} target="_blank">{isMissing ? "Search the market for this game" : "View on the market"}</a>
             <a href={getBadgeUrl(pack.appid)} target="_blank">View badge</a>
         </div>
-        {#if isMissing}
-            <p>This pack wasn't found on the market. The game may have been renamed.</p>
-        {:else if isClosed}
-            <p>This pack can no longer be bought or sold on the market.</p>
-        {:else}
-            <dl>
+        <dl>
+            {#if craft}
+                <dt>Cost to craft</dt>
+                <dd>
+                    {#if craft.price}
+                        {craft.price}
+                        <span>{craft.gems}</span>
+                        {@render age(sack?.loadedAt)}
+                    {:else}
+                        {craft.gems}
+                    {/if}
+                </dd>
+            {/if}
+            {#if !isMissing && !isClosed}
                 <dt>Lowest price</dt>
                 <dd>
                     {#if listing}
@@ -310,10 +342,14 @@
                         {@render age(recent.loadedAt)}
                     </dd>
                 {/if}
-            </dl>
-            {#if isSameLoad && isOld(bid?.loadedAt, Date.now())}
-                <p>Price and bid loaded {formatAge(bid!.loadedAt!, Date.now())}.</p>
             {/if}
+        </dl>
+        {#if isMissing}
+            <p>This pack wasn't found on the market. The game may have been renamed.</p>
+        {:else if isClosed}
+            <p>This pack can no longer be bought or sold on the market.</p>
+        {:else if isSameLoad && isOld(bid?.loadedAt, Date.now())}
+            <p>Price and bid loaded {formatAge(bid!.loadedAt!, Date.now())}.</p>
         {/if}
         {#if error}
             <p role="alert">{error}</p>
