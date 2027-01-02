@@ -82,18 +82,31 @@ export default class CBadges extends Context {
     }
 
     async #loadPage(url: URL): Promise<LoadedPage> {
-        const page = await SteamQueue.run(async () => {
+        const loaded = await SteamQueue.run(async () => {
             const loadedAt = Date.now();
             return {text: await RequestData.getText(url), loadedAt};
         }, {delay: BulkDelay});
+        const dom = HTML.toDom(loaded.text);
+        this.saveLevels(dom);
+        const page = this.#clean(loaded, dom);
         SavedPages.add(url.href, page).catch(e => console.error(e));
-        this.saveLevels(HTML.toDom(page.text));
         return page;
+    }
+
+    #clean(page: LoadedPage, dom: DocumentFragment): LoadedPage {
+        const sheet = dom.querySelector(".badges_sheet");
+        return sheet ? {text: sheet.outerHTML, loadedAt: page.loadedAt, isClean: true} : page;
     }
 
     async #getSavedPage(url: URL): Promise<LoadedPage|null> {
         try {
-            return await SavedPages.get(url.href);
+            const saved = await SavedPages.get(url.href);
+            if (!saved || saved.isClean) {
+                return saved;
+            }
+            const page = this.#clean(saved, HTML.toDom(saved.text));
+            SavedPages.add(url.href, page).catch(e => console.error(e));
+            return page;
         } catch (e) {
             console.error(e);
             return null;
@@ -168,9 +181,10 @@ export default class CBadges extends Context {
             return;
         }
         const added: Array<[number, DocumentFragment]> = [];
+        const known = this.#getKnown();
         for (const [p, {page, dom}] of found) {
             this.#pages.set(p, page);
-            added.push([p, dom ?? await this.#parse(page)]);
+            added.push([p, dom ?? await this.#parse(page, known)]);
         }
         this.#saveOwnPage();
         await this.#append(sheet, added, isComplete);
@@ -207,6 +221,7 @@ export default class CBadges extends Context {
     }> {
         const canStop = onlyUnfinished && this.#isUnfinishedFirst;
         const found: Map<number, {page: LoadedPage, dom: DocumentFragment|null}> = new Map();
+        const known = canStop ? this.#getKnown() : undefined;
         let missing = 0;
         for (let p = 1; p <= this.#pageCount; p++) {
             if (p === this.#currentPage || this.#addedPages.has(p)) {
@@ -217,7 +232,7 @@ export default class CBadges extends Context {
                 missing++;
                 continue;
             }
-            const dom = canStop ? await this.#parse(page) : null;
+            const dom = canStop ? await this.#parse(page, known) : null;
             found.set(p, {page, dom});
             if (dom && !Array.from(dom.querySelectorAll<HTMLElement>(".badge_row")).some(isUnfinished)) {
                 return {found, missing, isComplete: false}; // the load ends here too
@@ -246,11 +261,12 @@ export default class CBadges extends Context {
         const own = await this.#getSavedPage(this.#getPageUrl(this.#currentPage));
         this.#before = own && {page: own, badges: new Set(badges)};
         const added: Array<[number, DocumentFragment]> = [];
+        const known = this.#getKnown();
         for (const p of pages) {
             const page = await this.#getSavedPage(this.#getPageUrl(p));
             if (page) {
                 this.#pages.set(p, page);
-                added.push([p, await this.#parse(page)]);
+                added.push([p, await this.#parse(page, known)]);
             }
         }
         if (added.length < pages.length) {
@@ -260,10 +276,17 @@ export default class CBadges extends Context {
         await this.#append(sheet, added, isComplete);
     }
 
-    /** With what the badge pages said since this one was loaded */
-    async #parse({text, loadedAt}: LoadedPage): Promise<DocumentFragment> {
-        const [visits, levels] = await Promise.all([BadgeVisits.getAll(this.user.steamId), BadgeLevels.getSaved(this.user.steamId)]);
-        const dom = HTML.toDom(text);
+    #getKnown() {
+        return Promise.all([BadgeVisits.getAll(this.user.steamId), BadgeLevels.getSaved(this.user.steamId)]);
+    }
+
+    /**
+     * With what the badge pages said since this one was loaded
+     * @param known For more than one page, so that it's read once
+     */
+    async #parse({text, loadedAt, isClean}: LoadedPage, known = this.#getKnown()): Promise<DocumentFragment> {
+        const [visits, levels] = await known;
+        const dom = isClean ? HTML.fromClean(text) : HTML.toDom(text);
         for (const row of dom.querySelectorAll<HTMLElement>(".badge_row")) {
             this.#rowTimes.set(row, loadedAt);
             const key = getBadgeKey(row);

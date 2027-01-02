@@ -6,6 +6,7 @@ const KeepTime = 5000; // what's shown on the badges comes in after the page
 const UserEvents = ["wheel", "touchstart", "pointerdown", "keydown"];
 const CacheName = "as-badge-pages";
 const TimeHeader = "x-loaded-at";
+const CleanHeader = "x-clean";
 
 export type BadgeOrder = "outbid"|"cost"|"drops"|"remain";
 
@@ -34,7 +35,8 @@ export interface BadgeCostsLoad {
 
 export interface LoadedPage {
     text: string,
-    loadedAt: number
+    loadedAt: number,
+    isClean?: boolean // only the badges, and nothing has to be taken out of them anymore
 }
 
 function getKey(): string {
@@ -141,15 +143,15 @@ export function keepInPlace({badge, offset}: {badge: string, offset: number}): v
 /** The other pages of the list, so going back to it doesn't ask Steam for them again. They're too big for the session storage. */
 export class SavedPages {
 
-    static async add(url: string, {text, loadedAt}: LoadedPage): Promise<void> {
+    static async add(url: string, {text, loadedAt, isClean = false}: LoadedPage): Promise<void> {
         const cache = await caches.open(CacheName);
-        await cache.put(url, new Response(text, {headers: {[TimeHeader]: String(loadedAt)}}));
+        await cache.put(url, new Response(text, {headers: {[TimeHeader]: String(loadedAt), ...isClean ? {[CleanHeader]: "1"} : {}}}));
     }
 
     static async get(url: string): Promise<LoadedPage|null> {
         const response = await (await caches.open(CacheName)).match(url);
         const loadedAt = Number(response?.headers.get(TimeHeader));
-        return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt} : null;
+        return response && Date.now() - loadedAt < MaxAge ? {text: await response.text(), loadedAt, isClean: response.headers.has(CleanHeader)} : null;
     }
 
     /** Whether get() has all of them, new enough to show as they are */
