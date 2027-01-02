@@ -25,12 +25,8 @@ export type LoadTask = {
     checksStatus?: boolean, // the same, but only when nobody sells it
     rememberMissing?: boolean
 }|{
-    type: "status", // whether it can be sold
-    hash: string
-}|{
-    type: "cardStatus", // the same for a game, when the name of its pack isn't known. A card on its badge page answers it.
-    appid: number,
-    url: string
+    type: "markets", // whether each game's cards can still be sold. One search finds the open ones, the rest take a request each.
+    games: Array<{appid: number, hash: string, url: string}> // the hash of its pack, the page of its badge
 }|{
     type: "sales",
     hash: string

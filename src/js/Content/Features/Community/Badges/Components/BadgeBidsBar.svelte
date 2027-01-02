@@ -274,8 +274,10 @@
         if (hasUnmatched && canLoadItems) {
             add(getLoadItemsText(summary.itemRequests), summary.itemRequests ?? 1, loadAllItems);
         }
-        const markets = loads.markets?.tasks.length ?? 0;
-        add(getButtonText(loads.markets?.text ?? "", markets), markets, checkMarkets);
+        if (loads.markets) {
+            const {text, requests, isAtLeast} = loads.markets;
+            add(getButtonText(text, requests).replace("(", isAtLeast ? "(at least " : "("), requests, checkMarkets);
+        }
         return list;
     });
 
@@ -293,7 +295,7 @@
 
     const dueText = $derived.by(() => {
         const requests = due.reduce((sum, load) => sum + load.requests, 0);
-        const isRough = !summary?.isCurrent || (hasUnmatched && canLoadItems); // what those need after it isn't known yet
+        const isRough = !summary?.isCurrent || (hasUnmatched && canLoadItems) || loads.markets?.isAtLeast; // what those need after it isn't known yet
         return getButtonText("Update bids and costs", requests).replace("(", isRough ? "(about " : "(");
     });
     const menu = $derived(due.length > 1 ? [...due, ...optional] : optional);

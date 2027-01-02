@@ -7,6 +7,7 @@ import HTML from "@Core/Html/Html";
 import {isOld} from "@Content/Modules/Market/age";
 import CardValues, {type CardPages} from "@Content/Modules/Market/CardValues";
 import CardNames from "@Content/Modules/Market/CardNames";
+import GameMarkets from "@Content/Modules/Market/GameMarkets";
 import GemItems from "@Content/Modules/Market/GemItems";
 import {SackHash} from "@Content/Modules/Market/sackHash";
 import ItemPrices from "@Content/Modules/Market/ItemPrices";
@@ -51,18 +52,7 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
             return {isDone: true};
         case "cards":
             return getSearchResult(await CardValues.loadPage(task.games, job.pages, options));
-        case "status":
-            await loadStatus(task.hash, options);
-            return {isDone: true};
-        case "cardStatus": {
-            const hash = job.hash ?? (await CardNames.getSaved())[task.appid]?.[0];
-            if (!hash) {
-                const found = await loadCardHash(task, options);
-                return found ? {isDone: false, hash: found} : {isDone: true};
-            }
-            await loadStatus(hash, options);
-            return {isDone: true};
-        }
+        case "markets": return checkMarkets(task, job, options);
         case "prices":
             return getSearchResult(await ItemPrices.loadPage(task.search, job.pages, options));
         case "ownSack":
@@ -90,6 +80,46 @@ export default async function runTask(task: LoadTask, job: LoadJob, options: Run
     }
 }
 
+/** The start is 0 for the search and then the number of the game, from 1 */
+async function checkMarkets({games}: LoadTask & {type: "markets"}, {start, hash: card}: LoadJob, options: RunOptions): Promise<TaskResult> {
+    const packs = await ItemPrices.getSavedPacks();
+    if (start === 0 && games.some(({appid}) => !packs.has(appid))) {
+        await ItemPrices.loadPacks(games, options);
+        return goOn(1);
+    }
+
+    for (let number = Math.max(start, 1); number <= games.length; number++) {
+        const {appid, hash, url} = games[number - 1]!;
+        if (!await isOpenQuestion(appid)) {
+            continue;
+        }
+        if (!(await MarketBids.getAllMissing(CommunityAppid)).has(hash)) {
+            await loadStatus(hash, options);
+            return goOn(number); // comes back for a card when Steam doesn't know this name
+        }
+        // Packs of renamed games keep the old name, a card's name is current
+        const name = (number === start && card) || (await CardNames.getSaved())[appid]?.[0];
+        if (!name) {
+            const found = await loadCardHash({appid, url}, options);
+            return found ? {...await goOn(number), isDone: false, hash: found} : goOn(number + 1);
+        }
+        await loadStatus(name, options);
+        return goOn(number + 1);
+    }
+    return {isDone: true};
+
+    /** Nobody sells its packs and nothing says whether that's because of a closed market */
+    async function isOpenQuestion(appid: number): Promise<boolean> {
+        return (await ItemPrices.getSavedPacks()).get(appid)?.value === null && !(await GameMarkets.getSaved()).has(appid);
+    }
+
+    async function goOn(next: number): Promise<TaskResult> {
+        const open = await Promise.all(games.slice(next - 1).map(({appid}) => isOpenQuestion(appid)));
+        const more = open.filter(Boolean).length;
+        return {isDone: more === 0, start: next, more};
+    }
+}
+
 async function loadStatus(hash: string, options: RunOptions): Promise<void> {
     await MarketStatus.getSavedOrFetch(CommunityAppid, hash, options).catch(e => {
         if (!(e instanceof ItemNotFoundError)) { // renamed games' packs keep their old name
@@ -99,7 +129,7 @@ async function loadStatus(hash: string, options: RunOptions): Promise<void> {
 }
 
 /** The name of a card on its badge page. Steam's link to buy the missing ones has exact names, the cards themselves are in the user's language. */
-async function loadCardHash({appid, url}: LoadTask & {type: "cardStatus"}, options: RunOptions): Promise<string|null> {
+async function loadCardHash({appid, url}: {appid: number, url: string}, options: RunOptions): Promise<string|null> {
     const dom = HTML.toDom(await SteamQueue.run(() => RequestData.getText(new URL(url)), options));
     const link = dom.querySelector<HTMLAnchorElement>('a[href*="/market/multibuy"]');
     const exact = link && new URL(link.href).searchParams.get("items[]");
