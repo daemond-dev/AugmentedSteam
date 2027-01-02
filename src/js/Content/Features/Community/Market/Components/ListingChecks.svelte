@@ -74,7 +74,7 @@
 
 <section bind:this={node} aria-labelledby="as-listing-check" class="as-listing-check" hidden={!summary?.count}>
     <h2 id="as-listing-check">Listing check</h2>
-    <p>{text}</p>
+    <p>{text}{#if summary?.hasUnseen}{" "}Cheaper ones can be your own, on pages you haven't opened.{/if}</p>
     <CheckButton what="prices" items={summary?.outdated ?? []} onupdate={update}/>
 </section>
 

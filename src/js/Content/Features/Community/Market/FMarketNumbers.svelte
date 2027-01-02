@@ -46,7 +46,7 @@
             list.push({profit: flip.profit, text: `Bid ${flip.buy}, sell at ${flip.sell}, ${flip.sell === flip.usual ? "the usual price" : "the lowest listing"}`});
         }
         if (isPack && gems?.profit) {
-            list.push({profit: gems.profit, text: `Craft for ${gemText}, sell to the highest bid`});
+            list.push({profit: gems.profit, text: `Craft for ${gems.booster.isCertain ? "" : "about "}${gemText}, sell to the highest bid`});
         }
         return list;
     });

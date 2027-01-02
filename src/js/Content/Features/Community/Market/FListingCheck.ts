@@ -40,6 +40,7 @@ export interface ListingsSummary {
     outpriced: number,
     unchecked: number,
     unclear: number, // the cheaper copy can be the user's
+    hasUnseen: boolean, // a cheaper copy can be on a page of the list that wasn't opened yet
     checkedAt: {oldest: number, newest: number}|null, // of the prices this goes by
     outdated: CheckItem[] // without a current answer, can have the same item several times
 }
@@ -145,7 +146,7 @@ export default class FListingCheck extends Feature<CMarket> {
         const games = new Map(details);
         const now = Date.now();
 
-        const summary: ListingsSummary = {count: listings.length, outpriced: 0, unchecked: 0, unclear: 0, checkedAt: null, outdated: []};
+        const summary: ListingsSummary = {count: listings.length, outpriced: 0, unchecked: 0, unclear: 0, hasUnseen: false, checkedAt: null, outdated: []};
         for (const {row, price, listedAt} of listings) {
             const {appid, marketHash} = row;
             const isSteam = appid === CommunityAppid;
@@ -201,6 +202,7 @@ export default class FListingCheck extends Feature<CMarket> {
             summary.unclear += Number(check?.state === "maybeOwn");
             if (check?.state === "outpriced") {
                 summary.outpriced++;
+                summary.hasUnseen ||= (list?.unseen ?? 0) > 0;
             }
 
             const facts: ListingFacts = {
