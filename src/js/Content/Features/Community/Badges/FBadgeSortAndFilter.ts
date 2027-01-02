@@ -10,7 +10,8 @@ import AlertDialog from "@Core/Modals/AlertDialog";
 import LocalStorage from "@Core/Storage/LocalStorage";
 import Settings from "@Core/Storage/Settings.svelte";
 import {
-    type BadgeListState, type BadgeOrder, getBadgeKey, getListState, getShowOthers, keepInPlace, keepPlaceInMemory, SavedPages, saveListState, saveShowOthers
+    type BadgeListState, type BadgeOrder, getBadgeKey, getChoices, getListState, getShowOthers, keepInPlace, keepPlaceInMemory, saveChoices, SavedPages, saveListState,
+    saveShowOthers
 } from "@Content/Features/Community/Badges/badgeListState";
 import {BadgeFilters} from "@Content/Features/Community/Badges/badgeFilters.svelte";
 import {getCollected, isReady, isWanted} from "@Content/Features/Community/Badges/badgeRows";
@@ -42,11 +43,16 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     override async apply(): Promise<void> {
         const state = this.context.myProfile ? getListState() : null;
-        this.#order = state?.order ?? null;
-        this.#filters.onlyDrops = state?.onlyDrops ?? false;
-        this.#filters.onlyDuplicates = state?.onlyDuplicates ?? false;
-        this.#filters.onlyReady = state?.onlyReady ?? false;
-        this.#filters.showFinished = state?.showFinished ?? !isForUnfinished(this.#order);
+        const choices = this.context.myProfile ? getChoices() : {};
+        const chosen = state ?? choices;
+        this.#order = chosen.order ?? null;
+        this.#filters.onlyDrops = chosen.onlyDrops ?? false;
+        this.#filters.onlyDuplicates = chosen.onlyDuplicates ?? false;
+        this.#filters.onlyReady = chosen.onlyReady ?? false;
+        this.#filters.showFinished = chosen.showFinished ?? !isForUnfinished(this.#order);
+        if (choices.isBinder && !state && !window.location.hash) {
+            history.replaceState(history.state, "", "#binderview");
+        }
         this.#filters.hasOthers = this.context.hasUnloadedPages;
         this.#header.append(this.#controls);
         this.#addSort();
@@ -72,12 +78,29 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
             }
         });
         SavedPages.clearOld().catch(e => console.error(e));
-        const restoring = state ? this.#restore(state) : getShowOthers() ? this.context.addSavedPages() : Promise.resolve();
+        const restoring = state ? this.#restore(state) : this.#start();
         restoring.catch(e => console.error(e)).finally(() => {
             isRestoring = false;
             this.context.restored.finish();
         });
         holdPage(this.context.restored.done);
+    }
+
+    /** A new visit, with what the user chose on the last one. Sends nothing. */
+    async #start(): Promise<void> {
+        if (getShowOthers() || isForUnfinished(this.#order)) {
+            await this.context.addSavedPages().catch(e => console.error(e));
+        }
+        if (this.#order) {
+            this.#sort(this.#order);
+        }
+    }
+
+    #saveChoices(): void {
+        if (this.context.myProfile) {
+            const {onlyDrops, onlyDuplicates, onlyReady, showFinished, isBinder} = this.#filters;
+            saveChoices({order: this.#order, onlyDrops, onlyDuplicates, onlyReady, showFinished, isBinder});
+        }
     }
 
     /** Puts the list back in the order the user left it, at the same badge */
@@ -133,6 +156,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         }
         this.#sort(order);
         this.#applyFilters();
+        this.#saveChoices();
     }
 
     #addSort(): void {
@@ -161,6 +185,10 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 native,
                 activeText,
                 order: this.#order,
+                onnative: () => {
+                    this.#order = null;
+                    this.#saveChoices();
+                },
                 onoutbid: () => this.#choose("outbid"),
                 oncost: () => this.#loadPages(true).then(() => this.#choose("cost")),
                 ondrops: () => this.#loadPages().then(() => this.#choose("drops")),
@@ -227,10 +255,15 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 isOwnProfile: this.context.myProfile,
                 onchange: () => this.#changeFilters().catch(e => console.error(e)),
                 ononly: () => {
+                    this.#saveChoices();
                     this.#applyFilters();
                     this.#sortAgain();
                 },
-                onview: (isBinder: boolean) => window.location.hash = isBinder ? "binderview" : "",
+                onview: (isBinder: boolean) => {
+                    window.location.hash = isBinder ? "binderview" : "";
+                    this.#filters.isBinder = isBinder;
+                    this.#saveChoices();
+                },
                 ondrops: () => this.#changeDrops().catch(e => console.error(e)),
                 onothers: () => this.#changeOthers().catch(e => console.error(e))
             }
@@ -252,12 +285,14 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     async #changeFilters(): Promise<void> {
         const {showClosed, showCovered} = this.#filters;
+        this.#saveChoices();
         this.#applyFilters();
         await LocalStorage.set("show_closed_badges", showClosed);
         await LocalStorage.set("hide_covered_badges", !showCovered);
     }
 
     async #changeDrops(): Promise<void> {
+        this.#saveChoices();
         this.#applyFilters();
         if (this.#filters.onlyDrops) {
             await this.#loadPages(); // does nothing when they're all in the list

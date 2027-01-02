@@ -63,6 +63,31 @@ export function saveShowOthers(showOthers: boolean): void {
     }
 }
 
+const ChoicesKey = "as_badge_list_choices";
+
+/** What the user chose in the menus, for every visit */
+export interface BadgeListChoices {
+    order: BadgeOrder|null,
+    onlyDrops: boolean,
+    onlyDuplicates: boolean,
+    onlyReady: boolean,
+    showFinished: boolean,
+    isBinder: boolean
+}
+
+export function getChoices(): Partial<BadgeListChoices> {
+    try {
+        return JSON.parse(localStorage.getItem(ChoicesKey) ?? "{}");
+    } catch (e) {
+        console.error(e);
+        return {};
+    }
+}
+
+export function saveChoices(choices: BadgeListChoices): void {
+    localStorage.setItem(ChoicesKey, JSON.stringify(choices));
+}
+
 /** How the user left the list. Only after going back to it, a link to the list starts from the top. */
 export function getListState(): BadgeListState|null {
     return isFromHistory() ? readListState() : null;
