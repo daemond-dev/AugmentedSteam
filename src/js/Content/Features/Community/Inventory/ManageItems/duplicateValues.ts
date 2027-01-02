@@ -1,5 +1,5 @@
 import {type InventoryItem, ItemType} from "@Background/Modules/Inventory/_types";
-import {getMiddle, isHighPrice, MinToCompare} from "@Content/Features/Community/BoosterCreator/cardAverage";
+import {getMiddle, getPaid, isHighPrice, MinToCompare} from "@Content/Features/Community/BoosterCreator/cardAverage";
 import {
     countCopies, type Duplicate, getOwnedCards, type ItemGroup
 } from "@Content/Features/Community/Inventory/ManageItems/itemList";
@@ -110,7 +110,7 @@ function getDuplicateValue({item, extra, extraAfterBadge}: Duplicate, prices: It
     if (card && cards.length >= MinToCompare) {
         const middle = getMiddle(cards.map(({price}) => price));
         const sales = market.recent[hash];
-        const paid = sales ? sales.usual ?? sales.median ?? 0 : null;
+        const paid = sales ? getPaid(sales) ?? 0 : null;
         const counted = paid === null ? card.price : Math.min(card.price, paid);
         if (isHighPrice(counted, middle)) {
             highRatio = counted / middle;

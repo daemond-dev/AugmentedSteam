@@ -1,11 +1,18 @@
 <script lang="ts">
-    import {formatStep, type BidType} from "@Content/Modules/Market/bidPrice";
+    import type {BidChoice} from "@Content/Modules/Market/bidPrice";
 
     interface Props {
-        onbid: (type: BidType) => Promise<void>
+        onbid: (type: BidChoice) => Promise<void>
     }
 
     let { onbid }: Props = $props();
+
+    let smart: {price: string, perCard: string, note: string}|null = $state.raw(null);
+
+    /** Null when no bid is known, pressing the button loads it then */
+    export function update(value: typeof smart): void {
+        smart = value;
+    }
 
     let node = $state() as HTMLElement;
     let loading: boolean = $state(false);
@@ -15,7 +22,7 @@
         return node?.isConnected ?? true; // not set until the first render
     }
 
-    async function handleClick(type: BidType): Promise<void> {
+    async function handleClick(type: BidChoice): Promise<void> {
         loading = true;
         error = null;
         try {
@@ -29,10 +36,15 @@
 </script>
 
 
-<div bind:this={node}>
-    <button type="button" onclick={() => handleClick("lowest")} disabled={loading}>Bid Lowest</button>
-    <button type="button" onclick={() => handleClick("above")} disabled={loading}>Bid Lowest+</button>
-    <p>Bid Lowest+ adds {formatStep().slice(1)}.</p>
+<div class="bids" bind:this={node}>
+    <button type="button" class="main" onclick={() => handleClick("smart")} disabled={loading}>Smart bid{smart ? ` (${smart.price})` : ""}</button>
+    {#if smart?.perCard || smart?.note}
+        <p>{[smart.perCard && `${smart.perCard}.`, smart.note].filter(Boolean).join(" ")}</p>
+    {/if}
+    <div class="others">
+        <button type="button" onclick={() => handleClick("lowest")} disabled={loading}>Bid Lowest</button>
+        <button type="button" onclick={() => handleClick("above")} disabled={loading}>Bid Lowest+</button>
+    </div>
     {#if error}
         <p class="error" role="alert">{error}</p>
     {/if}
@@ -40,7 +52,7 @@
 
 
 <style>
-    div {
+    .bids {
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -48,13 +60,13 @@
     }
 
     button {
-        min-width: 150px;
         height: 48px;
         padding: 0 var(--spacing-3);
         border: 0;
         border-radius: var(--control-radius);
         font-family: inherit;
         font-size: 18px;
+        white-space: nowrap;
         color: #fff;
         background: var(--color-dull-8);
         cursor: pointer;
@@ -67,6 +79,20 @@
         &:disabled {
             cursor: wait;
             opacity: 0.6;
+        }
+    }
+
+    .main {
+        min-width: 150px;
+    }
+
+    .others {
+        display: flex;
+        gap: var(--spacing-2);
+
+        & button {
+            padding: 0 var(--spacing-2);
+            font-size: 14px;
         }
     }
 

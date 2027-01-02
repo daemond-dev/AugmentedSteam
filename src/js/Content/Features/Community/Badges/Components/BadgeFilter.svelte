@@ -9,17 +9,11 @@
         filters: BadgeFilters,
         isOwnProfile: boolean, // the others don't say which drops or bids there are
         onchange: () => void,
-        onpages: () => Promise<void>
+        ondrops: () => void,
+        onothers: () => void
     }
 
-    let {filters, isOwnProfile, onchange, onpages}: Props = $props();
-
-    let areAdding: boolean = $state(false);
-
-    async function addPages(): Promise<void> {
-        await onpages(); // the tick goes when they're in the list
-        areAdding = false;
-    }
+    let {filters, isOwnProfile, onchange, ondrops, onothers}: Props = $props();
 
     const activeText = $derived.by(() => {
         if (filters.onlyDrops) {
@@ -33,7 +27,7 @@
 <BadgeControl label={L(__show)}>
     <HoverDropdown {activeText}>
         {#if isOwnProfile}
-            <li><label><input type="checkbox" bind:checked={filters.onlyDrops} {onchange}> Only with card drops{getRequestsText(filters.allPages)}</label></li>
+            <li><label><input type="checkbox" bind:checked={filters.onlyDrops} onchange={ondrops}> Only with card drops{getRequestsText(filters.allPages)}</label></li>
         {/if}
         {#if filters.covered > 0}
             <li><label><input type="checkbox" bind:checked={filters.showCovered} {onchange}> Highest bid on all cards ({filters.covered})</label></li>
@@ -44,8 +38,8 @@
         {#if filters.closed > 0}
             <li><label><input type="checkbox" bind:checked={filters.showClosed} {onchange}> Closed markets ({filters.closed})</label></li>
         {/if}
-        {#if isOwnProfile && filters.unfinishedPages !== null}
-            <li><label><input type="checkbox" bind:checked={areAdding} onchange={addPages}> Unfinished on other pages{getRequestsText(filters.unfinishedPages, true)}</label></li>
+        {#if isOwnProfile && filters.hasOthers}
+            <li><label><input type="checkbox" bind:checked={filters.showOthers} onchange={onothers}> Unfinished from all pages{getRequestsText(filters.unfinishedPages, true)}</label></li>
         {/if}
     </HoverDropdown>
 </BadgeControl>

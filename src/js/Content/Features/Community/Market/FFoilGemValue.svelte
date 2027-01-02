@@ -1,7 +1,7 @@
 <script lang="ts">
     interface Props {
         gems: number,
-        money: Promise<{value: string, gain: string|null}|null>
+        money: Promise<{value: string, saved: string|null}|null>
     }
 
     const props: Props = $props();
@@ -21,11 +21,8 @@
 </script>
 
 
-<div bind:this={node} title="At the lowest price a Sack of Gems is for sale.">
-    Turns into {gems.toLocaleString("en-US")} gems
-    {#await money then money}
-        {#if money}({money.value}){#if money.gain}<br>{money.gain} more than the lowest listing{/if}{/if}
-    {:catch}{/await}
+<div bind:this={node} class="as-foil-gems">
+    Turns into {gems.toLocaleString("en-US")} gems{#await money then money}{#if money}{money.saved ? `, ${money.saved} cheaper than in a sack` : ` (${money.value} in a sack)`}{/if}{:catch}{/await}
 </div>
 
 

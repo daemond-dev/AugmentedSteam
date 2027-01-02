@@ -1,6 +1,6 @@
 import type {PricedCard} from "@Content/Modules/Market/CardValues";
 import {getReceived} from "@Content/Modules/Market/profit";
-import type {RecentSales} from "@Content/Modules/Market/SoldCounts";
+import {MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 
 // All cards of a set drop equally often, so most cost about the same. In 83 games, 18 of 625 cards were over this.
 // About half of those had sold for that much, so it takes their sales to tell. Cards below it sold for their listing.
@@ -12,12 +12,13 @@ export const FewListings = 2; // copies, one or two sellers can ask anything
 export interface CardAverage {
     average: number, // after fees, this and the ones below are in hundredths
     highest: number, // the average if every card sold for its listing
+    lowest: number, // and if nobody buys the ones that need their sales
     low: number,
     high: number,
     listed: number, // different cards that are for sale
     unchecked: string[], // market hashes of the ones that need their sales to say what they are worth
     checked: string[], // and of the ones whose sales were used
-    lowered: number, // cards that count for less than their listing, because of their sales
+    lowered: number, // cards listed far above what their sales say
     thin: number // cards with so few copies for sale that one listing sets the price
 }
 
@@ -32,8 +33,17 @@ export function isHighPrice(price: number, middle: number): boolean {
     return price > middle * HighRatio && price - middle > HighDifference;
 }
 
+function isThin(forSale: number|undefined): boolean {
+    return forSale !== undefined && forSale <= FewListings;
+}
+
+/** One or two sales say as little as one or two listings. Also null when the currency of the sales isn't known. */
+export function getPaid({longCount, usual, median}: RecentSales): number|null {
+    return longCount >= MinSales ? usual ?? median : null;
+}
+
 /**
- * What the average card of a game sells for. A high listing only counts when people pay that much.
+ * What the average card of a game sells for. A high listing, or one that only one or two sellers ask, needs sales to count.
  * @param isUsable Sales it turns down count as not loaded
  */
 export default function getCardAverage(
@@ -51,8 +61,18 @@ export default function getCardAverage(
     const checked: string[] = [];
     let lowered = 0;
 
-    const counted = cards.map(({hash, price}) => {
-        if (isComparable && !isHighPrice(price, middle)) {
+    const isAsked = ({price, forSale}: PricedCard) => isComparable && !isHighPrice(price, middle) && !isThin(forSale);
+    // A whole set can be overpriced, so its own asking prices don't say what a card without sales is worth
+    const trusted = cards.flatMap(card => {
+        const recent = sales[card.hash];
+        const paid = recent && isUsable(recent) ? getPaid(recent) : null;
+        return isAsked(card) ? [card.price] : paid !== null ? [Math.min(card.price, paid)] : [];
+    });
+    const unsold = isComparable && trusted.length > 0 ? Math.min(middle, getMiddle(trusted)) : 0;
+
+    const counted = cards.map(card => {
+        const {hash, price} = card;
+        if (isAsked(card)) {
             return price;
         }
         const recent = sales[hash];
@@ -61,10 +81,10 @@ export default function getCardAverage(
             return Math.min(price, middle);
         }
         checked.push(hash);
-        // Without sales it counts like the others of its set. With too few others there's nothing that says it sells at all.
-        const isUnsold = recent.count === 0 && !isComparable;
-        const paid = Math.min(price, recent.usual ?? recent.median ?? (isUnsold ? 0 : middle));
-        if (paid < price) {
+        // With too few sales it counts like the others of its set. With too few others there's nothing that says it sells at all.
+        const isSold = recent.longCount >= MinSales && (isComparable || recent.count > 0);
+        const paid = Math.min(price, getPaid(recent) ?? (isSold ? middle : unsold));
+        if (isHighPrice(price, paid)) {
             lowered++;
         }
         return paid;
@@ -74,12 +94,13 @@ export default function getCardAverage(
     return {
         average: getAverage(counted),
         highest: getAverage(prices),
+        lowest: getAverage(counted.map((amount, i) => unchecked.includes(cards[i]!.hash) ? 0 : amount)),
         low: Math.min(...prices),
         high: Math.max(...prices),
         listed: cards.length,
         unchecked,
         checked,
         lowered,
-        thin: cards.filter(({forSale}) => forSale !== undefined && forSale <= FewListings).length
+        thin: cards.filter(({forSale}) => isThin(forSale)).length
     };
 }

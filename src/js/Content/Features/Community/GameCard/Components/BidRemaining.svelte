@@ -1,12 +1,16 @@
 <script lang="ts">
     import {getAccountLabel} from "@Content/Modules/Market/CraftablePacks";
-    import {BidHashes, formatStep, getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
+    import {BidHashes, formatStep, getBidPrice, type BidChoice} from "@Content/Modules/Market/bidPrice";
+    import getSmartBid, {isBuyingNow} from "@Content/Modules/Market/smartBid";
+    import {getSalesRates, type GetSalesRate} from "@Content/Modules/Market/marketSpeed";
+    import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import {formatCardsPrice} from "@Content/Modules/Market/packPrice";
     import {formatAge} from "@Content/Modules/Market/age";
     import Price from "@Content/Modules/Currency/Price";
     import type {TMarketSearchAsset} from "@Content/Modules/Market/MarketSearch";
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
     import {onMount, tick} from "svelte";
     import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
 
@@ -47,18 +51,51 @@
         return Array.from(labels);
     });
 
-    let loading: BidType|null = $state(null);
+    let loading: BidChoice|null = $state(null);
+    let foreign: string|null = $state(null); // the currency Steam's answer was in, when it isn't the user's
     // An old bid only counts for the total, pressing a button loads it again first
-    const loaded = $derived(cards.filter(({bid, isOld}) => bid && !isOld).length);
-    const requests = $derived(cards.length - loaded);
+    const requests = $derived(cards.filter(card => !bids.isForOrder(card)).length);
+    const waiting = $derived(cards.filter(card => card.loading).length);
+
+    let getRate: GetSalesRate|null = $state.raw(null); // how often each card sells, from what's saved
+    const smart = $derived.by(() => {
+        const rate = getRate;
+        return rate && cards.every(({bid}) => bid !== null)
+            ? new Map(cards.map(({marketHash, bid}) => [marketHash, getSmartBid(bid!, rate(marketHash))]))
+            : null;
+    });
+    const smartNote = $derived.by(() => {
+        const all = Array.from(smart?.values() ?? []);
+        const raised = all.filter(({type}) => type === "above").length;
+        const bought = all.filter(({buysNow}) => buysNow).length;
+        return [
+            raised > 0 ? `Adds ${formatStep().slice(1)} on ${raised} ${raised === 1 ? "card with a long queue" : "cards with long queues"}.` : "",
+            bought > 0 ? `Buys ${bought} ${bought === 1 ? "card" : "cards"} right away.` : ""
+        ].filter(Boolean).join(" ");
+    });
     const oldest = $derived(Math.min(...cards.map(({isOld, loadedAt}) => isOld && loadedAt ? loadedAt : Infinity)));
-    function getTotal(type: BidType): string|null {
-        const amounts = cards.map(({bid}) => bid);
-        const currency = amounts[0]?.currency;
-        return amounts.every(bid => bid !== null && bid.currency === currency)
-            ? formatCardsPrice(amounts.reduce((sum, bid) => sum + getBidPrice(bid!, type), 0) / 100, cards.length, currency)
+    function getPrice({marketHash, bid}: CardBid, type: BidChoice): number {
+        const price = type === "smart" ? smart!.get(marketHash)!.price : getBidPrice(bid!, type);
+        return isBuyingNow(bid!, price) ? bid!.lowestListing : price;
+    }
+
+    function getTotal(type: BidChoice): number|null {
+        const currency = cards[0]?.bid?.currency;
+        return cards.every(({bid}) => bid !== null && bid.currency === currency) && (type !== "smart" || smart)
+            ? cards.reduce((sum, card) => sum + getPrice(card, type), 0) / 100
             : null;
     }
+
+    function getDetails(type: BidChoice): string {
+        const amount = getTotal(type);
+        const currency = cards[0]?.bid?.currency;
+        const details = [
+            amount === null ? "" : type === "smart" ? formatCardsPrice(amount, cards.length, currency) : new Price(amount, currency).toString(),
+            requests > 0 ? `${requests} ${requests === 1 ? "request" : "requests"}` : ""
+        ].filter(Boolean).join(", ");
+        return details ? ` (${details})` : "";
+    }
+
     function getUrl(): string {
         const result = new URL(url);
         const names = result.searchParams.getAll("items[]");
@@ -86,6 +123,16 @@
         }).catch(e => console.error(e));
     });
 
+    $effect(() => {
+        void bids.now; // also after something was loaded
+        getSalesRates(753).then(rates => getRate = rates).catch(e => console.error(e));
+    });
+
+    onMount(() => {
+        const timer = setInterval(() => bids.tick(), 60 * 1000);
+        return () => clearInterval(timer);
+    });
+
     onMount(() => {
         let isLoaded = false;
         ordersLoaded.finally(() => isLoaded = true);
@@ -103,17 +150,22 @@
         return () => link.removeEventListener("click", onclick);
     });
 
-    const error = $derived(cards.find(card => card.error && (!card.bid || card.isOld))?.error);
+    const error = $derived(foreign
+        ? `Steam gave these bids in ${foreign}, your wallet is in ${CurrencyManager.storeCurrency}. Turn off your VPN if it's on, then try again.`
+        : cards.find(card => card.error)?.error);
 
-    async function handleClick(type: BidType): Promise<void> {
+    async function handleClick(type: BidChoice): Promise<void> {
         loading = type;
+        foreign = null;
+        let isReady = false;
         try {
             await ordersLoaded;
-            await bids.loadFresh(cards);
+            isReady = await bids.loadForOrder(cards);
         } finally {
             loading = null;
         }
-        if (cards.length > 0 && loaded === cards.length) {
+        foreign = cards.find(({bid}) => bid && bid.currency !== CurrencyManager.storeCurrency)?.bid?.currency ?? null;
+        if (cards.length > 0 && isReady && foreign === null) {
             window.location.href = getUrl() + BidHashes[type];
         }
     }
@@ -122,24 +174,34 @@
 
 {#await statusPromise then status}
     {#if status !== "closed"}
-        {#each cards.length > 0 ? ["lowest", "above"] as const : [] as type (type)}
-            {@const details = [getTotal(type), requests > 0 ? `${requests} ${requests === 1 ? "request" : "requests"}` : null].filter(Boolean).join(", ")}
+        {#if cards.length > 0}
             <button type="button"
-                    class="btn_grey_grey btn_medium"
+                    class="btn_blue_steamui btn_medium"
                     disabled={loading !== null}
                     title="Opens Steam's order page with a bid for each card"
-                    onclick={() => handleClick(type)}>
+                    onclick={() => handleClick("smart")}>
                 <span>
-                    {#if loading === type && loaded < cards.length}
-                        Loading bids, {loaded + 1} of {cards.length}
+                    {#if loading !== null && waiting > 0}
+                        Loading bids, {waiting} left
                     {:else}
-                        {type === "above" ? "Bid Lowest+" : "Bid Lowest"} on {cards.length} {cards.length === 1 ? "card" : "cards"}{details ? ` (${details})` : ""}
+                        Smart bid on {cards.length} {cards.length === 1 ? "card" : "cards"}{getDetails("smart")}
                     {/if}
                 </span>
             </button>
-        {/each}
-        {#if cards.length > 0}
-            <span class="note">{oldest < Infinity && getTotal("lowest") !== null ? `Bids loaded ${formatAge(oldest, bids.now)}. ` : ""}Bid Lowest+ adds {formatStep().slice(1)}.</span>
+            {#if smartNote || (oldest < Infinity && getTotal("lowest") !== null)}
+                <span class="note">{oldest < Infinity && getTotal("lowest") !== null ? `Bids loaded ${formatAge(oldest, bids.now)}. ` : ""}{smartNote}</span>
+            {/if}
+            <div class="others">
+                {#each ["lowest", "above"] as const as type (type)}
+                    <button type="button"
+                            class="btn_grey_grey btn_small_thin"
+                            disabled={loading !== null}
+                            title="Opens Steam's order page with a bid for each card"
+                            onclick={() => handleClick(type)}>
+                        <span>{type === "above" ? "Bid Lowest+" : "Bid Lowest"}{getDetails(type)}</span>
+                    </button>
+                {/each}
+            </div>
         {/if}
         {#each competing as [label, count] (label)}
             <span class="note competing">
@@ -172,6 +234,17 @@
 <style>
     button {
         margin-left: 6px;
+    }
+
+    .others {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 6px;
+
+        & button {
+            margin-left: 0;
+        }
     }
 
     .note {

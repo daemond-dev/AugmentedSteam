@@ -57,7 +57,9 @@ export default class FMarketStatus extends Feature<CBadges> {
         let hasChanged = false;
         for (const [row, appid] of eachGameRow()) {
             const label = row.querySelector(".as-closed-market");
-            const isClosed = !(markets.get(appid) ?? !isPastSale(appid, getBadgeName(row)));
+            // A badge's background and emoticons can still be for sale when the cards of a past sale can't, so that
+            // one of its items is for sale doesn't count
+            const isClosed = markets.get(appid) === false || isPastSale(appid, getBadgeName(row));
             hasChanged ||= row.classList.contains("as-closed-badge") !== isClosed;
             row.classList.toggle("as-closed-badge", isClosed);
             count += Number(isClosed);

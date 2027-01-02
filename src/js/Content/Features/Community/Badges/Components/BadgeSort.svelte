@@ -70,7 +70,7 @@
 
         {#if isOwnProfile}
             <li><button type="button" onclick={ondrops}>{L(__mostDrops)}{getRequestsText(filters.allPages)}</button></li>
-            <li><button type="button" onclick={onremain}>{L(__cardsRemain)}{getRequestsText(filters.allPages)}</button></li>
+            <li><button type="button" onclick={onremain}>{L(__cardsRemain)}{getRequestsText(filters.unfinishedPages, true)}</button></li>
             <li><button type="button" onclick={onoutbid}>{OutbidText}</button></li>
             <li><button type="button" onclick={oncost}>{CostText}{getRequestsText(filters.unfinishedPages, true)}</button></li>
         {/if}

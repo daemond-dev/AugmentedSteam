@@ -65,7 +65,7 @@ export default class FFoilGemValue extends FBuyColumnLine<Props> {
             : null;
     }
 
-    async #getMoney(marketHash: string, gems: number, sack: TMarketBid): Promise<{value: string, gain: string|null}|null> {
+    async #getMoney(marketHash: string, gems: number, sack: TMarketBid): Promise<{value: string, saved: string|null}|null> {
         if (sack.lowestListing <= 0) {
             return null;
         }
@@ -74,12 +74,12 @@ export default class FFoilGemValue extends FBuyColumnLine<Props> {
 
         // What a buyer pays already includes the fees
         const item = await MarketBids.getLatest(753, marketHash, currency);
-        const gain = item && item.lowestListing > 0 ? value - item.lowestListing : 0;
+        const saved = item && item.lowestListing > 0 ? value - item.lowestListing : 0;
         const smallest = CurrencyManager.getCurrencyInfo(currency).format.places === 0 ? 100 : 1;
 
         return {
             value: new Price(value / 100, currency).toString(),
-            gain: gain >= smallest ? new Price(gain / 100, currency).toString() : null
+            saved: saved >= smallest ? new Price(saved / 100, currency).toString() : null
         };
     }
 }

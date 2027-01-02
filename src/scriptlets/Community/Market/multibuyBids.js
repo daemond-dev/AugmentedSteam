@@ -3,7 +3,7 @@
  * replaces the part that waits. Placing the orders, the address and the confirmation on the phone are all still Steam's.
  */
 (function() {
-    const {prices, type, placed} = JSON.parse(document.currentScript.dataset.params);
+    const {prices, type, age, placed} = JSON.parse(document.currentScript.dataset.params);
 
     function addNote(html) {
         const table = document.querySelector(".market_multi_table") ?? document.querySelector("#multibuy_ctn");
@@ -85,6 +85,24 @@
             checkAll();
         };
 
+        // Steam offers to add funds when all of it costs more than the balance. That's for buying, each bid only has to be
+        // within the balance by itself. Steam says so in the row when an order is over its limit for all of them.
+        const updateTotal = window.UpdateOrderTotal;
+        window.UpdateOrderTotal = function() {
+            const result = updateTotal();
+            const purchase = document.querySelector("#market_multibuy_purchase");
+            const funds = document.querySelector("#market_multibuy_addfunds");
+            const amounts = ids.map(id => window.GetPriceValueAsInt(document.querySelector(`#buy_${id}_price`)?.value ?? "")
+                * Number(document.querySelector(`#buy_${id}_qty`)?.value));
+            const balance = Number(window.g_rgWalletInfo.wallet_balance);
+            if (result && purchase && funds && amounts.some(amount => amount > 0) && amounts.every(amount => amount <= balance)) {
+                purchase.style.display = "";
+                funds.style.display = "none";
+                document.querySelector("#market_multi_accept_ssa_container")?.style.removeProperty("display");
+            }
+            return result;
+        };
+
         const currency = window.GetCurrencyCode(window.g_rgWalletInfo.wallet_currency);
         for (let i = 0; i < ids.length; i++) {
             const price = document.querySelector(`#buy_${ids[i]}_price`);
@@ -105,7 +123,10 @@
             }
             // Someone could be selling it for less by now
             const listing = window.GetPriceValueAsInt(price.value);
-            price.value = window.v_currencyformat(listing > 0 ? Math.min(bid, listing) : bid, currency);
+            price.value = window.v_currencyformat(listing > 0 ? Math.min(bid.price, listing) : bid.price, currency);
+            if (bid.note) {
+                setStatus(ids[i], "note", bid.note);
+            }
         }
 
         const terms = document.querySelector("#market_multi_accept_ssa");
@@ -114,7 +135,7 @@
         }
         window.UpdateOrderTotal();
 
-        addNote(`Prices are ${type === "above" ? "just above" : "the same as"} the highest bids from the last hour. <a href="https://steamcommunity.com/market/buyorders">Buy orders</a>`);
+        addNote(`${type === "smart" ? "Smart bids" : type === "above" ? "Just above the highest bids" : "The same as the highest bids"}, loaded ${age}. <a href="https://steamcommunity.com/market/buyorders">Buy orders</a>`);
     }
 
     // After Steam's own code

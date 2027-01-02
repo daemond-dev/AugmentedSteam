@@ -42,11 +42,12 @@
         if (usual?.profit) {
             list.push({profit: usual.profit, text: `Buy the lowest listing, sell at ${usual.next ? `the next one, ${usual.next}` : "the usual price"}`});
         }
+        const sale = flip ? `sell at ${flip.sell}, ${flip.sell === flip.usual ? "the usual price" : "the lowest listing"}` : "";
         if (flip?.profit) {
-            list.push({profit: flip.profit, text: `Bid ${flip.buy}, sell at ${flip.sell}, ${flip.sell === flip.usual ? "the usual price" : "the lowest listing"}`});
+            list.push({profit: flip.profit, text: `Bid ${flip.bid}, ${sale}${flip.stepProfit ? ` (${flip.stepProfit} with Bid Lowest+)` : ""}`});
         }
-        if (isPack && gems?.profit) {
-            list.push({profit: gems.profit, text: `Craft for ${gems.booster.isCertain ? "" : "about "}${gemText}, sell to the highest bid`});
+        for (const {profit, isListed} of gems?.crafts ?? []) {
+            list.push({profit, text: `Craft for ${gems!.booster.isCertain ? "" : "about "}${gemText}, ${isListed ? sale : "sell to the highest bid"}`});
         }
         return list;
     });
@@ -111,7 +112,7 @@
         {#each stock as text (text)}
             <div>{text}</div>
         {/each}
-        {#if gems && !(isPack && gems.profit)}
+        {#if gems && gems.crafts.length === 0}
             <div title={isPack
                 ? `6,000 gems divided by the ${gems.booster.setSize} cards ${gems.booster.isCertain ? "in the set" : "found on the market"}.`
                 : `A booster pack costs ${gems.booster.gems.toLocaleString("en-US")} gems and holds ${CardsPerBooster} random cards. This is the average for one card.`}>

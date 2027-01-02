@@ -6,7 +6,7 @@
     import type {TMarketBid} from "@Content/Modules/Market/MarketBids";
     import GemTransfers from "@Content/Modules/Market/GemTransfer";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
-    import {formatProfit, type GemBasis} from "@Content/Modules/Market/profit";
+    import {formatProfit, getSackPrice, type GemBasis} from "@Content/Modules/Market/profit";
     import Price from "@Content/Modules/Currency/Price";
 
     const PageSize = 5; // of each account
@@ -32,9 +32,13 @@
 
     let { rows, accounts, shown, others, held, sack, currency, now, step, basis, isStale, canSwitch, switchTo, pick }: Props = $props();
 
+    const heldPrice = $derived(basis === "held" ? getSackPrice(sack, "held") : null);
     const plan = $derived(getCraftPlan(rows, accounts.map(({steamId}, i) => (
         {steamId, gems: i === 0 ? held : others.find(other => other.steamId === steamId)?.gems ?? null}
-    ))));
+    )), heldPrice === null ? null : {held: heldPrice, bought: getSackPrice(sack, "listing")}));
+    // What a missing sack costs, a picked buy order is a way to get one too
+    const sackPrice = $derived(getSackPrice(sack, basis === "bid" ? "bid" : "listing"));
+    const sackSource = $derived(basis === "bid" ? "by sack bid" : "at the lowest listing");
     const moves = $derived(getSackMoves(plan));
     const isEmpty = $derived(plan.every(({lines}) => lines.length === 0));
     const leftOut = $derived(getLeftOut(rows, accounts[0]!.steamId).map(({name}) => name));
@@ -74,6 +78,7 @@
             "unknown": "The next bid isn't known.",
             "sold": `Only ${copies} sold in 30 days.`,
             "slow": "It sells less than once a week.",
+            "gems": "With bought gems there's no profit.",
             "listed": `Your accounts had ${copies} for sale already.`
         }[reason];
         return `${count(planned, "copy", "copies")} for ${crafters} accounts. ${why}`;
@@ -108,8 +113,8 @@
         ] : [getAge("Bids", counted.map(({row}) => row.bidAt))]).filter(Boolean).join(". ");
     }
 
-    function formatSacks(sacks: number): string {
-        return new Price(sacks * sack.lowestListing / 100, currency).toString();
+    function formatSacks(sacks: number, price: number): string {
+        return new Price(sacks * price / 100, currency).toString();
     }
 </script>
 
@@ -123,7 +128,7 @@
 {/snippet}
 
 {#snippet game(line: PlanLine, isOwn: boolean)}
-    {@const {row, isListed, price, profit, skipped} = line}
+    {@const {row, isListed, bought, price, profit, skipped} = line}
     <li>
         {#if isOwn}
             <button type="button" class="pick" title="Select this game in the form above" onclick={() => pick(row)}>{row.name}</button>
@@ -139,7 +144,7 @@
         </span>
         <div class="notes">
             <div class="note">
-                {row.gems.toLocaleString("en-US")} gems, {isListed ? "if listed at" : "to a bid of"} {formatPackPrice(price / 100, currency)}
+                {row.gems.toLocaleString("en-US")} gems{bought > 0 ? `, ${bought.toLocaleString("en-US")} bought` : ""}, {isListed ? "if listed at" : "to a bid of"} {formatPackPrice(price / 100, currency)}
             </div>
             {#if !isListed && row.bidAt !== null && isOld(row.bidAt, now)}
                 <div class="note">Bid loaded {formatAge(row.bidAt, now)}</div>
@@ -216,7 +221,7 @@
     {#each moves.filter(({from, to}) => !shown || from === shown || to === shown) as {from, to, sacks} (from + to)}
         <p class="sacks">
             {getLabel(from)} can trade {count(sacks, "sack")} of gems to {getLabel(to)}.
-            {sack.lowestListing > 0 ? `Buying ${sacks === 1 ? "it" : "them"} costs ${formatSacks(sacks)}.` : ""}
+            {sackPrice !== null ? `Buying ${sacks === 1 ? "it" : "them"} costs ${formatSacks(sacks, sackPrice)}${basis === "bid" ? ` ${sackSource}` : ""}.` : ""}
         </p>
         {#if from === accounts[0]!.steamId}
             <button type="button" class="btn_grey_grey btn_medium send" onclick={() => GemTransfers.open({from, to, kind: "value", amount: sacks * 1000})}>
@@ -227,7 +232,7 @@
     {#each plan.filter(account => getMissing(account) > 0 && (!shown || account.steamId === shown)) as account (account.steamId)}
         {@const sacks = getMissing(account)}
         <p class="sacks">
-            {getLabel(account.steamId)} {moves.some(({to}) => to === account.steamId) ? "still needs" : "needs"} {count(sacks, "more sack")} of gems{sack.lowestListing > 0 ? `, ${formatSacks(sacks)} at the lowest listing` : ""}.
+            {getLabel(account.steamId)} {moves.some(({to}) => to === account.steamId) ? "still needs" : "needs"} {count(sacks, "more sack")} of gems{sackPrice !== null ? `, ${formatSacks(sacks, sackPrice)} ${sackSource}` : ""}.
         </p>
     {/each}
 </section>

@@ -1,8 +1,12 @@
 import type CMarketMultibuy from "@Content/Features/Community/MarketMultibuy/CMarketMultibuy";
 import Feature from "@Content/Modules/Context/Feature";
 import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import Price from "@Content/Modules/Currency/Price";
 import DOMHelper from "@Content/Modules/DOM/DOMHelper";
-import {BidHashes, getBidPrice, type BidType} from "@Content/Modules/Market/bidPrice";
+import {BidHashes, getBidPrice, type BidChoice, type BidType} from "@Content/Modules/Market/bidPrice";
+import getSmartBid, {formatSmartBid} from "@Content/Modules/Market/smartBid";
+import {getSalesRates} from "@Content/Modules/Market/marketSpeed";
+import {formatAge, isOld} from "@Content/Modules/Market/age";
 import BuyOrders from "@Content/Modules/Market/BuyOrders";
 import MarketBids from "@Content/Modules/Market/MarketBids";
 import "./FMultibuyBids.css";
@@ -14,20 +18,38 @@ export default class FMultibuyBids extends Feature<CMarketMultibuy> {
         return this.#getType() !== null;
     }
 
-    #getType(): BidType|null {
-        const types: BidType[] = ["lowest", "above"];
+    #getType(): BidChoice|null {
+        const types: BidChoice[] = ["smart", "lowest", "above"];
         return types.find(type => BidHashes[type] === window.location.hash) ?? null;
     }
 
     override async apply(): Promise<void> {
         const type = this.#getType()!;
-        const appid = Number(new URLSearchParams(window.location.search).get("appid"));
-        const prices = Object.fromEntries(
-            Object.entries(await MarketBids.getAllSaved(appid))
-                .filter(([, {currency}]) => currency === CurrencyManager.storeCurrency)
-                .map(([hash, bid]) => [hash, getBidPrice(bid, type)])
-        );
-        DOMHelper.insertScript("scriptlets/Community/Market/multibuyBids.js", {prices, type, placed: await this.#getPlaced()});
+        const params = new URLSearchParams(window.location.search);
+        const appid = Number(params.get("appid"));
+        const [bids, getRate] = await Promise.all([MarketBids.getAllKept(appid), getSalesRates(appid)]);
+
+        const now = Date.now();
+        const prices: Record<string, {price: number, note: string}> = {};
+        let oldest = now;
+        // The older ones are left out below, an order needs a current price
+        for (const hash of params.getAll("items[]")) {
+            const bid = bids[hash];
+            if (!bid || bid.currency !== CurrencyManager.storeCurrency || isOld(bid.loadedAt, now)) {
+                continue;
+            }
+            const smart = type === "smart" ? getSmartBid(bid, getRate(hash)) : null;
+            prices[hash] = {
+                price: smart?.price ?? getBidPrice(bid, type as BidType),
+                note: smart && (smart.type === "above" || smart.buysNow)
+                    ? formatSmartBid(smart, new Price(bid.amount / 100, bid.currency).toString(), bid.currency)
+                    : ""
+            };
+            oldest = Math.min(oldest, bid.loadedAt);
+        }
+        DOMHelper.insertScript("scriptlets/Community/Market/multibuyBids.js", {
+            prices, type, age: formatAge(oldest, now), placed: await this.#getPlaced()
+        });
     }
 
     /** A reload fills in the quantities again, also of cards that were just bought. The time stays with this visit, the button on the badge page starts a new one. */

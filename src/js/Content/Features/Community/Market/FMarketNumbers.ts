@@ -15,7 +15,7 @@ import MarketPageData from "@Content/Modules/Market/MarketPageData";
 import OwnAccounts from "@Content/Modules/Market/OwnAccounts";
 import {formatPackPrice} from "@Content/Modules/Market/packPrice";
 import {formatProfit, getHighRatio, getNextListing, getPackProfit, getReceived, getResaleProfit, hasKnownFees} from "@Content/Modules/Market/profit";
-import SoldCounts, {isSellingLess, MinSales} from "@Content/Modules/Market/SoldCounts";
+import SoldCounts, {isSellingLess, MinSales, type RecentSales} from "@Content/Modules/Market/SoldCounts";
 
 /** A pack whose lowest listing is far from what people paid */
 export interface UsualPrice {
@@ -24,15 +24,21 @@ export interface UsualPrice {
     ratio: number|null // the lowest listing divided by the usual price, when it's far above
 }
 
+/** From crafting the pack and selling it */
+export interface CraftProfit {
+    profit: string,
+    isListed: boolean // for what the flip sells for. Otherwise to the highest bid.
+}
+
 export interface GemCost {
     booster: TBoosterCost,
     price: Promise<Price|null>,
-    profit: string|null // from crafting the pack and selling it to the highest bid
+    crafts: CraftProfit[] // what the pack can be sold for, none for a card
 }
 
 export interface FlipNumbers {
-    buy: string|null, // one step over the highest bid, or that bid when it can be the user's own. Null when there are no bids.
-    bid: string|null, // the highest one
+    bid: string|null, // the highest one, the flip buys at it. Null when there are no bids.
+    stepProfit: string|null, // with a bid one step higher. Null without a profit, or when the highest bid can be the user's own.
     isOwnBid: boolean,
     usual: string|null, // what people pay
     sell: string|null, // null when it isn't known what people pay
@@ -101,8 +107,8 @@ export default class FMarketNumbers extends FBuyColumnLine<Props> {
             return null;
         }
         const {gems} = {...numbers, ...this.#added};
-        const profit = gems && this.#sack && this.#isPack() ? await this.#getProfit(marketHash, gems.booster.gems, this.#sack) : gems?.profit ?? null;
-        return {...numbers, ...this.#added, ...await this.#getFree(marketHash), gems: gems && {...gems, profit}};
+        const crafts = gems && this.#sack && this.#isPack() ? await this.#getCrafts(marketHash, gems.booster.gems, this.#sack) : gems?.crafts ?? [];
+        return {...numbers, ...this.#added, ...await this.#getFree(marketHash), gems: gems && {...gems, crafts}};
     }
 
     #added: Partial<Props> = {}; // what was loaded after the rest was shown
@@ -137,7 +143,7 @@ export default class FMarketNumbers extends FBuyColumnLine<Props> {
                 this.refresh(); // for the profit
             }
         }).catch(e => console.error(e)); // the gems are still useful without it
-        return {booster, price, profit: null};
+        return {booster, price, crafts: []};
     }
 
     async #getFlip(marketHash: string): Promise<FlipNumbers|null> {
@@ -153,18 +159,17 @@ export default class FMarketNumbers extends FBuyColumnLine<Props> {
             : new Price(amount / 100, bid.currency).toString();
 
         const {steamId, isSignedIn} = this.context.user;
-        const isOwnBid = isSignedIn && bid.amount > 0 && await this.#isOwnBid(steamId, marketHash, bid);
-        // Without any bids there's nothing to say about what a seller takes. Over an own bid, a step only costs more.
-        const buy = bid.amount > 0 ? getBidPrice(bid, isOwnBid ? "lowest" : "above") : null;
-        // A listing alone doesn't say what anyone pays. Without one, the next seller sets the price.
-        const sell = sales.expected === null ? null : bid.lowestListing > 0 ? Math.min(bid.lowestListing, sales.expected) : sales.expected;
-        const profit = sell === null || buy === null ? null : getReceived(sell) - buy;
+        const isOwnBid = await this.#isOwnBid(marketHash, bid);
+        // Without any bids there's nothing to say about what a seller takes. The list of booster packs buys at the highest bid too.
+        const sell = this.#getSellPrice(bid, sales);
+        const profit = sell === null || bid.amount <= 0 ? null : getReceived(sell) - bid.amount;
+        const stepProfit = profit !== null && profit > 0 && !isOwnBid ? getReceived(sell!) - getBidPrice(bid, "above") : null;
 
         const own = isSignedIn ? (await OwnAccounts.getListings(steamId)).get(marketHash)?.find(listing => listing.steamId === steamId) : undefined;
 
         return {
-            buy: buy === null ? null : format(buy),
             bid: bid.amount > 0 ? format(bid.amount) : null,
+            stepProfit: stepProfit === null ? null : formatProfit(stepProfit, bid.currency),
             isOwnBid,
             usual: sales.expected === null ? null : format(sales.expected),
             sell: sell === null ? null : format(sell),
@@ -186,13 +191,22 @@ export default class FMarketNumbers extends FBuyColumnLine<Props> {
      * Whether the highest bid can be an order of the user, on this account or another one.
      * The saved list of this account has what the page came with, and what changed on it since. Without one there's only the page.
      */
-    async #isOwnBid(steamId: string, marketHash: string, {amount, currency}: TMarketBid): Promise<boolean> {
+    async #isOwnBid(marketHash: string, {amount, currency}: TMarketBid): Promise<boolean> {
+        const {steamId, isSignedIn} = this.context.user;
+        if (!isSignedIn || amount <= 0) {
+            return false;
+        }
         const page = await MarketPageData.getItemBuyOrders();
         const latest = await BuyOrders.getLatest(steamId);
         const current = page?.appid === 753 && page.marketHash === marketHash ? page.orders.map(order => BuyOrders.parse(order)) : [];
         const saved = (await OwnAccounts.getOrders(steamId)).get(marketHash) ?? [];
         return [...current.filter(({id}) => !latest || latest.some(order => order.id === id)), ...saved]
             .some(order => order.price === amount && order.currency === currency);
+    }
+
+    /** A listing alone doesn't say what anyone pays. Without one, the next seller sets the price. */
+    #getSellPrice({lowestListing}: TMarketBid, {expected}: RecentSales): number|null {
+        return expected !== null && lowestListing > 0 ? Math.min(lowestListing, expected) : expected;
     }
 
     /** The bid comes with the page, it's left out for items that were opened from another one */
@@ -221,12 +235,20 @@ export default class FMarketNumbers extends FBuyColumnLine<Props> {
         };
     }
 
-    async #getProfit(marketHash: string, gems: number, sack: TMarketBid): Promise<string|null> {
+    /** A loss from the highest bid is left out when putting it up for sale pays more */
+    async #getCrafts(marketHash: string, gems: number, sack: TMarketBid): Promise<CraftProfit[]> {
         const bid = await this.#getBid(marketHash);
         if (!bid) {
-            return null;
+            return [];
         }
-        const profit = getPackProfit(gems, bid, sack);
-        return profit === null ? null : formatProfit(profit, bid.currency);
+        const toBid = await this.#isOwnBid(marketHash, bid) ? null : getPackProfit(gems, bid, sack); // nobody sells to themselves
+        const sales = await SoldCounts.getFromPage(753, marketHash);
+        const sell = sales && this.#getSellPrice(bid, sales);
+        const listed = sell ? getPackProfit(gems, {...bid, amount: sell}, sack) : null;
+        const isMore = listed !== null && listed > (toBid ?? -Infinity);
+        return [
+            ...toBid !== null && (toBid > 0 || !isMore) ? [{profit: formatProfit(toBid, bid.currency), isListed: false}] : [],
+            ...isMore ? [{profit: formatProfit(listed, bid.currency), isListed: true}] : []
+        ];
     }
 }

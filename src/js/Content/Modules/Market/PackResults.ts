@@ -4,7 +4,6 @@ import LocalStorage from "@Core/Storage/LocalStorage";
 const LockName = "as_pack_results";
 const Day = 24 * 60 * 60 * 1000;
 export const MaxChecks = 5;
-export const RepeatChecks = 3; // of the last five days, a pack with a profit this often has buyers again and again
 const MaxAge = 90 * Day;
 
 /** What a pack's bid came to on one day. All amounts are in hundredths. */

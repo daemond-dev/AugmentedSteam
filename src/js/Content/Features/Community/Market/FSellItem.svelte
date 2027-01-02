@@ -1,22 +1,27 @@
 <script lang="ts">
     import InventoryApiFacade from "@Content/Facades/InventoryApiFacade";
+    import {isTradeLocked} from "@Background/Modules/Inventory/tradeLock";
+    import {BidsChanged} from "@Content/Features/Community/Market/FBuyOrders";
     import type {OwnCopies} from "@Content/Features/Community/Market/FSellItem";
     import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
     import Price from "@Content/Modules/Currency/Price";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
-    import {getStep} from "@Content/Modules/Market/bidPrice";
+    import {getStep, getTopCopies} from "@Content/Modules/Market/bidPrice";
+    import {getListedPrice} from "@Content/Modules/Market/getReceivedAmount";
     import ItemActions from "@Content/Modules/Market/ItemActions";
     import {getLoadError, getReloadMessage} from "@Content/Modules/Market/loadError";
     import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
+    import OwnAccounts, {canBeBid} from "@Content/Modules/Market/OwnAccounts";
     import {formatPackPrice} from "@Content/Modules/Market/packPrice";
     import {getReceived} from "@Content/Modules/Market/profit";
+    import {LockAge} from "@Content/Modules/Market/Purchases";
     import RefusedError from "@Content/Modules/Market/RefusedError";
     import SignedOutError from "@Content/Modules/Market/SignedOutError";
     import SoldCounts from "@Content/Modules/Market/SoldCounts";
     import {RateLimitError} from "@Content/Modules/Market/SteamQueue";
     import WalletFees from "@Content/Modules/Market/WalletFees";
     import type UserInterface from "@Content/Modules/User/UserInterface";
-    import {onDestroy, untrack} from "svelte";
+    import {onDestroy, onMount, untrack} from "svelte";
 
     const PriceAge = 5 * 60 * 1000;
 
@@ -40,6 +45,7 @@
     let readAt = 0;
     let filledFrom: PriceSource|null = $state(null); // null when the user typed the price
     let bid: TMarketBid|null = $state.raw(null);
+    let isOwnBid = $state(false); // it can be the user's own buy order
     let usual: number|null = $state.raw(null); // what people pay
     let text = $state("");
     let count = $state(1);
@@ -48,13 +54,42 @@
     const abort = new AbortController();
 
     const assets = $derived(own.item?.assets.filter(({isMarketable}) => isMarketable) ?? []);
-    const locked = $derived((own.item?.assets.length ?? 0) - assets.length);
+    const unusable = $derived(own.item?.assets.filter(({isMarketable}) => !isMarketable) ?? []);
+    /** Together by day, the earliest first */
+    const locks = $derived.by(() => {
+        const now = Date.now();
+        const groups: Map<string, {copies: number, until: number|null, isBought: boolean}> = new Map();
+        const add = (copies: number, until: number|null, isBought: boolean) => {
+            const key = `${until === null ? "" : new Date(until).toDateString()}${isBought}`;
+            groups.set(key, {copies: (groups.get(key)?.copies ?? 0) + copies, until, isBought});
+        };
+        unusable.filter(asset => isTradeLocked(asset, now)).forEach(({amount, tradableAt}) => add(amount, tradableAt ?? null, false));
+        own.bought.filter(({at}) => at + LockAge > now).forEach(({copies, at}) => add(copies, at + LockAge, true));
+        return Array.from(groups.values()).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity));
+    });
+    const unsellable = $derived(unusable.filter(asset => !isTradeLocked(asset, Date.now())).length); // for another reason
     const isOutdated = $derived(isOld(own.loadedAt, Date.now()));
     const isPack = $derived(hash.endsWith(" Booster Pack"));
     const currency = CurrencyManager.storeCurrency;
     const format = (amount: number) => isPack ? formatPackPrice(amount / 100, currency) : new Price(amount / 100, currency).toString();
     const paid = $derived(parse(text));
     const received = $derived(paid === null ? 0 : getReceived(paid));
+    const listed = $derived(paid === null ? 0 : getListedPrice(paid));
+    /** What can keep a sale to the highest bid from going the way it looks */
+    const bidNotes = $derived.by(() => {
+        const notes: string[] = [];
+        if (!bid || bid.amount <= 0 || paid === null || listed !== getListedPrice(bid.amount)) {
+            return notes;
+        }
+        const wanted = getTopCopies(bid);
+        if (wanted !== null && wanted < count) {
+            notes.push(`Only ${wanted.toLocaleString("en-US")} wanted at this price.`);
+        }
+        if (isOwnBid) {
+            notes.push("The bid may be your own buy order.");
+        }
+        return notes;
+    });
 
     /** In hundredths. The lowest listing first, that one is filled in. */
     const options = $derived.by(() => {
@@ -68,15 +103,18 @@
         const isPrice = (price: number) => price > amount && price >= WalletFees.lowestPrice;
         if (lowestListing > 0) {
             result.push({from: "lowestListing", label: "Lowest listing", amount: lowestListing});
-            if (isPrice(lowestListing - step)) {
-                result.push({from: "belowLowest", label: `${new Price(step / 100, currency).toString()} below lowest`, amount: lowestListing - step});
+            const below = getListedPrice(lowestListing - step);
+            if (below < lowestListing && isPrice(below)) {
+                result.push({from: "belowLowest", label: `${new Price((lowestListing - below) / 100, currency).toString()} below lowest`, amount: below});
             }
         }
-        if (usual !== null && isPrice(usual) && !result.some(option => option.amount === usual)) {
-            result.push({from: "usual", label: "Usual price", amount: usual});
+        const usualPrice = usual === null ? 0 : getListedPrice(usual);
+        if (isPrice(usualPrice) && !result.some(option => option.amount === usualPrice)) {
+            result.push({from: "usual", label: "Usual price", amount: usualPrice});
         }
         if (amount > 0) {
-            result.push({from: "amount", label: "Highest bid", amount});
+            const wanted = getTopCopies(bid);
+            result.push({from: "amount", label: `Highest bid${wanted === null ? "" : `, ${wanted.toLocaleString("en-US")} wanted`}`, amount});
         }
         return result;
     });
@@ -100,12 +138,51 @@
         filledFrom = from;
     }
 
+    /** After the prices changed. A typed one stays. */
+    function refill(): void {
+        if (!filledFrom) {
+            return;
+        }
+        const option = options.find(({from}) => from === filledFrom) ?? options.find(({amount}) => amount === paid);
+        if (option) {
+            fill(option);
+        } else {
+            text = "";
+        }
+    }
+
+    async function setBid(current: TMarketBid): Promise<void> {
+        // Nobody can sell to themselves. The user's other accounts can buy it.
+        const orders = (await OwnAccounts.getOrders(user.steamId).catch(() => null))?.get(hash) ?? [];
+        isOwnBid = orders.some(order => order.steamId === user.steamId && canBeBid(order, current));
+        bid = current;
+    }
+
+    /** What Steam's page loaded for its own list. Sends nothing. */
+    async function updateBid(): Promise<void> {
+        if (!isOpen || isSelling || isReading) {
+            return;
+        }
+        const current = await MarketBids.getLatest(753, hash, currency);
+        if (current && isOpen && !isSelling && !isReading) {
+            if (!bid) {
+                error = null; // the prices that couldn't be loaded are here now
+            }
+            await setBid(current);
+            refill();
+        }
+    }
+
     /** A price to sell at has to be a current one. Steam's page mostly has it, so this rarely sends anything. */
     async function readBid(): Promise<void> {
         isReading = true;
         try {
             const current = await MarketBids.getForOrder(753, hash, {currency, signal: abort.signal});
-            bid = current.currency === currency ? current : null;
+            if (current.currency === currency) {
+                await setBid(current);
+            } else {
+                bid = null;
+            }
             usual = (await SoldCounts.getFromPage(753, hash).catch(() => null))?.expected ?? null; // sends nothing
         } catch (e) {
             console.error(e);
@@ -123,14 +200,7 @@
         }
         error = null;
         await readBid();
-        if (filledFrom) {
-            const option = options.find(({from}) => from === filledFrom);
-            if (option) {
-                fill(option);
-            } else {
-                text = "";
-            }
-        }
+        refill();
     }
 
     async function open(): Promise<void> {
@@ -157,7 +227,7 @@
         }
         // What's on screen now is what gets sent
         const price = received;
-        const buyerPays = paid;
+        const buyerPays = listed;
         const ids = assets.slice(0, count).map(({id}) => id);
         isSelling = true;
         error = null;
@@ -196,6 +266,7 @@
         isOpen = error !== null && assets.length > 0;
         count = Math.min(count, Math.max(1, assets.length));
         isSelling = false;
+        await updateBid().catch(e => console.error(e)); // it waited for the sale
     }
 
     async function refresh(): Promise<void> {
@@ -213,6 +284,22 @@
         isLoading = false;
     }
 
+    function getUntil({until, isBought}: {until: number|null, isBought: boolean}): string {
+        if (until === null) {
+            return "";
+        }
+        const isThisYear = new Date(until).getFullYear() === new Date().getFullYear();
+        const date = new Date(until).toLocaleDateString("en-US", {month: "short", day: "numeric", ...(isThisYear ? {} : {year: "numeric"})});
+        return ` until ${isBought ? "about " : ""}${date}`;
+    }
+
+    onMount(() => {
+        const onchange = () => {
+            updateBid().catch(e => console.error(e));
+        };
+        window.addEventListener(BidsChanged, onchange);
+        return () => window.removeEventListener(BidsChanged, onchange);
+    });
     onDestroy(() => abort.abort());
 </script>
 
@@ -253,8 +340,9 @@
                 {#if paid === null}
                     Enter a price of {new Price(WalletFees.lowestPrice / 100, currency).toString()} or more.
                 {:else}
-                    You receive {format(received)}{count > 1 ? ` for each, ${new Price(received * count / 100, currency).toString()} in total` : ""}
+                    {listed === paid ? "You" : `Buyer pays ${format(listed)}, you`} receive {format(received)}{count > 1 ? ` for each, ${new Price(received * count / 100, currency).toString()} in total` : ""}
                 {/if}
+                {#each bidNotes as note (note)}<br>{note}{/each}
             </p>
             <div class="actions">
                 <button type="button" class="fill" disabled={isSelling} onclick={() => isOpen = false}>Cancel</button>
@@ -272,10 +360,14 @@
                 Confirm {done.copies === 1 ? "it" : done.unconfirmed === done.copies ? "them" : `${done.unconfirmed} of them`} in the Steam mobile app or by email.
             {/if}
         </p>
-    {:else if assets.length === 0 && locked > 0}
-        <p>{locked === 1 ? "Your copy" : `Your ${locked.toLocaleString("en-US")} copies`} can't be sold right now.{isOutdated ? ` Items loaded ${formatAge(own.loadedAt, Date.now())}.` : ""}</p>
-    {:else if assets.length === 0 && isOutdated}
-        <p>None in your items, loaded {formatAge(own.loadedAt, Date.now())}.</p>
+    {:else if assets.length === 0 && unsellable > 0}
+        <p>{unsellable === 1 ? "Your copy" : `Your ${unsellable.toLocaleString("en-US")} copies`} can't be sold right now.</p>
+    {/if}
+    {#if locks.length > 0}
+        <p>{#each locks as lock, i (i)}{#if i > 0}<br>{/if}{lock.copies.toLocaleString("en-US")} locked{getUntil(lock)}{/each}</p>
+    {/if}
+    {#if !done && assets.length === 0 && isOutdated}
+        <p>{locks.length > 0 || unsellable > 0 ? "Items" : "None in your items,"} loaded {formatAge(own.loadedAt, Date.now())}.</p>
     {/if}
     {#if !done && assets.length === 0 && isOutdated}
         <button type="button" class="fill" disabled={isLoading} onclick={refresh}>{isLoading ? "Loading your items" : "Load items"}</button>
@@ -353,8 +445,9 @@
 
     .actions button {
         white-space: nowrap;
-        flex: 1;
+        flex: 1 1 auto;
         min-width: 0;
+        padding: 0 12px;
     }
 
     button {

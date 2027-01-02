@@ -54,8 +54,9 @@
     const allBids = $derived.by(() => summary?.allBids.filter(item => !isUseless(item)) ?? []);
     const incomparable = $derived.by(() => summary?.unchecked.filter(isUseless).length ?? 0);
     const nameBatches = $derived.by(() => CardValues.getBatches(summary?.unnamed ?? []));
-    const priced = $derived.by(() => summary?.unpriced.length ? summary.unpriced : summary?.outdatedPrices ?? []);
-    const priceBatches = $derived.by(() => CardValues.getBatches(priced));
+    const unpriced = $derived.by(() => summary?.unpriced ?? []);
+    const outdatedPrices = $derived.by(() => summary?.outdatedPrices ?? []);
+    const duePrices = $derived([...unpriced, ...outdatedPrices]);
     // Items loaded after a badge can have cards it doesn't count yet. Loading them again changes nothing.
     const canLoadItems = $derived.by(() => summary !== null && (summary.outdated > 0 || summary.unmatched > summary.unmatchedByAge));
 
@@ -119,9 +120,9 @@
         return old === 0 || unchecked.length === 0 ? "Check new bids" : old === unchecked.length ? "Check old bids" : "Check new and old bids";
     });
 
-    function getCostsText(): string {
+    function getCostsText(verb: string, games: CardGame[]): string {
         const place = summary?.hasOtherPages ? " on this page" : "";
-        return getButtonText(`${summary?.unpriced.length ? "Load" : "Update"} costs for ${count(priced.length)}${place}`, priceBatches.length);
+        return getButtonText(`${verb} costs for ${count(games.length)}${place}`, countBatches(games));
     }
 
     // How many is only known once the other pages are loaded: one for each page, then one for about 12 badges. The progress counts them.
@@ -193,11 +194,13 @@
     }
 
     const toCardTasks = (batches: CardGame[][]): LoadTask[] => batches.map(games => ({type: "cards", games}));
+    const countBatches = (games: CardGame[]): number => CardValues.getBatches(games).length;
 
     /** The lowest listings of the cards, for about 100 cards at once */
-    function loadCosts(): Promise<void> {
+    function loadCosts(games: CardGame[]): Promise<void> {
         error = null;
-        return follower.start({source: "badgeCosts", what: "costs", ...summary?.toRecord ? {allCosts: summary.toRecord} : {}}, () => toCardTasks(priceBatches));
+        const isAll = games.length === duePrices.length; // without the others, some costs are still missing or old at the end
+        return follower.start({source: "badgeCosts", what: "costs", ...isAll && summary?.toRecord ? {allCosts: summary.toRecord} : {}}, () => toCardTasks(CardValues.getBatches(games)));
     }
 
     /** Also for the badges on the other pages. Those pages are loaded into this one, so only the costs go on elsewhere. */
@@ -210,7 +213,7 @@
             arePagesLoaded = true;
         }, e => (e as Error).message);
         if (arePagesLoaded) {
-            await loadCosts();
+            await loadCosts(duePrices);
         }
     }
 
@@ -234,6 +237,8 @@
 
     /** Everything that's missing or too old. The orders and items say which bids and costs that are. */
     async function loadDue(): Promise<void> {
+        error = null; // from the load before, that one doesn't hold this one up
+        isStopped = false;
         if (!summary?.isCurrent) {
             await loadOrders();
         }
@@ -242,8 +247,8 @@
         }
         if (!error && !isStopped) {
             await follower.start(
-                {source: "badgeUpdate", what: "bids and costs", ...summary?.toRecord && priceBatches.length > 0 ? {allCosts: summary.toRecord} : {}},
-                () => [...getBidTasks(unchecked), ...toCardTasks(priceBatches), ...loads.markets?.tasks ?? []]
+                {source: "badgeUpdate", what: "bids and costs", ...summary?.toRecord && duePrices.length > 0 ? {allCosts: summary.toRecord} : {}},
+                () => [...getBidTasks(unchecked), ...toCardTasks(CardValues.getBatches(duePrices)), ...loads.markets?.tasks ?? []]
             );
         }
     }
@@ -270,7 +275,8 @@
         }
         const bids = nameBatches.length + unchecked.length;
         add(getButtonText(uncheckedText, bids), bids, () => checkBids(unchecked));
-        add(getCostsText(), priceBatches.length, loadCosts);
+        add(getCostsText("Load", unpriced), countBatches(unpriced), () => loadCosts(unpriced));
+        add(getCostsText("Update", outdatedPrices), countBatches(outdatedPrices), () => loadCosts(outdatedPrices));
         if (hasUnmatched && canLoadItems) {
             add(getLoadItemsText(summary.itemRequests), summary.itemRequests ?? 1, loadAllItems);
         }
@@ -278,7 +284,10 @@
             const {text, requests, isAtLeast} = loads.markets;
             add(getButtonText(text, requests).replace("(", isAtLeast ? "(at least " : "("), requests, checkMarkets);
         }
-        return list;
+        // Nothing but costs: together, that can take one request less
+        return list.length === 2 && unpriced.length > 0 && outdatedPrices.length > 0
+            ? [{text: getCostsText("Update", duePrices), requests: countBatches(duePrices), run: () => loadCosts(duePrices)}]
+            : list;
     });
 
     /** Only worth it now and then */
@@ -294,7 +303,9 @@
     });
 
     const dueText = $derived.by(() => {
-        const requests = due.reduce((sum, load) => sum + load.requests, 0);
+        // Missing and old costs are loaded together here, which can take one request less
+        const requests = due.reduce((sum, load) => sum + load.requests, 0)
+            - countBatches(unpriced) - countBatches(outdatedPrices) + countBatches(duePrices);
         const isRough = !summary?.isCurrent || (hasUnmatched && canLoadItems) || loads.markets?.isAtLeast; // what those need after it isn't known yet
         return getButtonText("Update bids and costs", requests).replace("(", isRough ? "(about " : "(");
     });

@@ -3,8 +3,8 @@ import AppId from "@Content/Modules/GameId/AppId";
 
 // "Summer Sale 2026" or "Winter Collection - 2025". Its badge stays in the list long after the sale.
 const SaleName = /^(?:Steam )?(Spring|Summer|Autumn|Fall|Winter) (?:Sale|Collection)(?: -)? (\d{4})$/i;
-// Months after the start of that year, with some time to spare. A winter sale runs into January.
-const SaleEnds: Record<string, number> = {spring: 4, summer: 7, autumn: 11, fall: 11, winter: 13};
+// Months after the start of that year. The cards can be sold until 30 days after the sale, a winter sale runs into January.
+const SaleEnds: Record<string, number> = {spring: 4, summer: 8, autumn: 13, fall: 13, winter: 14};
 
 export function isSaleName(name: string): boolean {
     return SaleName.test(name);
@@ -49,12 +49,26 @@ export function isFoilBadge(row: HTMLElement): boolean {
     return new URL(row.querySelector<HTMLAnchorElement>("a.badge_row_overlay")!.href).searchParams.get("border") === "1";
 }
 
+export function getCardIcon(img: HTMLImageElement): string|null {
+    return (img.dataset.delayedImage ?? img.src).match(/\/economy\/image\/([^/?]+)/)?.[1] ?? null;
+}
+
+/** With every card of the next level, Steam shows a button in place of how many are collected */
+export function isReady(row: HTMLElement): boolean {
+    return row.querySelector(".badge_craft_button") !== null;
+}
+
 /** With a set to collect: a badge that was never made, or one with cards for the next level */
 export function isUnfinished(row: HTMLElement): boolean {
     const link = row.querySelector<HTMLAnchorElement>("a.badge_row_overlay");
     return link !== null
         && Boolean(AppId.fromGameCardUrl(link.href))
-        && (row.querySelector(".badge_empty") !== null || (getCollected(row)?.collected ?? 0) > 0);
+        && ((row.querySelector(".badge_empty") !== null && row.dataset.asMade === undefined) || (getCollected(row)?.collected ?? 0) > 0 || isReady(row));
+}
+
+/** With bids on its missing cards, the user wants the next level of a badge too */
+export function isWanted(row: HTMLElement): boolean {
+    return isUnfinished(row) || row.dataset.asBids !== undefined;
 }
 
 /** Above the list, shared by everything that has something to say about it */

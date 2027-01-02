@@ -44,6 +44,21 @@ export function getBadgeKey(row: HTMLElement): string {
     return row.querySelector<HTMLAnchorElement>("a.badge_row_overlay")?.href ?? row.id;
 }
 
+const OthersKey = "as_badge_list_all";
+
+/** Whether the user ticked the unfinished badges of all pages */
+export function getShowOthers(): boolean {
+    return localStorage.getItem(OthersKey) !== null;
+}
+
+export function saveShowOthers(showOthers: boolean): void {
+    if (showOthers) {
+        localStorage.setItem(OthersKey, "1");
+    } else {
+        localStorage.removeItem(OthersKey);
+    }
+}
+
 /** How the user left the list. Only after going back to it, a link to the list starts from the top. */
 export function getListState(): BadgeListState|null {
     return isFromHistory() ? readListState() : null;

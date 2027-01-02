@@ -1,4 +1,5 @@
-import MarketBids, {type TMarketBid} from "@Content/Modules/Market/MarketBids";
+import CurrencyManager from "@Content/Modules/Currency/CurrencyManager";
+import MarketBids, {OrderMaxAge, type TMarketBid} from "@Content/Modules/Market/MarketBids";
 import {isOld} from "@Content/Modules/Market/age";
 import type {CurrentItem} from "@Content/Modules/Market/bidPrice";
 import {getCurrentItems, type CurrentItems} from "@Content/Modules/Market/savedMarket";
@@ -66,28 +67,45 @@ export default class CardBids {
         return card;
     }
 
-    /** @param renew Also when there's a bid, which stays until the new one is here */
-    load(card: CardBid, renew: boolean = false): Promise<void> {
+    /**
+     * @param renew Also when there's a bid, which stays until the new one is here
+     * @param newerThan Doesn't take a saved one that was loaded then or before
+     */
+    load(card: CardBid, renew: boolean = false, newerThan: number = 0): Promise<void> {
         if ((!card.bid || renew) && !card.loading) {
             card.loading = true;
             card.error = null;
 
             const queuedAt = performance.now();
-            this.#queue = this.#queue.then(() => this.#request(card, queuedAt));
+            this.#queue = this.#queue.then(() => this.#request(card, queuedAt, newerThan));
         }
         return this.#queue;
     }
 
-    /** Loads what isn't there, or was saved more than an hour ago. The page can be open for longer than that. */
-    async loadFresh(cards: CardBid[]): Promise<void> {
+    /** Whether an order can be filled in with its bid. One in another currency is asked for again. */
+    isForOrder({bid, loadedAt}: CardBid): boolean {
+        return bid !== null && bid.currency === CurrencyManager.storeCurrency && (loadedAt === null || loadedAt > this.now - OrderMaxAge);
+    }
+
+    /**
+     * Loads what isn't there, or is too old for an order. An old one stays until the new one is here.
+     * @returns false when one of them failed
+     */
+    async loadForOrder(cards: CardBid[]): Promise<boolean> {
         const isRead = await this.refresh().then(() => true, () => false); // load() says what's wrong
-        for (const card of cards) {
-            if (!isRead && !card.loading && card.bid) {
-                card.isOld = true; // nothing says how old it is
-            }
-            this.load(card, card.isOld); // an old one stays until the new one is here
+        const startedAt = Date.now();
+        const asked = cards.filter(card => !isRead || !this.isForOrder(card));
+        for (const card of asked) {
+            const isForeign = card.bid !== null && card.bid.currency !== CurrencyManager.storeCurrency;
+            this.load(card, true, isForeign ? startedAt : startedAt - OrderMaxAge);
         }
         await this.idle();
+        return cards.every(({bid}) => bid !== null) && asked.every(({error, loadedAt}) => !error && (loadedAt === null || loadedAt > startedAt - OrderMaxAge));
+    }
+
+    /** What's shown goes by the time, the page can be open for long */
+    tick(): void {
+        this.now = Date.now();
     }
 
     /** Resolves when everything asked for so far is loaded, or failed */
@@ -163,7 +181,7 @@ export default class CardBids {
         }
     }
 
-    async #request(card: CardBid, queuedAt: number): Promise<void> {
+    async #request(card: CardBid, queuedAt: number, newerThan: number): Promise<void> {
         if (this.#lastFailure > queuedAt) {
             // Most likely rate limited, don't make it worse
             card.loading = false;
@@ -171,8 +189,8 @@ export default class CardBids {
         }
 
         try {
-            const outdatedBidAt = (await getCurrentItems(CommunityAppid))(card.marketHash).outdatedBidAt ?? undefined;
-            const bid = await MarketBids.getSavedOrFetch(CommunityAppid, card.marketHash, undefined, {currency: null, newerThan: outdatedBidAt});
+            const outdatedBidAt = (await getCurrentItems(CommunityAppid))(card.marketHash).outdatedBidAt ?? 0;
+            const bid = await MarketBids.getSavedOrFetch(CommunityAppid, card.marketHash, undefined, {currency: null, newerThan: Math.max(outdatedBidAt, newerThan)});
             await this.refresh();
             this.#update(card);
             card.bid = bid;

@@ -52,9 +52,10 @@
         const open = orders.filter(({check}) => !check.isClosed);
         const unchecked = open.filter(({bid}) => !bid).length;
         const states = [
-            unchecked === orders.length ? "none checked yet" : `${orders.filter(({check}) => check.outbid !== null).length || "none"} outbid`,
+            ...open.length === 0 ? []
+                : [unchecked === open.length ? "none checked yet" : `${open.filter(({check}) => check.outbid !== null).length || "none"} outbid`],
             ...count(orders.length - open.length, "closed"),
-            ...unchecked < orders.length ? count(unchecked, "not checked") : []
+            ...unchecked < open.length ? count(unchecked, "not checked") : []
         ];
         return [
             `${orders.length.toLocaleString("en-US")} ${orders.length === 1 ? "buy order" : "buy orders"}, ${states.join(", ")}.`,
