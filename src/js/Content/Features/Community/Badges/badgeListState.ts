@@ -68,6 +68,7 @@ const ChoicesKey = "as_badge_list_choices";
 /** What the user chose in the menus, for every visit */
 export interface BadgeListChoices {
     order: BadgeOrder|null,
+    native: string|null, // one of Steam's own orders, it sends the list that way
     onlyDrops: boolean,
     onlyDuplicates: boolean,
     onlyReady: boolean,

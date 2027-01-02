@@ -13,6 +13,7 @@ import {
     type BadgeListState, type BadgeOrder, getBadgeKey, getChoices, getListState, getShowOthers, keepInPlace, keepPlaceInMemory, saveChoices, SavedPages, saveListState,
     saveShowOthers
 } from "@Content/Features/Community/Badges/badgeListState";
+import {isFromHistory} from "@Content/Modules/Community/pageTime";
 import {BadgeFilters} from "@Content/Features/Community/Badges/badgeFilters.svelte";
 import {getCollected, isReady, isWanted} from "@Content/Features/Community/Badges/badgeRows";
 
@@ -25,6 +26,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
 
     readonly #header: HTMLElement;
     #order: BadgeOrder|null = null;
+    #native: string|null = null; // the one of Steam's orders the user chose
     readonly #filters: BadgeFilters = new BadgeFilters();
     readonly #controls: HTMLElement = document.createElement("div");
     readonly #places: WeakMap<HTMLElement, number> = new WeakMap(); // in the order Steam sent the badges
@@ -46,6 +48,11 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         const choices = this.context.myProfile ? getChoices() : {};
         const chosen = state ?? choices;
         this.#order = chosen.order ?? null;
+        this.#native = choices.native ?? null;
+        if (this.#openNative()) {
+            holdPage(this.context.restored.done);
+            return;
+        }
         this.#filters.onlyDrops = chosen.onlyDrops ?? false;
         this.#filters.onlyDuplicates = chosen.onlyDuplicates ?? false;
         this.#filters.onlyReady = chosen.onlyReady ?? false;
@@ -86,6 +93,16 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
         holdPage(this.context.restored.done);
     }
 
+    /** Only Steam can put all pages in one of its own orders. A link to the list says none. */
+    #openNative(): boolean {
+        const active = this.#header.querySelector<HTMLAnchorElement>(".profile_badges_sortoptions a.active");
+        if (!this.#native || !active || window.location.search || isFromHistory() || new URL(active.href).searchParams.get("sort") === this.#native) {
+            return false;
+        }
+        window.location.replace(`?sort=${encodeURIComponent(this.#native)}${window.location.hash}`);
+        return true;
+    }
+
     /** A new visit, with what the user chose on the last one. Sends nothing. */
     async #start(): Promise<void> {
         if (getShowOthers() || isForUnfinished(this.#order)) {
@@ -99,7 +116,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     #saveChoices(): void {
         if (this.context.myProfile) {
             const {onlyDrops, onlyDuplicates, onlyReady, showFinished, isBinder} = this.#filters;
-            saveChoices({order: this.#order, onlyDrops, onlyDuplicates, onlyReady, showFinished, isBinder});
+            saveChoices({order: this.#order, native: this.#native, onlyDrops, onlyDuplicates, onlyReady, showFinished, isBinder});
         }
     }
 
@@ -151,6 +168,7 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
     }
 
     #choose(order: BadgeOrder): void {
+        this.#native = null;
         if (isForUnfinished(order) !== isForUnfinished(this.#order)) {
             this.#filters.showFinished = !isForUnfinished(order);
         }
@@ -185,8 +203,9 @@ export default class FBadgeSortAndFilter extends Feature<CBadges> {
                 native,
                 activeText,
                 order: this.#order,
-                onnative: () => {
+                onnative: (sort: string) => {
                     this.#order = null;
+                    this.#native = sort;
                     this.#saveChoices();
                 },
                 onoutbid: () => this.#choose("outbid"),

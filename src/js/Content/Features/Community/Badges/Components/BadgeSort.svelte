@@ -12,7 +12,7 @@
         native: Array<[string, string]>,
         activeText: string,
         order: BadgeOrder|null, // the one to start with, null for the one Steam sent
-        onnative: () => void, // just before Steam's page in that order opens
+        onnative: (sort: string) => void, // just before Steam's page in that order opens
         onoutbid: () => void,
         oncost: () => void,
         ondrops: () => void,
@@ -65,7 +65,7 @@
 
 <HoverDropdown {activeText} label={L(__sortBy)}>
         {#each native as [sort, label]}
-            <li><a href="?sort={sort}" onclick={onnative}>{label}</a></li>
+            <li><a href="?sort={sort}" onclick={() => onnative(sort)}>{label}</a></li>
         {/each}
 
         {#if isOwnProfile}
