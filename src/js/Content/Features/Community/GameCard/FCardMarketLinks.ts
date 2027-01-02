@@ -22,6 +22,8 @@ import CardLocksNote from "@Content/Features/Community/GameCard/Components/CardL
 import CardBids, {type CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 import CardPricesAge from "@Content/Features/Community/GameCard/Components/CardPricesAge.svelte";
 import SetPrices, {type SetView} from "@Content/Features/Community/GameCard/SetPrices.svelte";
+import CardMenu from "@Content/Features/Community/GameCard/CardMenu.svelte";
+import CardMore from "@Content/Features/Community/GameCard/Components/CardMore.svelte";
 import {mount} from "svelte";
 import {FreshAge, isOld, KeepAge, StaleAges} from "@Content/Modules/Market/age";
 import {getStaleAges} from "@Content/Modules/Market/marketSpeed";
@@ -75,7 +77,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
 
     override async apply(): Promise<void> {
         if (this.context.saleAppids.includes(this.context.appid)) {
-            this.#addLocks(Promise.resolve(null));
+            this.#addLocks(Promise.resolve(null), null);
             return;
         }
 
@@ -147,6 +149,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             });
         }
 
+        const menu = new CardMenu();
         const boosterTargets = [
             document.querySelector(".badge_detail_tasks > .gamecards_inventorylink")
                 ?? document.querySelector(".badge_detail_tasks"),
@@ -158,15 +161,16 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             // Place it right after Steam's own buttons, FCardExtraLinks mounts into the same node
             const nativeButton = target.querySelector(":scope > a:last-of-type");
             const anchor = nativeButton?.nextSibling ?? undefined;
-            this.#addRemaining(target, anchor, shown, bids, orders, ordersLoaded);
+            this.#addRemaining(target, anchor, shown, bids, orders, ordersLoaded, index === 0 ? menu : null);
             if (index > 0) {
                 continue; // everything else is there once
             }
-            mount(MissingCardBids, {target, anchor, props: {bids, isOwn: CommunityUtils.userIsOwner(this.context.user)}});
             mount(BoosterPackPrice, {target, anchor, props: {
                 get pack() { return shown.view.pack; }
             }});
             mount(BoosterPackCraft, {target, anchor, props: {appid: this.context.appid, craft}});
+            mount(CardMore, {target, anchor, props: {menu, appid: this.context.appid, isFoil: this.context.isFoil}});
+            mount(MissingCardBids, {target, props: {bids, menu, isOwn: CommunityUtils.userIsOwner(this.context.user)}});
             mount(BoosterPackBid, {target, props: {
                 bids,
                 orders,
@@ -176,7 +180,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             }}); // on its own line
             mount(BoosterPackCraftNote, {target, props: {craft}});
             if (foils) {
-                mount(FoilGemsNote, {target, props: {foils}});
+                mount(FoilGemsNote, {target, props: {foils, menu}});
             }
             if (orders) {
                 mount(BuyOrdersError, {target, props: {orders}});
@@ -217,7 +221,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
             });
         }
 
-        this.#addLocks(assets); // below the prices
+        this.#addLocks(assets, menu); // below the prices
     }
 
     #getView(prices: Promise<LoadedPrices|null>, bids: CardBids): SetView {
@@ -258,7 +262,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
     }
 
     /** Which of the user's cards can't be traded yet, from the saved items */
-    #addLocks(assets: Promise<TMarketSearchAsset[]|null>): void {
+    #addLocks(assets: Promise<TMarketSearchAsset[]|null>, menu: CardMenu|null): void {
         if (!CommunityUtils.userIsOwner(this.context.user)) {
             return;
         }
@@ -280,7 +284,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         }
         const target = document.querySelector(".badge_detail_tasks > .gamecards_inventorylink") ?? document.querySelector(".badge_detail_tasks");
         if (target) {
-            mount(CardLocksNote, {target, props: {locks}});
+            mount(CardLocksNote, {target, props: {locks, menu}});
         }
 
         const refresh = () => locks.refresh().catch(e => console.error(e));
@@ -320,7 +324,8 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
         shown: SetPrices,
         bids: CardBids,
         orders: GameOrders|null,
-        ordersLoaded: Promise<void>
+        ordersLoaded: Promise<void>,
+        menu: CardMenu|null
     ): void {
         const link = target.querySelector<HTMLAnchorElement>(':scope > a[href*="/market/multibuy"]');
         if (!link) {
@@ -336,6 +341,7 @@ export default class FCardMarketLinks extends Feature<CGameCard> {
                 bids,
                 orders,
                 ordersLoaded,
+                menu,
                 get assets() { return shown.view.assets; },
                 get status() { return shown.view.status; }
             }});

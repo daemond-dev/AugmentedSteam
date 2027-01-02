@@ -1,12 +1,15 @@
 <script lang="ts">
+    import {onMount} from "svelte";
+    import type CardMenu from "@Content/Features/Community/GameCard/CardMenu.svelte";
     import Price from "@Content/Modules/Currency/Price";
     import type FoilGems from "@Content/Features/Community/GameCard/FoilGems.svelte";
 
     interface Props {
-        foils: FoilGems
+        foils: FoilGems,
+        menu: CardMenu
     }
 
-    let { foils }: Props = $props();
+    let { foils, menu }: Props = $props();
 
     function format(amount: number): string {
         return new Price(amount / 100, foils.sack!.currency).toString();
@@ -15,10 +18,14 @@
     function getName(marketHash: string): string {
         return marketHash.replace(/^\d+-/, "").replace(/ \([^()]*\)$/, "");
     }
+
+    onMount(() => menu.add(2, () => foils.listings.length > 0 && foils.gems !== 0 && !foils.isKnown && foils.requests > 0 && !foils.isLoading
+        ? [{text: `Compare foil cards with gems (${foils.requests} ${foils.requests === 1 ? "request" : "requests"})`, run: () => foils.load()}]
+        : []));
 </script>
 
 
-{#if foils.listings.length > 0}
+{#if foils.listings.length > 0 && (foils.gems === 0 || foils.isKnown || foils.isLoading || foils.error)}
     <div class="as-foil-gems">
         {#if foils.gems === 0}
             <div>Foil cards of this game can't be turned into gems.</div>
@@ -37,10 +44,8 @@
             {:else}
                 <div>No foil card is listed for less.</div>
             {/if}
-        {:else if foils.requests > 0}
-            <button type="button" class="btn_grey_grey btn_small_thin" disabled={foils.isLoading} onclick={() => foils.load()}>
-                <span>{foils.isLoading ? "Loading…" : `Compare foil cards with gems (${foils.requests} ${foils.requests === 1 ? "request" : "requests"})`}</span>
-            </button>
+        {:else if foils.isLoading}
+            <div role="status">Loading the gem value of the foil cards</div>
         {/if}
         {#if foils.error}
             <div role="alert">{foils.error}</div>
@@ -69,9 +74,5 @@
 
     .saved {
         color: #a4d007;
-    }
-
-    button:disabled {
-        cursor: wait;
     }
 </style>

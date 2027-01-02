@@ -2,14 +2,16 @@
     import {onMount} from "svelte";
     import {formatAge, isOld} from "@Content/Modules/Market/age";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import type CardMenu from "@Content/Features/Community/GameCard/CardMenu.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
 
     interface Props {
         bids: CardBids,
+        menu: CardMenu,
         isOwn: boolean // the user's own page
     }
 
-    let { bids, isOwn }: Props = $props();
+    let { bids, menu, isOwn }: Props = $props();
 
     // The ones that are loading since the click
     let missingLoading = $state.raw<CardBid[]|null>(null);
@@ -40,8 +42,16 @@
         ownedLoading = null;
     }
 
-    const hasMissing = $derived(missingLoading !== null || missingLeft > 0);
-    const hasOwned = $derived(isOwn && (ownedLoading !== null || ownedLeft > 0));
+    onMount(() => menu.add(1, () => [
+        ...missingLeft > 0 && !missingLoading ? [{text: `Show missing cards${formatRequests(missingLeft)}`, run: handleClick}] : [],
+        ...isOwn && ownedLeft > 0 && !ownedLoading ? [{text: `Add owned cards${formatRequests(ownedLeft)}`, run: handleOwnedClick}] : []
+    ]));
+
+    // Both can load at once
+    const progress = $derived.by(() => {
+        const total = (missingLoading?.length ?? 0) + (ownedLoading?.length ?? 0);
+        return total > 0 ? `Loading card bids, ${Math.min(missingLoaded + ownedLoaded + 1, total)} of ${total}` : null;
+    });
     const loadedText = $derived.by(() => {
         const times = [...bids.missing, ...isOwn ? bids.owned : []].filter(({bid}) => bid).map(({loadedAt}) => loadedAt ?? bids.now);
         const oldest = Math.min(...times);
@@ -60,56 +70,16 @@
 </script>
 
 
-{#if hasMissing}
-    <button type="button"
-            class="btn_grey_grey btn_medium"
-            class:btn_disabled={missingLoading}
-            disabled={missingLoading !== null}
-            title="Shows the highest bid for each card that's missing"
-            onclick={handleClick}>
-        <span>
-            {#if missingLoading}
-                Loading {Math.min(missingLoaded + 1, missingLoading.length)} of {missingLoading.length}
-            {:else}
-                Show missing cards{formatRequests(missingLeft)}
-            {/if}
-        </span>
-    </button>
-{/if}
-{#if hasOwned}
-    <button type="button"
-            class="btn_grey_grey btn_medium"
-            class:btn_disabled={ownedLoading}
-            disabled={ownedLoading !== null}
-            title="Shows the highest bid for each card you have"
-            onclick={handleOwnedClick}>
-        <span>
-            {#if ownedLoading}
-                Loading {Math.min(ownedLoaded + 1, ownedLoading.length)} of {ownedLoading.length}
-            {:else}
-                Add owned cards{formatRequests(ownedLeft)}
-            {/if}
-        </span>
-    </button>
-{/if}
-{#if !hasMissing && !hasOwned && loadedText}
-    <div class="loaded" role="status">{loadedText}</div>
+{#if progress ?? loadedText}
+    <div role="status">{progress ?? loadedText}</div>
 {/if}
 
 
 <style>
-    .loaded {
-        margin: 8px 3px;
+    div {
+        width: 100%;
+        margin-top: 8px;
         color: #8f98a0;
         font-size: 12px;
-    }
-
-    button {
-        margin-left: 3px;
-    }
-
-    /* Narrower than Steam's buttons, so they fit in fewer rows */
-    button > span {
-        padding: 0 10px;
     }
 </style>

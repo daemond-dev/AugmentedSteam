@@ -11,6 +11,7 @@
     import type GameOrders from "@Content/Features/Community/GameCard/GameOrders.svelte";
     import type CardBids from "@Content/Features/Community/GameCard/CardBids.svelte";
     import type {CardBid} from "@Content/Features/Community/GameCard/CardBids.svelte";
+    import type CardMenu from "@Content/Features/Community/GameCard/CardMenu.svelte";
     import {onMount, tick} from "svelte";
     import type {GameMarketStatus} from "@Content/Features/Community/GameCard/FCardMarketLinks";
 
@@ -21,10 +22,11 @@
         bids: CardBids,
         orders: GameOrders|null,
         ordersLoaded: Promise<void>, // also when it failed
-        status: Promise<GameMarketStatus>
+        status: Promise<GameMarketStatus>,
+        menu: CardMenu|null // for the other two bids, they're next to the button when there's none
     }
 
-    let { link, hashes, assets, bids, orders, ordersLoaded, status: statusPromise }: Props = $props();
+    let { link, hashes, assets, bids, orders, ordersLoaded, status: statusPromise, menu }: Props = $props();
 
     // svelte-ignore state_referenced_locally
     const url = link.href;
@@ -150,6 +152,18 @@
         return () => link.removeEventListener("click", onclick);
     });
 
+    const Others = ["lowest", "above"] as const;
+    const getLabel = (type: BidChoice) => `${type === "above" ? "Bid Lowest+" : "Bid Lowest"}${getDetails(type)}`;
+    let isClosed: boolean = $state(true); // until it's known
+
+    $effect(() => {
+        statusPromise.then(status => isClosed = status === "closed");
+    });
+
+    onMount(() => menu?.add(0, () => isClosed || cards.length === 0 || loading !== null
+        ? []
+        : Others.map(type => ({text: getLabel(type), run: () => handleClick(type)}))));
+
     const error = $derived(foreign
         ? `Steam gave these bids in ${foreign}, your wallet is in ${CurrencyManager.storeCurrency}. Turn off your VPN if it's on, then try again.`
         : cards.find(card => card.error)?.error);
@@ -191,17 +205,19 @@
             {#if smartNote || (oldest < Infinity && getTotal("lowest") !== null)}
                 <span class="note">{oldest < Infinity && getTotal("lowest") !== null ? `Bids loaded ${formatAge(oldest, bids.now)}. ` : ""}{smartNote}</span>
             {/if}
-            <div class="others">
-                {#each ["lowest", "above"] as const as type (type)}
-                    <button type="button"
-                            class="btn_grey_grey btn_small_thin"
-                            disabled={loading !== null}
-                            title="Opens Steam's order page with a bid for each card"
-                            onclick={() => handleClick(type)}>
-                        <span>{type === "above" ? "Bid Lowest+" : "Bid Lowest"}{getDetails(type)}</span>
-                    </button>
-                {/each}
-            </div>
+            {#if !menu}
+                <div class="others">
+                    {#each Others as type (type)}
+                        <button type="button"
+                                class="btn_grey_grey btn_small_thin"
+                                disabled={loading !== null}
+                                title="Opens Steam's order page with a bid for each card"
+                                onclick={() => handleClick(type)}>
+                            <span>{getLabel(type)}</span>
+                        </button>
+                    {/each}
+                </div>
+            {/if}
         {/if}
         {#each competing as [label, count] (label)}
             <span class="note competing">

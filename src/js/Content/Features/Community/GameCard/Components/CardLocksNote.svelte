@@ -1,20 +1,27 @@
 <script lang="ts">
+    import {onMount} from "svelte";
+    import type CardMenu from "@Content/Features/Community/GameCard/CardMenu.svelte";
     import {getLoadItemsText} from "@Content/Modules/Community/itemsLoad";
     import {getPageTime} from "@Content/Modules/Community/pageTime";
     import {formatAge} from "@Content/Modules/Market/age";
     import type CardLocks from "@Content/Features/Community/GameCard/CardLocks.svelte";
 
     interface Props {
-        locks: CardLocks
+        locks: CardLocks,
+        menu: CardMenu|null // the button is in the note when there's none
     }
 
-    let { locks }: Props = $props();
+    let { locks, menu }: Props = $props();
 
     const pageTime = getPageTime(); // the back button can show an older page
     const totals = $derived(locks.totals);
     // Items loaded later can have copies this page doesn't count yet, or miss ones it still counts. Loading them again changes nothing.
     const isPageOlder = $derived((locks.summary?.loadedAt ?? 0) > pageTime);
     const canLoad = $derived((!locks.summary && totals.unchecked > 0) || ((totals.unchecked > 0 || totals.isUnsure) && !isPageOlder) || totals.hasUnread);
+
+    onMount(() => menu?.add(3, () => locks.isRead && canLoad && !totals.isPending && !locks.loading
+        ? [{text: getLoadItemsText(locks.requests), run: () => locks.load()}]
+        : []));
 </script>
 
 
@@ -52,7 +59,9 @@
                 {/if}
             </div>
         {/if}
-        {#if canLoad && !totals.isPending}
+        {#if menu && locks.loading}
+            <div role="status">Loading your inventory</div>
+        {:else if !menu && canLoad && !totals.isPending}
             <button type="button" class="btn_grey_grey btn_small_thin" disabled={locks.loading} onclick={() => locks.load()}>
                 <span>{locks.loading ? "Loading your inventory…" : getLoadItemsText(locks.requests)}</span>
             </button>
